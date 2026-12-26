@@ -384,7 +384,8 @@ def cmd_skillcheck(a):
         if not session:
             return
         loads = "/" + (ev.get("tool_input") or {}).get("skill", "") if ev.get("hook_event_name") == "PostToolUse" else ev.get("prompt", "")
-        sigils = "|".join(re.escape(h["sigil"]) for h in fc_harness.HARNESSES.values() if h.get("sigil"))
+        # "/" (Grok) is left out: the literal /compose alternative covers it, and as a sigil it would count Claude Code's /compose-x as loading the skill
+        sigils = "|".join(re.escape(h["sigil"]) for h in fc_harness.HARNESSES.values() if h.get("sigil") not in (None, "", "/"))
         prompted, notes = ev.get("hook_event_name") == "UserPromptSubmit", []
         if re.match(rf"/compose(:|\s|$)|(?:{sigils or '(?!)'})compose(-|\s|$)", loads):
             _notes(lambda: skill_notice(session))  # the version it loads now is the one it read

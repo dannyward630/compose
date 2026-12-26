@@ -489,13 +489,13 @@ class CodexStart(unittest.TestCase):
     def test_crew_pick_full_accepts_codex_and_refuses_the_rest_exactly(self):
         with mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")):
             for m in ("codex", "codex:x"): self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick_full("tester", m)[0], m)
-        def refusal(label, where): return (f"{label} is 'codex/x', but teammate sessions run in Claude Code, pi, or Codex: use claude:<model-id> (e.g. claude:claude-sonnet-5-5), "
-                                           f"pi:<provider/model> (e.g. pi:openai/gpt-6-astra), or codex:<model> (e.g. codex:gpt-6.1-sol){where}; OpenCode ids are for implementers only")
+        def refusal(label, where): return (f"{label} is 'codex/x', but teammate sessions run in Claude Code, pi, Codex, or Grok: use claude:<model-id> (e.g. claude:claude-sonnet-5-5), "
+                                           f"pi:<provider/model> (e.g. pi:openai/gpt-6-astra), codex:<model> (e.g. codex:gpt-6.1-sol), or grok:<model> (e.g. grok:grok-4.6){where}; OpenCode ids are for implementers only")
         with self.assertRaises(SystemExit) as e: fc.fc_crew.fc_crewpick.crew_pick_full("tester", "codex/x")
         self.assertEqual(str(e.exception), refusal("--model", ""))
         with mock.patch.object(fc.fc_config, "CREW_MODELS", {"tester": "codex/x"}), self.assertRaises(SystemExit) as e: fc.fc_crew.fc_crewpick.crew_pick_full("tester")
         self.assertEqual(str(e.exception), refusal("models.crew.tester", f" in {fc.fc_config.CONFIG_PATH}"))
-        with self.assertRaises(SystemExit): fc.fc_crew.fc_crewpick.crew_pick_full("tester", "grok:x")
+        with self.assertRaises(SystemExit): fc.fc_crew.fc_crewpick.crew_pick_full("tester", "gemini:x")
 
 
 class SignInCheck(unittest.TestCase):
@@ -548,6 +548,69 @@ class CodexLead(unittest.TestCase):
             for role in ("planner", "tester"): check(role, "codex:x")
 
 
+class GrokRow(unittest.TestCase):
+    RESULT = {"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+              "usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 5}}
+
+    def done(self, *events, code=0, err=""): return subprocess.CompletedProcess([], code, "\n".join(map(json.dumps, events)) + "\n", err)
+
+    def test_the_values_the_real_cli_has_to_confirm(self):  # the fence, effort and rules flags are held by the teammate's argv below
+        h = fc_harness
+        self.assertEqual(h.GROK_ENV, {"GROK_DISABLE_AUTOUPDATER": "1", "GROK_CLAUDE_HOOKS_ENABLED": "false"})
+        self.assertEqual(h.GROK_WRITE_TOOLS, ("run_terminal_command", "search_replace", "write", "monitor", "scheduler_create", "workflow", "use_tool", "mcp__*"))
+        self.assertEqual(h.GROK_READ_ONLY[:4], ("--permission-mode", "default", "--deny", "run_terminal_command"))
+        self.assertEqual(h.GROK_TURN, ("--output-format", "streaming-messages-json", "--verbatim", "--no-subagents"))
+        self.assertEqual((h.GROK_SIGNED_IN, h.GROK_LOGIN_SCREENS, h.GROK_SETTLE, h.GROK_SESSION_ENV), ("you are logged in", (), 12, "GROK_SESSION_ID"))
+        self.assertEqual([h.env(m) for m in ("grok", "grok:x", "codex:x", "claude:opus")], [h.GROK_ENV, h.GROK_ENV, {}, {}])
+
+    def test_a_teammate_never_asks_and_is_told_where_the_skill_is(self):
+        self.assertEqual(fc_harness.crew_argv("grok:grok-4.6", "high", "p", "/s/SKILL.md", "/w", "/r"),
+                         ["--permission-mode", "bypassPermissions", "--model", "grok-4.6", "--reasoning-effort", "high",
+                          "--append-system-prompt", "p\n\nThe compose skill is the file /s/SKILL.md."])
+        self.assertEqual(fc_harness.crew_argv("grok", None, "p", "/s", "/w", "/r")[2], "--append-system-prompt")
+
+    def test_a_read_only_turn_denies_every_tool_that_writes_and_never_bypasses(self):
+        argv = fc_harness.once_command("grok", "/w", "look", read_only=True)
+        self.assertNotIn("bypassPermissions", argv)
+        self.assertEqual([v for f, v in zip(argv, argv[1:]) if f == "--deny"], list(fc_harness.GROK_WRITE_TOOLS))
+        self.assertEqual(argv[-2:], ["-p", "look"])
+
+    def test_the_reply_tools_and_tokens_are_read_from_the_events(self):
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "hm"}, {"type": "tool_use", "name": "write"}]}}
+        text = self.done({"type": "init"}, said).stdout + "not json\n[1]\n" + self.done(self.RESULT).stdout
+        self.assertEqual(fc_harness.HARNESSES["grok"]["events"](text), ("ok", 1, {"tokens_in": 125, "tokens_out": 50, "cost": 0.0}))
+
+    def test_a_turn_that_fails_with_exit_0_is_a_failure(self):
+        broke = self.done({**self.RESULT, "is_error": True, "errors": ["402 usage balance exhausted"]})
+        self.assertEqual(fc_harness.probe_result("grok", broke), (False, "402 usage balance exhausted"))
+        with self.assertRaises(RuntimeError) as cm: fc_harness.once_result("grok", broke)
+        self.assertEqual(str(cm.exception), "Grok failed: 402 usage balance exhausted")
+        self.assertEqual(fc_harness.probe_result("grok", self.done({"type": "error", "message": "no such model"})), (False, "no such model"))
+        self.assertEqual(fc_harness.probe_result("grok", subprocess.CompletedProcess([], 3, "", "")), (False, "exit 3"))
+
+
+class GrokSignIn(unittest.TestCase):
+    IN, OUT = "You are logged in with grok.com.", "You are not authenticated."
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); self.tmp = Path(d.name)
+        self.log, self.answers, exe = self.tmp / "log", self.tmp / "answers", self.tmp / "grok"
+        exe.write_text(f'#!/bin/sh\necho "$GROK_HOME|$GROK_DISABLE_AUTOUPDATER|$*" >> {self.log}\nread -r line < {self.answers}\n'
+                       f'tail -n +2 {self.answers} > {self.answers}.rest; mv {self.answers}.rest {self.answers}\necho "$line"\n')
+        exe.chmod(stat.S_IRWXU)
+        p = mock.patch.dict(os.environ, {"PATH": f"{self.tmp}:{os.environ['PATH']}", "GROK_HOME": str(self.tmp / "gh")}); p.start(); self.addCleanup(p.stop)
+
+    def test_only_the_text_grok_models_prints_for_a_signed_in_user_counts(self):
+        for answers, want, runs in (((self.IN,), True, 1), ((self.OUT, self.IN), True, 2), ((self.OUT, self.OUT), False, 2), (("Hello.", "Hello."), False, 2)):
+            self.answers.write_text("".join(a + "\n" for a in answers)); self.log.write_text("")
+            self.assertIs(fc_harness.signed_in("grok"), want, answers)
+            self.assertEqual(self.log.read_text(), f"{self.tmp / 'gh'}|1|models\n" * runs, answers)
+
+    def test_no_executable_is_not_signed_in_and_the_message_names_the_command_to_run(self):
+        with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "none")}): self.assertIs(fc_harness.signed_in("grok"), False)
+        self.assertTrue(fc_harness.login_message("grok").endswith(f"run `GROK_HOME={self.tmp / 'gh'} grok login` yourself, then the same crew start again."))
+
+
 class HarnessTable(unittest.TestCase):
     def setUp(self):
         tmp = Path(tempfile.mkdtemp())
@@ -561,13 +624,13 @@ class HarnessTable(unittest.TestCase):
 
     def test_harness_of_and_model_id_read_only_a_key_that_has_fields(self):
         for m, want in (("codex", ("codex", None)), ("codex:", ("codex", None)), ("codex:gpt-6-sol", ("codex", "gpt-6-sol")), ("codex:a:b", ("codex", "a:b")),
-                        ("gemini:x", (None, None)), ("grok", (None, None)), ("grok:x", (None, None)), ("codex/gpt-6-sol", (None, None)), ("codexx:y", (None, None)),
+                        ("gemini:x", (None, None)), ("grok", ("grok", None)), ("grok:x", ("grok", "x")), ("codex/gpt-6-sol", (None, None)), ("codexx:y", (None, None)),
                         ("Codex:x", (None, None)), ("claude:opus", (None, None)), ("pi:x/y", (None, None)), ("", (None, None)), (None, (None, None))):
             self.assertEqual((fc_harness.harness_of(m), fc_harness.model_id(m)), want, m)
 
     def test_pi_is_a_native_row_so_no_model_id_names_it_and_no_session_variable_detects_it(self):
         self.exe("pi")
-        self.assertEqual((fc_harness.installed(), fc_harness.crew_rows(), fc_harness.RESERVED), (["pi"], ["codex"], ("codex", "gemini", "grok")))
+        self.assertEqual((fc_harness.installed(), fc_harness.crew_rows(), fc_harness.RESERVED), (["pi"], ["codex", "grok"], ("codex", "gemini", "grok")))
         self.assertEqual((fc_harness.harness_of("pi:openai/x"), fc_harness.detected({"PI_CODING_AGENT": "true"})), (None, None))
         self.assertEqual(fc_harness.skills_dir("pi"), self.home / ".pi/agent/skills")
         os.environ["PI_CODING_AGENT_DIR"] = str(self.home / "elsewhere"); self.assertEqual(fc_harness.skills_dir("pi"), self.home / "elsewhere/skills")
@@ -761,6 +824,10 @@ class CodexGuard(unittest.TestCase):
         for p in ("$compose-yolo", "$compose", "$compose ship it"):
             self.assertTrue(seen(p), p)
             (fc.fc_hooks.SKILL_SEEN / "s.json").unlink()
+
+    def test_groks_slash_sigil_does_not_make_a_hyphenated_slash_command_load_the_skill(self):
+        self.run_hook(fc.fc_hooks.cmd_skillcheck, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "/compose-x"}, None)
+        self.assertFalse((fc.fc_hooks.SKILL_SEEN / "s.json").exists())
 
 
 class CodexHooksRow(unittest.TestCase):
