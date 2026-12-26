@@ -161,14 +161,14 @@ def _signal(pid, sig, group=False):
     return True
 
 
-def kill_group(pid, proc=None):
-    """SIGTERM to the process group `pid` and to what it started in groups of their own, SIGKILL after 5 s to whatever is still
+def kill_group(pid, proc=None, grace=5):
+    """SIGTERM to the process group `pid` and to what it started in groups of their own, SIGKILL after `grace` seconds to whatever is still
     alive; a group already gone is not an error. `proc` is the Popen of the leader when the caller is its parent: it is reaped
     while this waits, as a zombie leader keeps its group alive on Linux."""
-    _end(pid, children_outside(pid), proc)  # found before the signal: once the leader is gone they are reparented and cannot be found
+    _end(pid, children_outside(pid), proc, grace=grace)  # found before the signal: once the leader is gone they are reparented and cannot be found
 
 
-def settle(pid):
+def settle(pid, grace=5):
     """After the command that led group `pid` ended and was reaped, however it ended: end what it left behind, the rest of its
     group and what its watch saw it start in groups of their own, as kill_group does. A command `run` or `timed` waits on starts
     nothing that outlives it, so a test runner's server does not run on at full CPU for hours. Stops the watch."""
@@ -176,7 +176,7 @@ def settle(pid):
         known = WATCHED.pop(pid, {})
     group = _signal(pid, 0, group=True)  # a pid is not reused while its group lives
     if known or group:
-        _end(pid, list(outside(_table(), pid, known, leader=group)) if known else [])
+        _end(pid, list(outside(_table(), pid, known, leader=group)) if known else [], grace=grace)
 
 
 class Keep:
@@ -225,13 +225,13 @@ def keep():
         held.end()
 
 
-def _end(pid, others, proc=None, group=True):
-    """SIGTERM to group `pid` (unless `group` is False) and to the processes `others`, SIGKILL after 5 s to whatever is still alive."""
+def _end(pid, others, proc=None, group=True, grace=5):
+    """SIGTERM to group `pid` (unless `group` is False) and to the processes `others`, SIGKILL after `grace` seconds to whatever is still alive."""
     term = group and _signal(pid, signal.SIGTERM, group=True)
     term = any([_signal(child, signal.SIGTERM) for child in others]) or term
     if not term:
         return
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + grace
     while time.monotonic() < deadline:
         if proc:
             proc.poll()

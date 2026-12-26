@@ -30,16 +30,21 @@ def task_cost(repo, model):
     costs = recent_costs(repo, model)
     return (sum(costs) / len(costs), True) if costs else (DEFAULT_TASK_COST, False)
 
-def remaining():
-    """Dollars left on the OpenRouter key, or None when it has no limit, no key is set, or OpenRouter does not answer (no verdict then)."""
+def key(timeout=15):
+    """What OpenRouter says of the workspace's key (`limit`, `limit_remaining`, `limit_reset`, ...), or None: no key, or no answer."""
     if not fc_config.OPENROUTER_KEY:
         return None
     req = urllib.request.Request("https://openrouter.ai/api/v1/auth/key", headers={"Authorization": "Bearer " + fc_config.OPENROUTER_KEY})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            left = (json.load(r).get("data") or {}).get("limit_remaining")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.load(r).get("data")
     except (OSError, ValueError, AttributeError):
         return None
+    return data if isinstance(data, dict) else None
+
+def remaining():
+    """Dollars left on the OpenRouter key, or None when it has no limit, no key is set, or OpenRouter does not answer (no verdict then)."""
+    left = (key() or {}).get("limit_remaining")
     return left if isinstance(left, (int, float)) else None
 
 def check(repo, tasks, parallel, force=False):
