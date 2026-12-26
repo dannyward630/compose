@@ -5,7 +5,7 @@ This page is herdr's own.
 
 Inside [herdr](https://herdr.dev) you can see every agent in the fleet and steer any of them.
 `compose` with no command, run on a terminal outside herdr, opens the herdr session `compose` for you: `herdr session attach compose`, which creates the session when it is missing.
-It prints one hint line first, then you run `claude` in a pane and type `/compose`, or run `codex` and type `$compose`.
+It prints one hint line first, then you run `claude` in a pane and type `/compose`, or run `codex` and type `$compose`, or run `grok` and type `/compose`.
 Each harness is described in [harnesses.md](harnesses.md).
 `COMPOSE_NO_HERDR=1` turns that off, and inside herdr it keeps every command headless too: no space, tab, pane, or agent.
 Every subcommand runs headless as before, and a team lead started outside herdr works in one session.
@@ -29,7 +29,7 @@ herdr agent names stop at 32 characters, so a longer `<slug>-<role>` keeps its r
 Project `clean-recut-branches` has team lead `clean-recut-branche-orchestrator`, and `init` says so when it creates such a project.
 Use the name `compose crew list` shows in every `herdr agent` command; `watch --from` takes the role.
 
-New panes get `PATH` and each harness row's `home_env` (`CODEX_HOME` for Codex) from the caller.
+New panes get `PATH` and each harness row's `home_env` (`CODEX_HOME` for Codex, `GROK_HOME` for Grok) from the caller.
 A pane on a sign-in screen gets no key: compose stops and names the pane and the screen.
 
 herdr starts an agent by typing its command into the new pane's interactive shell, since `agent start` cannot launch the command as the pane's process.
@@ -183,6 +183,7 @@ The team lead never starts `watch` itself.
 Its tab carries `COMPOSE_ROLE`, `COMPOSE_PROJECT`, and `COMPOSE_REPO`, and the plugin's Stop hook (`compose rewake`) parks a watch whenever one of its turns ends (an engineering manager gets the same: one per project it holds, and one for the factory when it holds that seat, all under the hook so the first event wakes it once).
 The watch's event wakes the idle session (Claude Code's `asyncRewake`), and the next turn end parks the next watch.
 A Codex session has no background wake, so it runs `compose watch ... --timeout 240` in the foreground.
+A Grok session has no Stop hook, so it runs `compose watch ... --timeout 240` as a background command, whose end starts its next turn.
 A lock keeps one watch per watcher.
 A second hook exits at once, and a second `watch` of the same session is refused, naming the first one's pid.
 The hook does nothing in any other session, and its watch ends with the session that parked it (an engineering manager's hook passes a stop signal on to its watches and ends them itself when its session is gone).

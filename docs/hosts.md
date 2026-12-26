@@ -57,6 +57,7 @@ Any pane gets it, also one of an agent compose did not start.
 A session that is never killed keeps its mark; `compose browser --unmark <pane>` takes one off by hand.
 
 Claude Code, pi (1.3 and later) and Codex report their status over OSC 7501, so the Herdr app and Rex show a teammate `working`, `idle`, `blocked` or `done` as herdr does.
+Grok 1.0.52 and later reports over OSC 7501 too, as other tools record it; compose has not seen that here.
 A program that reports nothing (a plain shell) has no status; compose then judges by its reports and its process.
 
 The Herdr app and Rex list spaces flat, so the `<parent> › <project>` name and the placement stand in for herdr's worktree grouping; a project started from another project's space goes under that space's parent.
@@ -67,7 +68,7 @@ A session compose found by its label (the one several engineering managers run i
 It is taken for the project's only when one of its blocks runs in the project's repo, and the Herdr app's space only when its folder is in that repo: two projects in different repos may have the same slug, and neither's clean, abandon or `crew start` sees the other's windows and agents.
 `compose clean` closes the project's own windows in it, and ends a session only when compose made it for the project and it holds no manager pane, no pane `clean` runs in and no other project's agent.
 Rex's SessionStart hook tells every Claude Code session to name its session after its task, so a teammate would rename the shared project session.
-Every teammate compose starts in Rex is told not to: crew teammates (Claude Code, pi and Codex) and the pi implementers of a run.
+Every teammate compose starts in Rex is told not to: crew teammates (Claude Code, pi, Codex and Grok) and the pi implementers of a run.
 A rename that happens anyway is undone by the next `rex` call of any compose process that works in the project (`run`, `verify`, `crew` and `watch`), at most 5 seconds after the one before it.
 A teammate that compose did not start, such as a subagent a team lead's own session spawns, is not told, but its rename is undone the same way.
 

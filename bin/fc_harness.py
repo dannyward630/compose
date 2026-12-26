@@ -121,6 +121,8 @@ GROK_SETTLE = 12          # `herdr agent start`, type a prompt as soon as it ret
 GROK_SESSION_ENV = "GROK_SESSION_ID"   # in a session, `env | grep GROK_` shows it; else use the variable it sets, or start a manager's tab with COMPOSE_HARNESS=grok (the app: herdr --env)
 # No constant: `sleep 20` in the background, then end the turn: herdr shows it idle, then it takes a turn by itself; else the docs say foreground.
 # No constant: a PreToolUse hook in <home>/hooks/ answering as `compose guard` does denies the call: then Grok can get the guard (which needs Grok's tool names).
+# No constant: in a `grok` started by hand (so Claude's hooks are read), log what a Stop hook gets: whether Grok runs compose's at all, and that $GROK_SESSION_ID is set there and equals
+# the event's `sessionId` or `session_id`; with the id missing, `cmd_rewake` in bin/fc_rewake.py must return on the variable another way.
 
 def _grok_argv(cid, effort, prompt, skill, cwd, results, work=None, more=()):
     return [*GROK_FENCE, *(["--model", cid] if cid is not None else []), *([GROK_EFFORT, effort] if effort else []),

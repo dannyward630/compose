@@ -97,7 +97,7 @@ A level that leaves a key out leaves the level below in force, and `null` (or `"
 | `models.implementer` | a model id, or `{ "model", "effort" }` | GLM 5.3 Flash on OpenRouter | The model that implements each task, see [Implementer effort](#implementer-effort). |
 | `models.fallback` | a model id, `{ "model", "effort" }`, or `null` | `null` | The model a task moves to after `fallback_after` failed attempts. |
 | `models.fallback_after` | a whole number | `2` | Failed attempts on the task's own model before the fallback takes over. |
-| `models.test_reader` | a `claude:` or `codex:` model id, or `null` | `claude:claude-haiku-5-5` | Reads a failed test run and writes the fix brief. `null` sends the raw output. |
+| `models.test_reader` | a `claude:`, `codex:` or `grok:` model id, or `null` | `claude:claude-haiku-5-5` | Reads a failed test run and writes the fix brief. `null` sends the raw output. |
 | `models.review` | a `claude:` model id, `{ "model", "effort" }` with a `claude:` id, an OpenRouter model id, or `null` | `claude:claude-opus-5-5` | Reviews the diff in `verify` and `compose review`, confirms each finding, and judges each layer's risk. A `claude:` id runs Claude Code on the subscription, with no tools and none of your customizations. `null` uses the `.env`'s `TEXT_MODEL` through OpenRouter, as does a session of another harness when it is unset. |
 | `models.readiness` | a `claude:` model id, or `{ "model", "effort" }` | `claude:claude-opus-5-5`, effort `high` | Judges a technical story (labeled deep-dive on it, its feature or its epic, or one Jev rates technical) in `compose readiness`, after Jev. Runs Claude Code on the subscription, with no tools and none of your customizations. |
 | `models.fix` | a model id, or `{ "model", "effort" }` | `claude:claude-opus-5-5` at `high` | The model of verify's fix rounds, every round until the fixers are stuck. A project's `verify.json` `fix_model` beats it. |
@@ -145,10 +145,12 @@ A model id names the harness that runs it.
 | `claude` | Claude Code with its default model | implementers, teammates |
 | `codex:<model>` | Codex with that model | implementers, `test_reader`, teammates |
 | `codex` | Codex with its default model | implementers, teammates |
+| `grok:<model>` | Grok with that model | implementers, `test_reader`, teammates |
+| `grok` | Grok with its default model | implementers, teammates |
 | `<local provider>/<model>` | OpenCode, on a local server | implementers, fallbacks, fix rounds |
 | anything else | OpenCode | implementers, fallbacks, fix rounds |
 
-- `test_reader` takes a `claude:` or `codex:` id and runs headless with read-only tools.
+- `test_reader` takes a `claude:`, `codex:` or `grok:` id and runs headless with read-only tools.
 - Teammate sessions (`models.crew`) run in Claude Code, pi or a harness from [harnesses.md](harnesses.md), so an OpenCode id there stops `crew start` with a line saying so.
 - `run` and `resume` send every model they may call one tiny prompt before they clone anything.
   A wrong id or preset stops the run there with the provider's message.
@@ -180,6 +182,7 @@ A model id names the harness that runs it.
 | Claude Code | `--effort` | `low`, `medium`, `high`, `xhigh`, `max` |
 | pi | `--thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | Codex | `model_reasoning_effort` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` |
+| Grok | `--reasoning-effort` | whatever the model takes |
 | OpenCode | `--variant` | the provider's own variant names |
 
 - A level the harness does not take stops every command at startup, naming the setting.
@@ -224,7 +227,7 @@ The default lists are:
 "models": { "tiers": { "frontier": [{ "model": "claude:claude-opus-5-5", "effort": "high" }] } }
 ```
 
-A Codex session with no `harnesses.codex` block also puts every entry of these lists on a `claude` or `claude:<id>` model on bare `codex`, with its effort kept, and a `codex` block still replaces that default whole, see [harnesses.md](<harnesses.md>).
+A Codex session with no `harnesses.codex` block also puts every entry of these lists on a `claude` or `claude:<id>` model on bare `codex`, with its effort kept, and a `codex` block still replaces that default whole; a Grok session does the same with `grok` and its `grok` block, see [harnesses.md](<harnesses.md>).
 
 `prices` gives the list price of a model in dollars per million tokens: two numbers (input, output) or four (input, output, cache write, cache read).
 Your entries are added to the built-in ones and win over them.
@@ -246,7 +249,7 @@ A file that is not an object, or a `frontier` that is negative or not a number, 
 A harness is the program that runs a model, and [harnesses.md](harnesses.md) lists them.
 A `harnesses.<name>` block is merged over the workspace's settings one level deep for a session of that harness.
 Each block needs `models.crew.default`.
-Claude Code needs no block, and Codex has a built-in one that a `codex` block replaces, see [harnesses.md](<harnesses.md>).
+Claude Code needs no block, and Codex and Grok each have a built-in one that a block of their name replaces, see [harnesses.md](<harnesses.md>).
 The `harnesses` key itself is gone from the merged settings.
 
 ```json
@@ -265,6 +268,7 @@ The `harnesses` key itself is gone from the merged settings.
 ```
 
 A Codex session reads its crew models from the `codex` block, else from the default made from the top level, which puts every Claude model on bare `codex`, and every other key from the workspace.
+A Grok session does the same with the `grok` block and bare `grok`.
 
 ## Providers
 
@@ -287,7 +291,7 @@ Using one:
   pi's own `models.json` is never touched.
 - A bare `<provider>/<model>` runs it in OpenCode.
 - Any model setting can name one: `models.implementer`, `fallback`, `fix`, and every `models.crew` entry (those must use the `pi:` form).
-  `test_reader` cannot, since it takes a `claude:` or `codex:` id.
+  `test_reader` cannot, since it takes a `claude:`, `codex:` or `grok:` id.
 - Claude Code never runs a local model.
 - A local call costs `$0.0000` and shows up in the cost line as a row under the provider's name, with its calls and tokens.
 
@@ -501,7 +505,7 @@ A bad entry stops the command with one line that names the entry.
 | `prices must be an object of model id to 2 or 4 numbers, not <value>` | Make `prices` a map of model id to a list of 2 or 4 numbers. |
 | `prices.<model> must be 2 or 4 numbers` | Give that model 2 numbers (input, output) or 4 (input, output, cache write, cache read). |
 | `providers.<name> is reserved: codex, gemini, grok name harnesses, not providers` | Pick another name. |
-| `no "harnesses.<name>" block` | Add the block for that harness, which only `gemini` and `grok` need today, see [Harnesses](<#harnesses>). |
+| `no "harnesses.<name>" block` | Add the block for that harness, which only `gemini` needs today, see [Harnesses](<#harnesses>). |
 | `harnesses.<name>.models.crew has no "default"` | Add `models.crew.default` to the block. |
 | `... teammate sessions run in Claude Code, pi, ...: use ...; OpenCode ids are for implementers only` | Use an id of a harness the line names under `models.crew`. |
 

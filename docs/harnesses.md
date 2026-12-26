@@ -1,7 +1,7 @@
 # Harnesses
 
 A harness is the agent CLI a session runs in.
-Compose runs its agents in Claude Code, in pi, in OpenCode, and in Codex.
+Compose runs its agents in Claude Code, in pi, in OpenCode, in Codex, and in Grok.
 This page says how a model id picks the harness, which harnesses exist, and which role runs in which.
 
 - [What a harness is](#what-a-harness-is)
@@ -30,13 +30,15 @@ The start of a model id names the harness.
 | `pi:<provider/model>` | pi | that provider's model |
 | `codex:<model>` | Codex | that model |
 | `codex` | Codex | its default model |
+| `grok:<model>` | Grok | that model |
+| `grok` | Grok | its default model |
 | anything else | OpenCode | that model id, for implementers only |
 
-- `claude:`, `pi:` and each row key of the [harness table](#the-harness-table) (`codex:<model>`, and bare `codex`) name a harness.
+- `claude:`, `pi:` and each row key of the [harness table](#the-harness-table) (`codex:<model>` and `grok:<model>`, and bare `codex` and `grok`) name a harness.
 - `codex`, `gemini` and `grok` are reserved: none of them can be a provider name under `providers` in the config, and a config that names one stops with a line saying so.
 - Any other id is an OpenCode model id.
   OpenCode runs implementers, fallbacks and fix rounds only, never a teammate or a team lead.
-- `gemini:` and `grok:` are not harness ids yet, see [What is not covered yet](#what-is-not-covered-yet).
+- `gemini:` is not a harness id yet, see [What is not covered yet](#what-is-not-covered-yet).
 
 ## The harness table
 
@@ -49,7 +51,7 @@ A row is non-empty only when the harness is supported, and the row keys are the 
 | `codex` | Codex: the `codex` executable, its home (`CODEX_HOME`, else `~/.codex`), the `$` that starts its skill (`$compose`), the command that probes a model, the command that runs one headless turn, the `codex login status` check, and the hooks `compose setup` installs for it |
 | `pi` | pi as the engineering manager's CLI, a native row: the `pi` executable, its home (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) and the `/skill:` that starts its skill (`/skill:compose`). It has no session variable and no hooks, and it is not a crew harness: `crew_rows()` leaves it out, so `pi:<provider/model>` ids keep their own code path, and `RESERVED` leaves it out too |
 | `gemini` | reserved, with no row yet |
-| `grok` | reserved, with no row yet |
+| `grok` | Grok: the `grok` executable, its home (`GROK_HOME`, else `~/.grok`), the `/` that starts its skill (`/compose`), the command that probes a model, the command that runs one headless turn, the `grok models` sign-in check, the variables compose sets for it, and the 12 seconds compose waits before its first prompt. It has no hooks |
 
 The reserved names are exactly the keys of this table, so a new key reserves its name the moment it is added.
 
@@ -57,23 +59,27 @@ The reserved names are exactly the keys of this table, so a new key reserves its
 
 | Role | Runs in | Where it is decided |
 |---|---|---|
-| Engineering manager | the CLI you started it in: `claude` then `/compose`, `codex` then `$compose`, or `pi` then `/skill:compose` | `compose setup` prints the next line |
-| Team lead | Claude Code, pi or Codex | `crew start`, through `models.crew` |
-| Teammates (every other `crew start` session) | Claude Code, pi or Codex | `crew start`, through `models.crew` |
-| Implementer, fallback, fix | Claude Code, pi, OpenCode or Codex | `models.implementer`, `models.fallback`, `models.fix`, each with an optional effort, see [Implementer effort](config.md#implementer-effort) |
-| `test_reader` | Claude Code or Codex | `models.test_reader` |
+| Engineering manager | the CLI you started it in: `claude` then `/compose`, `codex` then `$compose`, `grok` then `/compose`, or `pi` then `/skill:compose` | `compose setup` prints the next line |
+| Team lead | Claude Code, pi, Codex or Grok | `crew start`, through `models.crew` |
+| Teammates (every other `crew start` session) | Claude Code, pi, Codex or Grok | `crew start`, through `models.crew` |
+| Implementer, fallback, fix | Claude Code, pi, OpenCode, Codex or Grok | `models.implementer`, `models.fallback`, `models.fix`, each with an optional effort, see [Implementer effort](config.md#implementer-effort) |
+| `test_reader` | Claude Code, Codex or Grok | `models.test_reader` |
 
 - The engineering manager is not started by compose.
-  When Claude Code is not installed and another harness is set up, the last line of `compose setup` inside herdr is `next: run codex in a pane and type $compose`.
+  When Claude Code is not installed and another harness is set up, the last line of `compose setup` inside herdr is `next: run codex in a pane and type $compose`, or with Grok set up and no Codex, `next: run grok in a pane and type /compose`.
   With only pi set up, it is `next: run pi in a pane and type /skill:compose`.
   Otherwise it is `next: run claude in a pane and type /compose`, and outside herdr it is `next: run compose to open herdr` either way.
-- Teammates and the team lead run in Claude Code, pi or Codex.
-  `crew start` stops on any other id, naming the three harnesses and ending with `OpenCode ids are for implementers only`.
+- Teammates and the team lead run in Claude Code, pi, Codex or Grok.
+  `crew start` stops on any other id, naming the four harnesses and ending with `OpenCode ids are for implementers only`.
 - A Codex teammate needs a signed-in Codex.
   `crew start` checks `codex login status` first, and never signs in for you.
+- A Grok teammate needs a signed-in Grok.
+  `crew start` reads `grok models` first, and never signs in for you.
+  compose then waits 12 seconds before the first prompt, because Grok loses text typed earlier.
 - An implementer, a fallback and a fix round on a `codex` id run through `codex exec`, headless and without a session, in the task's clone.
-- `test_reader` runs the same way with a read-only sandbox, so the reader can point at a file and line but never edit or run anything.
-  It takes a `claude:` or a `codex` id, and an id that names neither turns the reader off.
+  On a `grok` id they run the same way, through `grok -p`.
+- `test_reader` runs the same way with a read-only sandbox (on a `grok` id, with each tool that writes denied), so the reader can point at a file and line but never edit or run anything.
+  It takes a `claude:`, a `codex` or a `grok` id, and an id that names neither turns the reader off.
 
 - A pi engineering manager has no hooks: pi has no `hooks.json`, so `guard`, `skillcheck` and `reenter` do not run in it, as in a pi teammate.
   `compose setup` links the skill to `<pi home>/skills/compose` and copies each command as `compose-<name>/SKILL.md`, so `/skill:compose-away` and the others work.
@@ -85,16 +91,19 @@ Which model each role gets under a harness comes from that harness's `harnesses.
 The block is merged over the top level, one level deep, so it only names what differs.
 The session's harness is the `crew start --harness <name>` flag.
 Without the flag it is `COMPOSE_HARNESS`.
-Without that it is the harness whose own session variable is set, which for Codex is `CODEX_THREAD_ID`, so a session started by hand in Codex picks the `codex` block with no flag.
+Without that it is the harness whose own session variable is set, which for Codex is `CODEX_THREAD_ID` and for Grok is `GROK_SESSION_ID`, so a session started by hand in Codex picks the `codex` block with no flag, and one in Grok the `grok` block.
+That Grok sets its variable in the shell where `compose` runs has not been seen; if it does not, set `COMPOSE_HARNESS=grok`.
 That check comes before `CLAUDECODE`, because a Codex started from a Claude Code shell still carries `CLAUDECODE=1`.
+So a Claude Code session started from inside a Grok shell reads as a Grok session, as it reads as a Codex session from inside a Codex shell; `COMPOSE_HARNESS=claude` or `crew start --harness claude` overrides it.
 With none of them it is `claude` under Claude Code (`CLAUDECODE=1`), and `claude` has no block.
 A harness with a built-in default needs no block in `~/.compose/config.json`.
 Codex has one, made from the top level: every role on `claude` or a `claude:<id>` model runs on `codex`, Codex's own default model, and a role on any other model keeps it.
-A `harnesses.codex` block replaces that default whole.
+Grok has one made the same way, with `grok` in place of `codex`.
+A `harnesses.codex` or `harnesses.grok` block replaces that default whole.
 compose never writes the block or any other part of the config.
 A block whose `models.crew` has no `default` stops with a line saying so.
-A harness other than `claude` with no built-in default and no block stops with a line naming it, which is `gemini` and `grok` today.
-In a Codex session with no block, every `models.tiers` entry on a `claude` or `claude:<id>` model, the default lists included, also runs on `codex` with its effort kept, and a `harnesses.codex` block still replaces that default whole.
+A harness other than `claude` with no built-in default and no block stops with a line naming it, which is only `gemini` today.
+In a Codex or Grok session with no block, every `models.tiers` entry on a `claude` or `claude:<id>` model, the default lists included, also runs on `codex` (in Grok, on `grok`) with its effort kept, and that harness's block still replaces the default whole.
 
 A block with no `designer` entry still gets the built-in designer default, `claude:claude-opus-5-5`, which needs Claude Code.
 
@@ -103,20 +112,28 @@ The block, its keys and what a bad entry does are in [config.md](config.md), so 
 ## Safety
 
 A harness session runs tools on this machine, so this section is the page's safety half: what a session may do, and what compose never does.
-For Codex, the only row in `HARNESSES` so far, the fences live in `bin/fc_harness.py`: `_codex_argv` for a crew session and `_codex_once` for a one-shot turn.
+The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a crew session, and `_codex_once` and `_grok_once` for a one-shot turn.
 
 - A Codex teammate or the team lead runs in MH-9's fence: `-s workspace-write -a never`, the network on, and the cwd trusted.
 - `--add-dir` gives the session the results folder and the checkout's git dirs, and the team lead also gets compose's config folder and the treehouse pool.
 - A session may therefore write inside its cwd and every folder the fence adds, and it may use the network; with `-a never` it never waits on an approval prompt.
 - The one-shot fence is a departure from MH-9's words the product owner confirmed (NEB-1533, 2026-10-22): the test reader's turn gets `-s read-only`, and every other one-shot turn gets `-s workspace-write` with the network on and `--add-dir` for the git dirs only.
 
-- `compose setup` writes compose's hooks into the harness home's `hooks.json` and their trust records into its `config.toml`, merged into whatever is already there, never replaced.
+- A Grok teammate runs with `--permission-mode bypassPermissions` and no sandbox: it never waits on an approval, it uses the network, and it may write anywhere your user can, as a pi teammate may.
+- The test reader's turn on a `grok` id denies each tool that writes, with `--deny`.
+- A Grok session has none of compose's hooks: `guard`, `skillcheck` and `reenter` do not run in it, as in pi.
+- compose turns off Grok's reading of Claude Code's hooks in the sessions it starts, and its own Stop hook returns at once in a Grok session you started yourself.
+
+- For Codex, `compose setup` writes compose's hooks into the harness home's `hooks.json` and their trust records into its `config.toml`, merged into whatever is already there, never replaced.
 - Each trust record is keyed by the resolved `hooks.json` path, so a symlinked `CODEX_HOME` still matches.
 - compose never passes `--dangerously-bypass-hook-trust`.
 
-- herdr gives every new pane the row's `home_env` (`CODEX_HOME`) when the caller has it set, and `PATH`; the pane rules are in [herdr.md](herdr.md).
+- herdr gives every new pane the row's `home_env` (`CODEX_HOME`, `GROK_HOME`) when the caller has it set, and `PATH`; the pane rules are in [herdr.md](herdr.md).
 - Before a Codex `crew start`, it runs the row's read-only sign-in check, `codex login status`, with the pane's home.
-- compose never signs in, and it never presses a key on a sign-in screen: a failed check exits with `login_message`'s text, which names the `codex login` to run yourself.
+- Before a Grok start compose runs `grok models`, which reads the sign-in and starts no agent, and asks a second time because an expired token is refreshed by the first.
+- compose never signs in, and it never presses a key on a sign-in screen it can tell: a failed check exits with `login_message`'s text, which names the `codex login` or `grok login` to run yourself.
+- compose cannot tell Grok's sign-in or trust screen yet, so it types a Grok teammate's brief once, and never presses Enter or types it again.
+  A Grok not seen to start on its brief within about 20 seconds keeps its tab and is reported `blocked`, so look in the tab.
 
 - compose still starts on Python 3.9, so no module imports `tomllib` at module level.
 - `trust_state` in `bin/fc_checks.py` reads the trust file's TOML by trying `import tomllib` inside the function, falling back to a line parser when the Python has no `tomllib` (3.9 does not).
@@ -125,6 +142,7 @@ For Codex, the only row in `HARNESSES` so far, the fences live in `bin/fc_harnes
 
 1. Add a non-empty row to `HARNESSES` in `bin/fc_harness.py`, under its reserved key when it has one.
    A row names the executable, the home variable and its default, the session variable, the sigil that starts the skill, an example model id, the probe, the headless command, the parser of its events, the sign-in check and the hooks.
+   Three fields are optional: `env`, the variables its sessions and turns are given; `login_text`, the words a sign-in check that exits 0 either way must print; and `settle`, the seconds `crew start` waits before the first prompt.
 2. Nothing else lists harnesses.
    `RESERVED` and `rows()` read the table, and `harness_of`, `crew_argv` and `once_command` choose the row from the model id.
 3. Document the row key on this page, in the prefix rule and the table.
@@ -132,7 +150,12 @@ For Codex, the only row in `HARNESSES` so far, the fences live in `bin/fc_harnes
 
 ## What is not covered yet
 
-- Gemini (NEB-1490) and Grok (NEB-1524) are not supported yet.
-  `gemini` and `grok` are reserved names with no row, so neither `gemini:` nor `grok:` runs anything.
+- Gemini (NEB-1490) is not supported yet.
+  `gemini` is a reserved name with no row, so `gemini:` runs nothing.
+- Grok's flags were read from other tools and not run here (2026-12-26).
+  The comment above the `GROK_` constants in `bin/fc_harness.py` lists each command to run and what to change.
+- Whether a Grok session you started yourself runs compose's Claude Code hooks has not been seen.
+- A Grok sign-in with only `XAI_API_KEY` may be refused.
+- A used-up Grok balance fails the turn and does not halt the run for payment.
 - Outside herdr, bare `compose` prints `opening herdr session compose: run claude in a pane and type /compose`.
-  It names only `claude` and `/compose`, also when Codex is the harness you set up.
+  It names only `claude` and `/compose`, also when Codex or Grok is the harness you set up.

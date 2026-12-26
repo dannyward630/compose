@@ -92,9 +92,10 @@ If an id or preset is wrong, the run stops with the provider's message.
 `fallback_after` is how many failed attempts a task gets on its own model before `fallback` takes over.
 A rate limit, or a provider too busy to start the turn (a 429 or a 5xx before any token), switches at once.
 `test_reader` reads each failed test run and writes the implementer's fix brief.
-It takes a `claude:` or `codex:` model and runs headless with read-only tools.
+It takes a `claude:`, `codex:` or `grok:` model and runs headless with read-only tools.
 A `claude:` reader bills to the Claude Code subscription, never an API key or OpenRouter: every headless Claude call the CLI makes drops `ANTHROPIC_*` (key, auth token, base URL, model overrides) from its environment.
 A `codex:` reader bills to the ChatGPT subscription, booked at `$0`.
+A `grok:` reader bills to the Grok subscription, booked at `$0`.
 `null` sends the raw test output alone.
 It is not probed first: when it fails, the raw output goes back instead.
 
@@ -107,6 +108,8 @@ A model id names its harness:
 | `claude` | Claude Code with its default model |
 | `codex:<model>` | Codex with that model, see [harnesses.md](harnesses.md) |
 | `codex` | Codex with its default model |
+| `grok:<model>` | Grok with that model, see [harnesses.md](harnesses.md) |
+| `grok` | Grok with its default model |
 | anything else | OpenCode |
 
 A Claude implementer and the test reader start lean, with `--safe-mode --strict-mcp-config`: no user CLAUDE.md, skills, plugins, hooks, or MCP servers, about 8K input tokens a turn instead of about 200K.

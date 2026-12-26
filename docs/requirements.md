@@ -39,6 +39,7 @@ Setup installs these unless you skip them.
 | trail | `file:line` context packs for implementers | `npm i -g @trailhq/trail-code` |
 | herdr integrations | herdr shows pi and Claude Code agents' state (the Claude one needs Claude Code) | `herdr integration install pi`, `herdr integration install claude` |
 | Codex | a harness for the team lead, implementers, fix rounds and the test reader as well as teammate sessions; you sign in with `codex login`, and setup links its skill, commands and hooks | `codex login` (setup never installs Codex and never signs in for you; its rows only link, copy and write) |
+| Grok | a harness for the team lead, implementers, fix rounds and the test reader as well as teammate sessions; you sign in with `grok login`, and setup links its skill and commands | `grok login` (setup never installs Grok and never signs in for you; its rows only link and write) |
 | herdr config | herdr's own toasts and sounds stay off | setup writes it ([new-machine.md](new-machine.md#herdr-settings)) |
 | `TEXT_MODEL` lines | the fast model (the review when `models.review` is unset; and the figma judge, which shows it the screens of a violation to name the element) and jev's text helper | setup adds them to `~/.compose/.env` when absent |
 | git rerere | stacks that rebase cleanly | `git config --global rerere.enabled true`, set only when unset |
@@ -106,6 +107,7 @@ You need the `gpt-oss-120b-cerebras` preset (model `openai/gpt-oss-120b`, provid
 | `~/.config/figma-context-mcp/.env` | Framelink's Figma token (mode 600); it never goes on a command line |
 | `~/.pi/agent/` | pi's `models.json` (setup declares `openrouter-fast`), its own `auth.json`, and the herdr extension |
 | `CODEX_HOME` (default `~/.codex`) | Codex's `skills/compose`, `skills/compose-<name>`, `hooks.json` and `config.toml` |
+| `GROK_HOME` (default `~/.grok`) | Grok's `skills/compose` and `skills/compose-<name>` |
 | `~/.config/herdr/config.toml` | herdr's config: copied from `bin/herdr.toml` when absent, else only the two notification lines are set |
 
 ## Read only when present
@@ -132,6 +134,7 @@ These need no install.
 | `COMPOSE_TEST_SLOTS=<n>` | how many full-suite `compose timed` commands run at once on this machine (default 1); the next waits for a slot and says so. `COMPOSE_QUICK_SLOTS=<n>` is the same for every other command (`--help`, `uv sync`, or a test run with a `-k`/`-run`/`--grep` filter or one test file or module), in lanes apart from the suites (default 2). `COMPOSE_TEST_JOBS=<n>` is how many test files `python3 -m tests.run` runs side by side (default: a quarter of the cores; `-j` overrides it) |
 | `COMPOSE_NO_HERDR=1` | bare `compose` opens no terminal host; it prints the usage. Every subcommand runs headless, inside a host too: no space, tab, pane, or agent |
 | `CODEX_HOME` | where Codex keeps its files; setup writes Codex's skills, hooks and config there |
+| `GROK_HOME` | where Grok keeps its files; setup writes Grok's skills there |
 | `COMPOSE_HARNESS` | the harness a session uses ([harnesses.md](harnesses.md)) |
 | `COMPOSE_INSTALL_DIR` | where `install.sh` puts the checkout (default `~/.compose/src`) |
 | `COMPOSE_FAKE_402=<provider>` | simulate a billing halt (tests) |

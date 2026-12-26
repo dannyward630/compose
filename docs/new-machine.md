@@ -31,6 +31,8 @@ Without `claude` on the PATH it runs every step that does not need it, skips the
 | Codex skill link | default | links the skill into Codex's `skills/compose` under `CODEX_HOME`; ok when `codex` is not on the PATH | no |
 | Codex commands | default | writes the `skills/compose-<name>` command skills under `CODEX_HOME`; ok when `codex` is not on the PATH | no |
 | Codex hooks | default | writes `hooks.json` and the trust records in `config.toml` under `CODEX_HOME`; ok when `codex` is not on the PATH | no |
+| Grok skill link | default | links the skill into Grok's `skills/compose` under `GROK_HOME`; ok when `grok` is not on the PATH | no |
+| Grok commands | default | writes the `skills/compose-<name>` command skills under `GROK_HOME`; ok when `grok` is not on the PATH | no |
 | Keys | required | saves the OpenRouter key (which Jev also runs on) and the Linear key into `~/.compose/auth.json` | no |
 | Homebrew, uv, jev | default | installs Homebrew when missing, uv, and the `jev/` environment | no |
 | trail, treehouse | default | installs `@trailhq/trail-code` and treehouse | no |
@@ -48,6 +50,8 @@ It exits 1 when the probe fails, and prints how to create the OpenRouter preset 
 With `--yes`, setup ends with `compose is ready`, or with `compose is installed but not ready:` and one line per missing required step.
 Then it tells you the next move: `compose` outside herdr, or `claude` in a pane and `/compose` inside it.
 With no Claude Code and Codex set up, setup still finishes and says `next: run codex in a pane and type $compose`.
+With no Claude Code, Grok set up and no Codex, it says `next: run grok in a pane and type /compose`.
+If you install Grok after compose, run `compose setup` once more.
 [harnesses.md](harnesses.md) has the rest about harnesses.
 
 ## herdr settings
