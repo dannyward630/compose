@@ -83,6 +83,22 @@ class SessionUsage(unittest.TestCase):
             time.sleep(0.01)
             write(d / "a2.jsonl", [user("Your brief is the file /p/a.brief.md.", 50)], now - 10)
             self.assertEqual(fc_sessions.find_session(cwd, START, "/p/a.brief.md"), d / "a2.jsonl")
+        write(d / "c.jsonl", [{"type": "summary"}])  # a new log whose first turn is not written yet: the directory will not change again
+        self.assertIsNone(fc_sessions.find_session(cwd, START, "/p/c.brief.md"))
+        with (d / "c.jsonl").open("a") as f:
+            f.write(json.dumps(user("/p/c.brief.md", 60)) + "\n")
+        self.assertEqual(fc_sessions.find_session(cwd, START, "/p/c.brief.md"), d / "c.jsonl")
+
+    def test_a_teammate_is_found_after_the_time_zone_changed(self):
+        cwd, brief, later = "/w/.t/z", self.home / "a.brief.md", "2026-10-17 23:05:00"
+        log = fc_sessions.log_dir(cwd) / "a.jsonl"
+        write(log, [user(f"Your brief is the file {brief}.", 5)])
+        self.assertIsNone(fc_sessions.find_session(cwd, later, brief))  # no brief file: started_at is all there is
+        write(brief, ["brief"], time.mktime(time.strptime(START, "%Y-%m-%d %H:%M:%S")))
+        self.assertEqual(fc_sessions.find_session(cwd, later, brief), log)
+        os.utime(brief)  # touched long after: what started_at finds is still found
+        fc_sessions._found.clear()
+        self.assertEqual(fc_sessions.find_session(cwd, START, brief), log)
 
 
 class SessionDiskCache(unittest.TestCase):
@@ -112,7 +128,7 @@ class SessionDiskCache(unittest.TestCase):
         want, opens, _ = self.read()
         self.assertEqual(opens, 1)
         saved = json.loads(self.saved.read_text())
-        self.assertEqual(sorted(saved), ["model", "offset", "result", "seen", "stat", "sums", "turns"])
+        self.assertEqual(sorted(saved), ["days", "model", "offset", "result", "seen", "stat", "sums", "turns"])
         self.assertEqual((saved["seen"], saved["offset"], saved["result"]), (["m1", "m2"], self.log.stat().st_size, want))
         self.assertEqual([x.name for x in self.saved.parent.iterdir()], [self.saved.name])
         before = self.saved.read_bytes()
@@ -176,6 +192,32 @@ class SessionDiskCache(unittest.TestCase):
         with mock.patch("os.replace", side_effect=FileNotFoundError):
             self.assertEqual(self.read()[0], want)
 
+    def test_usage_on_a_day(self):
+        def at(mid, *when):
+            stamp = datetime.fromtimestamp(time.mktime((*when, 0, 0, -1)), timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            return dict(asst(mid, input_tokens=1, output_tokens=2), timestamp=stamp)
+        write(self.log, [at("m1", 2026, 10, 16, 23, 59, 59), at("m2", 2026, 10, 17, 0, 0, 1), at("m2", 2026, 10, 17, 0, 0, 2)])
+        one = {"input": 1, "cache_created": 0, "cache_read": 0, "output": 2}
+        self.assertEqual((fc_sessions.usage_on(self.log, "2026-10-16"), fc_sessions.usage_on(self.log, "2026-10-17")), (one, one))
+        os.utime(self.log, (1_000_000, 1_000_000))
+        with mock.patch("builtins.open", side_effect=AssertionError("opened")), mock.patch("io.open", side_effect=AssertionError("opened")):
+            self.assertEqual(fc_sessions.usage_on(self.log, "2026-10-17"), dict.fromkeys(one, 0))
+
+    def test_a_cache_from_before_days_is_read_afresh_only_when_the_log_grew_today(self):
+        self.two()  # both messages are of START's day; the log's mtime is long before it
+        want = self.read()[0]
+        old = {k: v for k, v in json.loads(self.saved.read_text()).items() if k != "days"}
+        self.saved.write_text(json.dumps(old))
+        self.assertEqual(self.read(), (want, 0, 0))
+        fc_sessions._cache.clear()
+        self.assertEqual(fc_sessions.usage_on(self.log, "2026-10-17")["input"], 0)
+        os.utime(self.log)
+        self.assertEqual(fc_sessions.usage_on(self.log, "2026-10-17")["input"], 4)
+        self.saved.write_text(json.dumps(old))
+        with self.log.open("a") as f:
+            f.write(json.dumps(asst("m3", input_tokens=5)) + "\n")
+        self.assertEqual((self.read()[2], fc_sessions.usage_on(self.log, "2026-10-17")["input"]), (3, 9))  # grown: all of it, not the tail
+
 
 def project():
     proj = Path(tempfile.mkdtemp())
@@ -212,6 +254,9 @@ class CostRows(unittest.TestCase):
                          {"turns": 4, "input": 10, "cache_created": 200, "cache_read": 3000, "output": 40, "note": ""})
         brief = self.proj / "results" / "crew" / "a-late.brief.md"
         self.assertIn((str(self.proj), "2026-10-17 09:00:00", brief), [(str(c.args[0]), c.args[1], Path(c.args[2])) for c in self.find.call_args_list])
+        with mock.patch.object(fc_sessions, "usage_on", return_value={"input": 1}):
+            self.assertEqual([(x["started_at"], x["day"]) for x in fc_cost.rows(self.proj, day="2026-10-17")[:2]],
+                             [("2026-10-17 08:00:00", None), ("2026-10-17 09:00:00", {"input": 1})])
         run = {x["name"]: x for x in r[2:]}
         self.assertEqual(len(r), 4)
         self.assertEqual({k: run["pi:openrouter/x"][k] for k in ("role", "turns", "input", "cache_created", "cache_read", "output")},

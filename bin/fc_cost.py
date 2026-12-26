@@ -17,9 +17,9 @@ def ref_dollars(model, input, cache_created, cache_read, output):
     return (input * price[0] + output * price[1] + cache_created * price[2] + cache_read * price[3]) / 1e6
 
 
-def rows(proj: Path, runs=()) -> list[dict]:
+def rows(proj: Path, runs=(), day=None) -> list[dict]:
     """The teammate sessions, then the run providers. `runs` are the project's run-end lines of the run history: when there are
-    any, the providers total every run (run-cost.json holds only the latest); else run-cost.json is read."""
+    any, the providers total every run (run-cost.json holds only the latest); else run-cost.json is read. With `day` ("YYYY-MM-DD"), each teammate also has that day's tokens."""
     proj = Path(proj)
     out = []
     crew = proj / "results" / "crew"
@@ -34,9 +34,11 @@ def rows(proj: Path, runs=()) -> list[dict]:
     records.sort(key=lambda c: c.get("started_at", ""))
     for c in records:
         row = {"name": c["name"], "role": c["role"], "model": c.get("model", ""),
-               **dict.fromkeys(FIELDS, None), "note": "no session log"}
+               "started_at": c["started_at"], **dict.fromkeys(FIELDS, None), "note": "no session log"}
         brief = crew / (c["name"] + ".brief.md")
         log = fc_sessions.find_session(c.get("cwd"), c["started_at"], brief)
+        if day:
+            row["day"] = fc_sessions.usage_on(log, day) if log else None
         if log:
             u = fc_sessions.usage(log)
             row.update({k: u[k] for k in FIELDS})
