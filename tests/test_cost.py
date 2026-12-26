@@ -62,11 +62,12 @@ class SessionUsage(unittest.TestCase):
         d, now = fc_sessions.log_dir(cwd), time.time()
         write(d / "a_old.jsonl", [user("Your brief is the file /p/a.brief.md.", -121)], now - 35)
         write(d / "a.jsonl", [user("Your brief is the file /p/a.brief.md.", -60), asst("m1")], now - 40)
-        write(d / "b.jsonl", [user([{"type": "text", "text": "Your brief is the file /p/b.brief.md."}], 30)], now - 30)
+        write(d / "b.jsonl", [user([{"type": "image", "data": "PIXELS"}, {"type": "text", "text": "Your brief is the file /p/b.brief.md."}], 30)], now - 30)
         write(d / "later.jsonl", [user("other", 40), user("/p/a.brief.md", 41)], now - 20)
         self.assertEqual(fc_sessions.find_session(cwd, START, "/p/a.brief.md"), d / "a.jsonl")
         self.assertEqual(fc_sessions.find_session(Path(cwd), START, Path("/p/b.brief.md")), d / "b.jsonl")
         self.assertIsNone(fc_sessions.find_session(cwd, START, "/p/c.brief.md"))
+        self.assertNotIn("PIXELS", str(fc_sessions._firsts))
         write(d / "a2.jsonl", [user("Your brief is the file /p/a.brief.md.", 50)], now - 10)
         self.assertEqual(fc_sessions.find_session(cwd, START, "/p/a.brief.md"), d / "a2.jsonl")
 
@@ -83,11 +84,16 @@ class SessionUsage(unittest.TestCase):
             time.sleep(0.01)
             write(d / "a2.jsonl", [user("Your brief is the file /p/a.brief.md.", 50)], now - 10)
             self.assertEqual(fc_sessions.find_session(cwd, START, "/p/a.brief.md"), d / "a2.jsonl")
-        write(d / "c.jsonl", [{"type": "summary"}])  # a new log whose first turn is not written yet: the directory will not change again
+        write(d / "c.jsonl", [{"type": "summary"}])  # a new log whose first turn is not written yet
         self.assertIsNone(fc_sessions.find_session(cwd, START, "/p/c.brief.md"))
         with (d / "c.jsonl").open("a") as f:
             f.write(json.dumps(user("/p/c.brief.md", 60)) + "\n")
+        self.assertIsNone(fc_sessions.find_session(cwd, START, "/p/c.brief.md"))  # the miss is kept until the folder changes
+        time.sleep(0.01)
+        (d / "d.jsonl").symlink_to(d / "a2.jsonl")
         self.assertEqual(fc_sessions.find_session(cwd, START, "/p/c.brief.md"), d / "c.jsonl")
+        (d / "a2.jsonl").unlink()  # d.jsonl now lists a file that is gone, its first line remembered
+        self.assertEqual(fc_sessions.find_session(cwd, START, "/p/a.brief.md"), d / "a.jsonl")
 
     def test_a_teammate_is_found_after_the_time_zone_changed(self):
         cwd, brief, later = "/w/.t/z", self.home / "a.brief.md", "2026-10-17 23:05:00"
@@ -95,6 +101,7 @@ class SessionUsage(unittest.TestCase):
         write(log, [user(f"Your brief is the file {brief}.", 5)])
         self.assertIsNone(fc_sessions.find_session(cwd, later, brief))  # no brief file: started_at is all there is
         write(brief, ["brief"], time.mktime(time.strptime(START, "%Y-%m-%d %H:%M:%S")))
+        fc_sessions._found.clear()
         self.assertEqual(fc_sessions.find_session(cwd, later, brief), log)
         os.utime(brief)  # touched long after: what started_at finds is still found
         fc_sessions._found.clear()
@@ -128,7 +135,7 @@ class SessionDiskCache(unittest.TestCase):
         want, opens, _ = self.read()
         self.assertEqual(opens, 1)
         saved = json.loads(self.saved.read_text())
-        self.assertEqual(sorted(saved), ["days", "model", "offset", "result", "seen", "stat", "sums", "turns"])
+        self.assertEqual(sorted(saved), ["model", "offset", "quarters", "result", "seen", "stat", "sums", "turns"])
         self.assertEqual((saved["seen"], saved["offset"], saved["result"]), (["m1", "m2"], self.log.stat().st_size, want))
         self.assertEqual([x.name for x in self.saved.parent.iterdir()], [self.saved.name])
         before = self.saved.read_bytes()
@@ -193,20 +200,26 @@ class SessionDiskCache(unittest.TestCase):
             self.assertEqual(self.read()[0], want)
 
     def test_usage_on_a_day(self):
-        def at(mid, *when):
-            stamp = datetime.fromtimestamp(time.mktime((*when, 0, 0, -1)), timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-            return dict(asst(mid, input_tokens=1, output_tokens=2), timestamp=stamp)
-        write(self.log, [at("m1", 2026, 10, 16, 23, 59, 59), at("m2", 2026, 10, 17, 0, 0, 1), at("m2", 2026, 10, 17, 0, 0, 2)])
+        self.addCleanup(time.tzset)
+        sent = ("2026-10-16T23:59:59", "2026-10-17T00:00:01", "2026-11-02T04:30:00", "0001-01-01T00:00:00", "9999-12-31T23:59:59")
+        write(self.log, [dict(asst(at, input_tokens=1, output_tokens=2), timestamp=at + ".000Z") for at in sent + sent[:1]])
+        def days(tz):
+            with mock.patch.dict(os.environ, {"TZ": tz}):
+                time.tzset()
+                fc_sessions._cache.clear()
+                return [fc_sessions.usage_on(self.log, d)["input"] for d in ("2026-10-16", "2026-10-17", "2026-11-01")]
+        self.assertEqual(days("EST+5EDT,M3.2.0,M11.1.0"), [2, 0, 1])  # 11-01 is 25 hours long
+        self.assertEqual(days("UTC0"), [1, 1, 0])  # the cache of the first zone, asked in another
+        self.assertEqual(fc_sessions.usage(self.log)["turns"], 5)
         one = {"input": 1, "cache_created": 0, "cache_read": 0, "output": 2}
-        self.assertEqual((fc_sessions.usage_on(self.log, "2026-10-16"), fc_sessions.usage_on(self.log, "2026-10-17")), (one, one))
         os.utime(self.log, (1_000_000, 1_000_000))
         with mock.patch("builtins.open", side_effect=AssertionError("opened")), mock.patch("io.open", side_effect=AssertionError("opened")):
             self.assertEqual(fc_sessions.usage_on(self.log, "2026-10-17"), dict.fromkeys(one, 0))
 
-    def test_a_cache_from_before_days_is_read_afresh_only_when_the_log_grew_today(self):
+    def test_a_cache_from_before_quarters_is_read_afresh_only_when_the_log_grew_today(self):
         self.two()  # both messages are of START's day; the log's mtime is long before it
         want = self.read()[0]
-        old = {k: v for k, v in json.loads(self.saved.read_text()).items() if k != "days"}
+        old = dict({k: v for k, v in json.loads(self.saved.read_text()).items() if k != "quarters"}, days={})
         self.saved.write_text(json.dumps(old))
         self.assertEqual(self.read(), (want, 0, 0))
         fc_sessions._cache.clear()
