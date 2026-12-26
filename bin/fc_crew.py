@@ -318,15 +318,9 @@ def cmd_crew(a):
         fc_fleet.prompt(agent, first, check=True)
     except RuntimeError as e:
         if "agent_blocked" in str(e):  # a dialog before the first prompt (an MCP server, trust) is the product owner's to answer: keep the tab for it
-            if not tab and (tab := fc_background.show(pane)):  # a background teammate gets a tab now, so there is somewhere to answer it
-                fc_core.atomic_write(rec, json.dumps({**record, "tab": tab, "pane": pane}, indent=2))
-            dialog, whose = fc_fleet.dialog(agent), h["name"] if h else "Claude Code"
-            crew_up(proj, name)
-            write_report(proj, name, "blocked", f"waiting at a {whose} dialog before its brief: {dialog}")
-            crew_attention(proj, name, "blocked", dialog)
-            sys.exit(f"teammate {name} came up but waits at a {whose} dialog, so it has not taken its brief: {dialog}\n"
-                     f"Its tab {title!r} is left open for the product owner to answer it there; then send the brief with: "
-                     f"compose crew prompt --project {slug} --role {a.role} {shlex.quote(first)}")
+            whose = h["name"] if h else "Claude Code"
+            crew_hold(proj, record, tab, pane, f"waiting at a {whose} dialog before its brief", f"waits at a {whose} dialog, so it has not taken its brief",
+                      "for the product owner to answer it there; then send the brief with", first)
         crew_unstart(proj, name, pane, tab)
         sys.exit(f"teammate {name} came up but did not take its brief ({e}); its tab is closed and nothing is left registered: run the same crew start again")
     fc_fleet.pane_label(pane, title=f"{name}: {title}")
@@ -341,10 +335,11 @@ def cmd_crew(a):
                 crew_unstart(proj, name, pane, tab)
                 sys.exit(fc_harness.login_message(key))
             if len(crew_reports(proj, name)) <= seen and fc_fleet.agent_status(agent) not in ("working", "blocked", "done"):
+                if blind:  # it may be at work, seen late or on a host with no status for it: closing it would lose that, and a second start would run the brief twice
+                    crew_hold(proj, record, tab, pane, "not seen to start on its brief, look in its tab", "was not seen to start: the brief was typed once and no key was pressed after it, because "
+                              f"compose cannot tell {h['name']}'s sign-in or trust screen yet. Its screen", "to look at first: answer what it asks; only if the brief is not there, send it again with", first)
                 crew_unstart(proj, name, pane, tab)
-                did = (f"it was typed once and no key was pressed after it, because compose cannot tell {h['name']}'s sign-in or trust screen yet "
-                       f"(run `{h['exe']}` yourself in {cwd} and answer what it asks)") if blind else "Enter and sending it again did nothing"
-                sys.exit(f"teammate {name} did not start on its brief: {did}; its tab is closed and nothing is left registered: run the same crew start again")
+                sys.exit(f"teammate {name} did not start on its brief: Enter and sending it again did nothing; its tab is closed and nothing is left registered: run the same crew start again")
     crew_up(proj, name)
     for p in fc_fleet.pane_processes(pane)[:1]:  # a teammate works for hours: the Mac stays awake for as long as its session lives
         fc_proc.keep_awake(p["pid"])
@@ -355,6 +350,18 @@ def cmd_crew(a):
 def write_report(proj, name, state, message):
     with open(crew_dir(proj) / f"{name}.status", "a") as f:
         f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": state, "message": message}) + "\n")
+
+def crew_hold(proj, record, tab, pane, why, text, then, first):
+    """End a crew start whose session is up but not on its brief: its tab and record stay for the product owner, and it is reported blocked."""
+    name = record["name"]
+    if not tab and (tab := fc_background.show(pane)):  # a background teammate gets a tab now, so there is somewhere to answer it
+        fc_core.atomic_write(crew_dir(proj) / f"{name}.json", json.dumps({**record, "tab": tab, "pane": pane}, indent=2))
+    dialog = fc_fleet.dialog(record["agent"])
+    crew_up(proj, name)
+    write_report(proj, name, "blocked", f"{why}: {dialog}")
+    crew_attention(proj, name, "blocked", dialog)
+    sys.exit(f"teammate {name} came up but {text}: {dialog}\nIts tab {record['title']!r} is left open {then}: "
+             f"compose crew prompt --project {proj.name} --role {record['role']} {shlex.quote(first)}")
 
 def crew_unstart(proj, name, pane, tab):
     """Undo a crew start that did not take: stop what runs in its pane, close its tab (and the pane, where a host makes one without a
@@ -391,13 +398,6 @@ def crew_reporting_to(proj, key):
         if isinstance(c, dict) and c.get("reports_to") == key:
             out.append(c["name"])
     return out
-
-def crew_reregister(proj, name):
-    """A teammate whose record was lost (a start that gave up on it too early) reports anyway: rebuild the record from its live agent."""
-    ag = fc_fleet.agent(name)
-    if ag and ag.get("pane_id"):
-        fc_core.atomic_write(crew_dir(proj) / f"{name}.json", json.dumps({"name": name, "agent": name, "role": "", "title": ag.get("title") or name, "model": "claude", "cwd": ag.get("cwd", ""),
-                                                                   "space": ag.get("workspace_id"), "tab": ag.get("tab_id"), "pane": ag["pane_id"], "started_at": time.strftime("%Y-%m-%d %H:%M:%S")}, indent=2))
 
 def crew_attention(proj, name, state, message):
     """Badge the reporting pane (`needs you`, `blocked`, `done`); it never steals focus (`crew focus` jumps there on request).
@@ -459,7 +459,7 @@ def cmd_report(a):
     if a.state not in CREW_STATES:
         fc_reports.refuse(proj, a.as_, a.state, message, f"state is one of {', '.join(CREW_STATES)}")
     if not crew_record(proj, a.as_):
-        crew_reregister(proj, a.as_)
+        fc_reports.crew_reregister(proj, a.as_)
     if a.state == "needs-user":
         try:
             message = fc_ask.ask_gate(proj, message, (crew_record(proj, a.as_) or {}).get("reports_to", ""))

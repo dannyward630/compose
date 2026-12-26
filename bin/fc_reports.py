@@ -15,6 +15,13 @@ def crew_reports(proj, name):
     f = reports_dir(proj) / f"{name}.status"
     return [json.loads(l) for l in f.read_text().splitlines() if l.strip()] if f.exists() else []
 
+def crew_reregister(proj, name):
+    """A teammate whose record was lost (a start that gave up on it too early) reports anyway: rebuild the record from its live agent."""
+    ag = fc_fleet.agent(name)
+    if ag and ag.get("pane_id"):
+        fc_core.atomic_write(reports_dir(proj) / f"{name}.json", json.dumps({"name": name, "agent": name, "role": "", "title": ag.get("title") or name, "model": "claude", "cwd": ag.get("cwd", ""),
+                                                                   "space": ag.get("workspace_id"), "tab": ag.get("tab_id"), "pane": ag["pane_id"], "started_at": time.strftime("%Y-%m-%d %H:%M:%S")}, indent=2))
+
 def crew_closed(proj, name, why):
     """Mark the teammate's record closed, saying when and why."""
     f = reports_dir(proj) / f"{name}.json"

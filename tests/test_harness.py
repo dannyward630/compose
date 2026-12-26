@@ -533,12 +533,17 @@ class GrokStart(unittest.TestCase):
 
     def test_a_brief_that_does_not_start_is_typed_once_until_groks_sign_in_screen_is_known(self):
         text, sent = self.refused(status="idle")
-        self.assertEqual((sent, "did not start on its brief: it was typed once" in text, "Enter and sending" in text), (["prompt"], True, False))
-        self.assertIn(("tab", "close", "w9:t3"), self.calls)
-        retried = ["prompt"] + ["send-keys", "prompt"] * 3
-        with mock.patch.dict(fc_harness.HARNESSES["grok"], login_screens=("Sign in to Grok",)): self.assertEqual(self.refused(status="idle")[1], retried)
-        text, sent = self.refused("codex:gpt-6.1-sol", status="idle")
-        self.assertEqual((sent, "Enter and sending it again did nothing" in text), (retried, True))
+        self.assertEqual((sent, "the brief was typed once and no key was pressed after it" in text), (["prompt"], True))
+        self.assertRegex(text, "only if the brief is not there, .*: compose crew prompt --project shop --role tester 'Your brief is")
+        self.assertNotIn("run the same crew start again", text); self.assertNotIn(("tab", "close", "w9:t3"), self.calls)  # Grok may be at work on it: a second start would run the brief twice
+        rec = fc.fc_crew.crew_record(self.proj, "shop-tester")
+        self.assertEqual((rec["tab"], "booting" in rec, fc.fc_crew.crew_reports(self.proj, "shop-tester")[-1]["state"]), ("w9:t3", False, "blocked"))
+        def closes_after_retries(entry):
+            text, sent = self.refused(entry, status="idle")
+            self.assertEqual((sent, "Enter and sending it again did nothing" in text), (["prompt"] + ["send-keys", "prompt"] * 3, True), entry)
+            self.assertIn(("tab", "close", "w9:t3"), self.calls); self.assertIsNone(fc.fc_crew.crew_record(self.proj, "shop-tester"))
+        closes_after_retries("codex:gpt-6.1-sol")
+        with mock.patch.dict(fc_harness.HARNESSES["grok"], login_screens=("Sign in to Grok",)): closes_after_retries("grok:grok-4.6")
 
 
 class SignInCheck(unittest.TestCase):
