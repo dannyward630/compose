@@ -416,6 +416,15 @@ class FinishWithoutClaude(unittest.TestCase):
             self.setUp(); self.tools(**tools); lines, code, _ = self.finish()
             self.assertEqual((code, lines[-1]), (1, fc_finish.CLAUDE_MISSING), tools)
 
+    def test_grok_is_named_before_pi_when_claude_is_absent(self):
+        os.environ.pop("GROK_HOME", None); os.environ.pop("PI_CODING_AGENT_DIR", None)
+        for name, skills in (("grok", ".grok/skills"), ("pi", ".pi/agent/skills")):
+            (self.bin / name).write_text("#!/bin/sh\n"); (self.bin / name).chmod(stat.S_IRWXU)
+            (self.home / skills).mkdir(parents=True); (self.home / skills / "compose").symlink_to(self.co)
+        self.assertEqual(fc_steps.other_harness(self.co), "grok")
+        lines, code, _ = self.finish(*ONLY_CLAUDE)
+        self.assertEqual((code, lines[-1]), (0, "next: run grok in a pane and type /compose"))
+
 class CodexArgv(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
@@ -673,6 +682,44 @@ class GrokSignIn(unittest.TestCase):
     def test_no_executable_is_not_signed_in_and_the_message_names_the_command_to_run(self):
         with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "none")}): self.assertIs(fc_harness.signed_in("grok"), False)
         self.assertTrue(fc_harness.login_message("grok").endswith(f"run `GROK_HOME={self.tmp / 'gh'} grok login` yourself, then the same crew start again."))
+
+
+class GrokManager(unittest.TestCase):
+    NAME, setUp, tool = CodexSkillRow.NAME, CodexSkillRow.setUp, CodexSkillRow.tool
+
+    def test_the_stop_hook_returns_at_once_in_grok(self):
+        def reached(event, sid="s1"):  # what the hook got to: the pane env restore, then the role
+            rewake, seen = fc.fc_rewake, []
+            with mock.patch.dict(os.environ, {"GROK_SESSION_ID": sid, "CLAUDE_CODE_ENTRYPOINT": "cli"}), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(event))), \
+                    mock.patch.object(rewake.fc_hooks, "restore_pane_env", lambda cwd: seen.append("env")), mock.patch.object(rewake, "session_role", lambda ev: seen.append("role")):
+                rewake.cmd_rewake(None)
+            return seen
+        for event in ({"sessionId": "s1"}, {"session_id": "s1"}): self.assertEqual(reached(event), [], event)
+        for event in ({"session_id": "claude-2"}, {}): self.assertEqual(reached(event), ["env", "role"], event)  # Claude Code started from a Grok shell
+        self.assertEqual(reached({"session_id": ""}, sid=""), ["env", "role"])
+
+    def test_a_grok_session_is_known_by_its_variable(self):
+        self.assertEqual(fc_harness.detected({"GROK_SESSION_ID": "g", "CLAUDECODE": "1"}), "grok")
+        self.assertIsNone(fc_harness.detected({"GROK_SESSION_ID": "", "CLAUDECODE": "1"}))
+
+    def test_every_claude_role_runs_on_grok_in_a_grok_session(self):
+        crew = fc_config.settings(CodexDefaultBlock.CFG, "grok")[1]["models"]["crew"]
+        self.assertEqual((crew["orchestrator"]["model"], crew["orchestrator"]["effort"]), ("grok", "high"))
+        self.assertEqual([crew[r] for r in ("architect", "default", "designer", "planner")], ["grok", "grok", "grok", "pi:openai/gpt-6-astra"])
+
+    def test_setup_links_the_skill_and_copies_the_commands(self):
+        os.environ.pop("GROK_HOME", None); (self.co / "commands").mkdir(); (self.co / "commands/planner.md").write_text("# planner\n")
+        rows, skills = {r[0]: r for r in fc_steps.STEPS}, self.home / ".grok/skills"
+        pair = [rows["Grok skill link"], rows["Grok commands"]]
+        run = lambda: [fc_steprun.run_step(r, self.co, True, False, False)[0] for r in pair]
+        self.assertNotIn("Grok hooks", rows)
+        self.assertEqual(([fc_steps.check(r, self.co) for r in pair], run()), ([(True, "")] * 2, ["ok"] * 2))
+        self.assertFalse((self.home / ".grok").exists())  # no grok on PATH: nothing is made
+        self.tool("grok")
+        self.assertEqual([fc_steps.check(r, self.co) for r in pair], [(False, "~/.grok/skills/compose is missing"), (False, "~/.grok/skills/compose-planner/SKILL.md is missing")])
+        self.assertEqual((run(), run()), (["done"] * 2, ["ok"] * 2))
+        self.assertEqual((skills / "compose").resolve(), self.co.resolve())
+        self.assertEqual((skills / "compose-planner/SKILL.md").read_text(), "# planner\n")
 
 
 class HarnessTable(unittest.TestCase):
