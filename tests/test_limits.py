@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import json, os, sys, unittest
+import json, os, pwd, sys, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -38,6 +38,10 @@ class Replies(unittest.TestCase):
         for reply in (CODEX_OUT, {"id": 2, "result": []}):
             self.assertIsNone(fc_limits.codex(reply))
 
+    def test_a_text_that_could_name_a_person_is_refused(self):
+        self.assertEqual([fc_limits.word(x) for x in ("max", "me@example.com", "x" * 41)], ["max", None, None])
+        self.assertIsNone(fc_limits.window(10080, "me@example.com", 5, SOON))  # not the window of every model instead
+
 
 class Read(unittest.TestCase):
     def setUp(self):
@@ -46,14 +50,14 @@ class Read(unittest.TestCase):
         for p in (mock.patch.object(fc_limits, "ask", self.ask), mock.patch.object(fc_limits.fc_credit, "key", lambda timeout: self.answer("key")),
                   mock.patch.object(fc_limits, "login_path", lambda env: "/login"),
                   mock.patch.object(fc_limits.shutil, "which", lambda name, path: f"{path}/{name}" if path == "/login" else None),
-                  mock.patch.multiple(fc_limits.fc_config, CONFIG_PATH=self.file.with_name("config.json"), OPENROUTER_KEY="or-secret", WORKSPACE="work")):
+                  mock.patch.multiple(fc_limits.fc_config, CONFIG_PATH=self.file.with_name("config.json"), AUTH_PATH=self.file.with_name("auth.json"), OPENROUTER_KEY="or-secret", WORKSPACE="work")):
             p.start(); self.addCleanup(p.stop)
 
     def answer(self, name):
         self.asked.append(name)
         return self.replies[name]
 
-    def ask(self, argv, lines, answer, env):
+    def ask(self, argv, lines, answer, env, timeout):
         self.env = env
         reply = self.answer(Path(argv[0]).name)
         return reply if reply and answer(reply) else None
@@ -98,6 +102,24 @@ class Read(unittest.TestCase):
             with mock.patch.multiple(fc_limits.fc_config, **other):
                 self.assertIsNone(fc_limits.read(NOW + 1)["openrouter"])
 
+    def test_the_old_keys_credit_is_not_shown_for_a_new_key(self):
+        fc_limits.read(NOW)
+        self.replies["key"] = None
+        auth = self.file.with_name("auth.json")
+        auth.touch(); os.utime(auth, (NOW + 10,) * 2)
+        self.assertIsNone(fc_limits.read(NOW + 20)["openrouter"])
+
+    def test_what_another_compose_wrote_meanwhile_is_kept_but_for_a_sign_in_that_is_gone(self):
+        fc_limits.read(NOW)
+        other = self.file.read_text().replace(str(NOW), str(NOW + 401))  # it began after this one
+        def meanwhile(name):
+            self.file.write_text(other)
+            return {"codex": CODEX_OUT}.get(name)
+        with mock.patch.object(self, "answer", meanwhile):
+            both = fc_limits.read(NOW + 400)
+        self.assertEqual([(s["program"], s["as_of"]) for s in both["subscriptions"]], [("claude", None)])
+        self.assertNotIn("answered", json.loads(self.file.read_text())["codex"])
+
     def test_a_damaged_file_counts_as_none(self):
         self.file.parent.mkdir(exist_ok=True)
         for text in ('{"claude": {"as', '[]', '{"claude": {"asked": %d, "answered": %d, "windows": [3]}, "codex": 1, "openrouter": []}' % (NOW, NOW)):
@@ -105,8 +127,9 @@ class Read(unittest.TestCase):
             self.assertEqual(self.programs(NOW + 400)["codex"]["as_of"], None)
 
     def test_a_program_off_the_path_is_looked_for_on_the_login_shells(self):
-        with mock.patch.dict(os.environ, {"PATH": "", "OPENAI_API_KEY": "sk-1", "COMPOSE_ROLE": "x"}):
+        with mock.patch.dict(os.environ, {"PATH": "", "OPENAI_API_KEY": "sk-1", "COMPOSE_ROLE": "x", "USER": ""}):
             fc_limits.read(NOW)
+            self.assertEqual(self.env["USER"], pwd.getpwuid(os.getuid()).pw_name)  # without it Claude Code finds no sign-in
             self.assertEqual((self.env["PATH"], {"OPENAI_API_KEY", "COMPOSE_ROLE"} & set(self.env)), ("/login", set()))
             with mock.patch.object(fc_limits, "login_path", lambda env: None):  # a shell that hangs says nothing of what is installed
                 self.assertEqual(self.programs(NOW + 301)["codex"]["as_of"], NOW)
@@ -116,8 +139,10 @@ class Read(unittest.TestCase):
 
 class Ask(unittest.TestCase):
     def ask(self, code, timeout=8):
-        with mock.patch.object(fc_limits.fc_proc, "kill_group") as kill:  # each child leaves by itself once its stdin closes
-            return fc_limits.ask([sys.executable, "-c", code], [{"id": 1}], lambda o: o.get("id") == 1, dict(os.environ), timeout), kill.called
+        with mock.patch.object(fc_limits.fc_proc, "kill_group") as kill, mock.patch.object(fc_limits.fc_proc, "watch") as watch:  # each child leaves by itself once its stdin closes
+            said = fc_limits.ask([sys.executable, "-c", code], [{"id": 1}], lambda o: o.get("id") == 1, dict(os.environ), timeout)
+        watch.assert_called_once()  # or what it starts in a group of its own is never found
+        return said, kill.called
 
     def test_the_answer_is_found_after_noise_and_the_program_leaves_by_itself(self):
         self.assertEqual(self.ask("import sys\nprint('noise\\n[1]', flush=True)\nprint(sys.stdin.readline(), flush=True)\nsys.stdin.read()"), ({"id": 1}, False))
@@ -128,7 +153,7 @@ class Ask(unittest.TestCase):
 
     def test_the_login_shells_path_is_read_from_its_marked_line(self):
         said = [b"Welcome back", b"\x1b[0m" + fc_limits.MARK.encode() + b"/a:/b"]
-        with mock.patch.object(fc_limits, "talk", lambda argv, data, found, env, timeout: next(filter(None, map(found, said)))):
+        with mock.patch.object(fc_limits, "talk", lambda argv, data, found, env, timeout, watched: next(filter(None, map(found, said)))):
             self.assertEqual(fc_limits.login_path({}), "/a:/b")
 
 
