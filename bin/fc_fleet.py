@@ -418,13 +418,13 @@ def ready(name, timeout=60):
         time.sleep(2)
 
 def dialog(name):
-    """The dialog a blocked session shows (its title, text, and choices, on one line): everything below the last rule line, without the key hints; for Grok, whose
-    last line is `Key:action` hints under a prompt box and whose dialog is above that box, the end of the whole screen. "unknown" when the pane cannot be read."""
-    lines = read(name, lines=40, source="visible").rstrip().splitlines()
-    rules = [] if (grok := re.search(r"(Ctrl\+\S|Shift\+x|Tab):[a-z]", lines[-1] if lines else "")) else [i for i, ln in enumerate(lines) if ln.strip() and set(ln.strip()) <= set("─━-")]
-    body = [ln.strip().removeprefix("❯").strip() for ln in lines[rules[-1] + 1 if rules else 0:-1 if grok else None]]
+    """The dialog a blocked Claude session shows (its title, text, and choices, on one line): everything below the last rule line,
+    without the key hints. "unknown" when the pane cannot be read."""
+    lines = read(name, lines=40, source="visible").splitlines()
+    rules = [i for i, ln in enumerate(lines) if ln.strip() and set(ln.strip()) <= set("─━-")]
+    body = [ln.strip().removeprefix("❯").strip() for ln in lines[rules[-1] + 1 if rules else 0:]]
     text = " / ".join(ln for ln in body if ln and not set(ln) <= set("─━╌-") and not ln.startswith(("Enter to confirm", "Esc to")))  # a permission prompt frames its command in dashed rules
-    return (text[-400:] if grok else text[:400]) or "unknown"
+    return (grok := fc_harness.grok_dialog(lines)) and (agent(name) or {}).get("agent") == "grok" and grok or text[:400] or "unknown"  # the host is asked only on a match
 
 def login_screen(name):
     """The sign-in text on the agent's pane: the first `login_screens` text of any fc_harness row visible on it, else ""."""

@@ -174,6 +174,14 @@ def _grok_events(text):
     tin = sum(_as(int, u.get(k)) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     return _as(str, res.get("result")) if _grok_succeeded(res) else "", tools, {"tokens_in": tin, "tokens_out": _as(int, u.get("output_tokens")), "cost": 0.0}
 
+def grok_dialog(lines):
+    """The end of a Grok screen on one line, "" when its last line is not Grok's `Key:action` hints. Grok draws its dialog above its prompt
+    box. The hints alone do not prove it is Grok: the caller asks the host which program it is."""
+    lines = [ln.strip() for ln in lines if ln.strip()]
+    if not lines or not re.search(r"(Ctrl\+\S|Shift\+x|Tab):[a-z]", lines[-1]):
+        return ""
+    return " / ".join(t for ln in lines[:-1] if (t := ln.removeprefix("❯").strip()) and not set(t) <= set("─━╌-"))[-400:]
+
 HARNESSES = {
     "codex": {"name": "Codex", "kind": "codex", "exe": "codex", "home_env": "CODEX_HOME", "home": "~/.codex", "sigil": "$",
               "session_env": "CODEX_THREAD_ID", "stand_in": "codex",

@@ -625,6 +625,7 @@ class GrokRow(unittest.TestCase):
                          ["--permission-mode", "bypassPermissions", "--model", "grok-4.6", "--reasoning-effort", "high",
                           "--append-system-prompt", "p The compose skill is the file /s/SKILL.md."])  # one line: herdr refuses to start an agent with a newline in an argument
         self.assertEqual(fc_harness.crew_argv("grok", None, "p", "/s", "/w", "/r")[2], "--append-system-prompt")
+        self.assertFalse([x for x in fc_harness.crew_argv("grok", None, fc.fc_crew.TRUST_PROMPT + fc.fc_fleet.fc_rex.TEAMMATE_RULE, fc.fc_crew.CLI_REPO / "SKILL.md", "/w", "/r") if "\n" in x])
 
     def test_a_read_only_turn_denies_every_tool_that_writes_and_never_bypasses(self):
         argv = fc_harness.once_command("grok", "/w", "look", read_only=True)

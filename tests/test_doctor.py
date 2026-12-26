@@ -573,6 +573,8 @@ class Json(unittest.TestCase):
             self.fake("grok", "", body=f'say="{first}"; [ -e "$HOME/asked" ] && say="{then}"; echo "$GROK_HOME|$GROK_DISABLE_AUTOUPDATER|$*" >> "$HOME/asked"; echo "$say"; exit 0')
             self.assertIs(fc.fc_ready.grok_signed_in(), signed_in)
             self.assertEqual(asked.read_text().splitlines(), [f"{self.home / 'gk'}|1|models"] * asks)
+        self.fake("grok", "", body=f'echo "{into}"; exit 1')  # the words of a check that failed say nothing
+        self.assertIsNone(fc.fc_ready.grok_signed_in())
         (self.bin / "grok").unlink()  # no answer at all
         self.assertIsNone(fc.fc_ready.grok_signed_in())
 
