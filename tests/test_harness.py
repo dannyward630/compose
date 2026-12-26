@@ -457,13 +457,14 @@ class CodexArgv(unittest.TestCase):
         for a in self.argv(work=self.work): self.assertFalse(a == "danger-full-access" or a.startswith("--dangerously"), a)
 
 class CodexStart(unittest.TestCase):
-    def start(self, model=None, entry="codex:gpt-6.1-sol", trusted=True, role="tester", signed=True, screen=""):  # signed None: the real sign-in check runs
+    def start(self, model=None, entry="codex:gpt-6.1-sol", trusted=True, role="tester", signed=True, screen="", status="working", refuse=None):  # signed None: the real sign-in check runs; refuse: the code herdr answers a prompt with
         proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"; proj.mkdir(parents=True)
         calls, ready = [], mock.Mock()
         skill = proj.parent / "skill"; skill.mkdir(); (skill / "SKILL.md").write_text("v1\n")
         def herdr(*args, **kw):
             calls.append(args)
-            return {"agents": []} if args[:2] == ("agent", "list") else {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {"agent": {"agent_status": "working"}} if args[:2] == ("agent", "get") else {}
+            if refuse and args[:2] == ("agent", "prompt"): raise RuntimeError(f"herdr agent prompt: {refuse}")
+            return {"agents": []} if args[:2] == ("agent", "list") else {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {"agent": {"agent_status": status}} if args[:2] == ("agent", "get") else {}
         a = type("A", (), {"action": "start", "role": role, "title": "t", "brief": "b", "model": model})
         self.calls, self.proj = calls, proj
         with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_fleet, "login_screen", return_value=screen), \
@@ -496,6 +497,48 @@ class CodexStart(unittest.TestCase):
         with mock.patch.object(fc.fc_config, "CREW_MODELS", {"tester": "codex/x"}), self.assertRaises(SystemExit) as e: fc.fc_crew.fc_crewpick.crew_pick_full("tester")
         self.assertEqual(str(e.exception), refusal("models.crew.tester", f" in {fc.fc_config.CONFIG_PATH}"))
         with self.assertRaises(SystemExit): fc.fc_crew.fc_crewpick.crew_pick_full("tester", "gemini:x")
+
+
+class GrokStart(unittest.TestCase):
+    def start(self, entry="grok:grok-4.6", **kw):
+        with mock.patch.object(time, "sleep", lambda secs: self.calls.append(("sleep", secs))), mock.patch.object(fc.fc_herdr, "herdr_text", return_value="Trust this folder?"):
+            return CodexStart.start(self, entry=entry, **kw)
+
+    def refused(self, entry="grok:grok-4.6", **kw):  # -> (the exit text, the prompts and keys sent)
+        with self.assertRaises(SystemExit) as e: self.start(entry, **kw)
+        return str(e.exception), [c[1] for c in self.calls if c[:2] in (("agent", "prompt"), ("agent", "send-keys"))]
+
+    def test_grok_starts_with_its_argv_and_env_and_gets_its_brief_after_the_wait(self):
+        start, ready, rec, proj, calls = self.start()
+        self.assertEqual(start[3:5], ("--kind", "grok"))
+        argv = fc_harness.crew_argv("grok:grok-4.6", "high", fc.fc_crew.TRUST_PROMPT, fc.fc_crew.CLI_REPO / "SKILL.md", rec["cwd"], fc.fc_crew.crew_dir(proj).parent)
+        self.assertEqual(list(start[10:]), argv)
+        tab = next(c for c in calls if c[:2] == ("tab", "create"))
+        for var in ("GROK_CLAUDE_HOOKS_ENABLED=false", "GROK_DISABLE_AUTOUPDATER=1"): self.assertIn(var, tab)
+        self.assertEqual([c if c[0] == "sleep" else c[1] for c in calls if c[0] == "sleep" or c[:2] == ("agent", "prompt")], [("sleep", 12), "prompt"])
+        ready.assert_not_called()
+
+    def test_codex_waits_for_nothing_and_gets_no_grok_variable(self):
+        calls = self.start("codex:gpt-6.1-sol")[-1]
+        self.assertFalse([c for c in calls if c[0] == "sleep" or any("GROK_" in str(x) for x in c)])
+
+    def test_a_dialog_before_the_brief_is_named_after_grok_and_left_for_the_person(self):
+        text, sent = self.refused(refuse="agent_blocked")
+        self.assertIn("waits at a Grok dialog", text)
+        self.assertEqual(sent, ["prompt"]); self.assertNotIn(("tab", "close", "w9:t3"), self.calls)
+
+    def test_the_sign_in_screen_is_looked_for_after_the_wait(self):
+        self.assertEqual(self.refused(screen="sign in"), (fc_harness.login_message("grok"), []))
+        self.assertIn(("sleep", 12), self.calls)
+
+    def test_a_brief_that_does_not_start_is_typed_once_until_groks_sign_in_screen_is_known(self):
+        text, sent = self.refused(status="idle")
+        self.assertEqual((sent, "did not start on its brief: it was typed once" in text, "Enter and sending" in text), (["prompt"], True, False))
+        self.assertIn(("tab", "close", "w9:t3"), self.calls)
+        retried = ["prompt"] + ["send-keys", "prompt"] * 3
+        with mock.patch.dict(fc_harness.HARNESSES["grok"], login_screens=("Sign in to Grok",)): self.assertEqual(self.refused(status="idle")[1], retried)
+        text, sent = self.refused("codex:gpt-6.1-sol", status="idle")
+        self.assertEqual((sent, "Enter and sending it again did nothing" in text), (retried, True))
 
 
 class SignInCheck(unittest.TestCase):
@@ -1003,6 +1046,12 @@ class CodexImplementer(unittest.TestCase):
         self.run.assert_called_once_with(["codex", "x"], cwd="/w", env={"H": "1"}, timeout=50)
         self.assertEqual(self.res.call_args.args[0], "codex:gpt-6-sol"); self.assertIs(self.res.call_args.args[1], self.run.return_value)
 
+    def test_a_headless_grok_turn_and_probe_run_without_claudes_hooks(self):
+        fc.fc_implement.implementer("/w", "grok", "x")
+        self.assertEqual(self.run.call_args.kwargs["env"], {"H": "1", "GROK_DISABLE_AUTOUPDATER": "1", "GROK_CLAUDE_HOOKS_ENABLED": "false"})
+        with mock.patch.object(fc.fc_models.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "no")) as probe: fc.fc_models.probe_once("grok", 5)
+        self.assertEqual(probe.call_args.kwargs["env"]["GROK_CLAUDE_HOOKS_ENABLED"], "false")
+
     def test_prompt_is_scrubbed_and_a_fake_402_comes_first(self):
         with mock.patch.object(fc.fc_core, "SECRET_VALUES", {"s3cret-value-xyz"}):
             fc.fc_implement.implementer("/w", "codex:gpt-6-sol", "use s3cret-value-xyz now")
@@ -1033,6 +1082,10 @@ class CodexReader(unittest.TestCase):
         prompt = self.cmd.call_args.args[2] if len(self.cmd.call_args.args) > 2 else self.cmd.call_args.kwargs["prompt"]
         for part in ("pytest -k thing", "the output", "/tmp/log"): self.assertIn(part, prompt)
         self.assertEqual(self.res.call_args.args, ("codex:gpt-6-sol", self.run.return_value)); self.claude.assert_not_called()
+
+    def test_a_grok_reader_runs_without_claudes_hooks(self):
+        self.read("grok")
+        self.assertEqual(self.run.call_args.kwargs["env"]["GROK_CLAUDE_HOOKS_ENABLED"], "false")
 
     def test_a_timeout_or_a_failed_turn_gives_nothing(self):
         self.run.side_effect = subprocess.TimeoutExpired("codex", 120)

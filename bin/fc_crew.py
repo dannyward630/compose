@@ -258,18 +258,11 @@ def cmd_crew(a):
     work = None  # with --work-repo the session starts in the project worktree, which Claude Code trusts; only its work is in the repo
     if repo:
         work, branch = fc_worktree.repo_worktree(repo, name)
-    if work:
-        brief = (f"Your session runs in the project worktree {cwd}; you work in your own worktree {work} of {repo}, on branch {branch}, "
-                 f"by absolute path: read and edit its files there, and run its commands with `cd {work} && ...` and git with "
-                 f"`git -C {work}`. Commit there; never switch branches in, or edit, the repo's own checkout or the project worktree. "
-                 f"Report done with the branch name.\n\n") + brief
-    elif branch:
-        brief = (f"You work in your own worktree {cwd}, on branch {branch}. Commit there; never switch branches in, or edit, "
-                 f"the repo's own checkout. Report done with the branch name.\n\n") + brief
+    brief = fc_crewbrief.where(cwd, branch, work, repo) + brief
     space = fc_fleet.space(proj)
     role = fc_hooks.env_role(a.role)
     env = {"COMPOSE_ROLE": role, "COMPOSE_TEAMMATE": name, "COMPOSE_PROJECT": slug, "COMPOSE_REPO": str(wt), "GRAFT_NO_GITIGNORE": "1", "GRAFT_NO_IGNORE": "1",
-           **(fc_providers.pi_env(fc_models.pi_id(model)) if model.startswith("pi:") else {}), **({"COMPOSE_HARNESS": fc_config.HARNESS} if fc_config.HARNESS else {}), **fc_where.bp_env(proj)}  # bp reads the project's browser host and local_runs from here
+           **(fc_providers.pi_env(fc_models.pi_id(model)) if model.startswith("pi:") else {}), **({"COMPOSE_HARNESS": fc_config.HARNESS} if fc_config.HARNESS else {}), **fc_where.bp_env(proj), **fc_harness.env(model)}  # bp reads the project's browser host and local_runs from here
     reports_to = getattr(a, "reports_to", None) or os.environ.get("COMPOSE_ROLE") or "manager"  # who started it is who it reports to: the engineering manager has no role (a restart the lead asked for keeps the lead's own)
     started_by = getattr(a, "started_by", None) or fc_core.session_id()  # and which session of that role: two engineering managers on one project are told apart by it
     brief_file.write_text(fc_core.scrub(crew_preamble(proj, name, title, reports_to, work or (Path(cwd) if Path(cwd).resolve() != Path(wt).resolve() else None)) + brief))
@@ -312,6 +305,8 @@ def cmd_crew(a):
             sys.exit(f"teammate {name} did not start: {e}")
     tab, pane = made.get("tab"), made.get("pane")
     fc_core.atomic_write(rec, json.dumps({**record, "tab": tab, "pane": pane}, indent=2))
+    if h and h.get("settle"):  # Grok draws its first screen, a sign-in one too, seconds after the host calls it ready, and loses text typed before
+        time.sleep(h["settle"])
     if h and fc_fleet.login_screen(agent):
         crew_unstart(proj, name, pane, tab)
         sys.exit(fc_harness.login_message(key))
@@ -325,11 +320,11 @@ def cmd_crew(a):
         if "agent_blocked" in str(e):  # a dialog before the first prompt (an MCP server, trust) is the product owner's to answer: keep the tab for it
             if not tab and (tab := fc_background.show(pane)):  # a background teammate gets a tab now, so there is somewhere to answer it
                 fc_core.atomic_write(rec, json.dumps({**record, "tab": tab, "pane": pane}, indent=2))
-            dialog = fc_fleet.dialog(agent)
+            dialog, whose = fc_fleet.dialog(agent), h["name"] if h else "Claude Code"
             crew_up(proj, name)
-            write_report(proj, name, "blocked", f"waiting at a Claude Code dialog before its brief: {dialog}")
+            write_report(proj, name, "blocked", f"waiting at a {whose} dialog before its brief: {dialog}")
             crew_attention(proj, name, "blocked", dialog)
-            sys.exit(f"teammate {name} came up but waits at a Claude Code dialog, so it has not taken its brief: {dialog}\n"
+            sys.exit(f"teammate {name} came up but waits at a {whose} dialog, so it has not taken its brief: {dialog}\n"
                      f"Its tab {title!r} is left open for the product owner to answer it there; then send the brief with: "
                      f"compose crew prompt --project {slug} --role {a.role} {shlex.quote(first)}")
         crew_unstart(proj, name, pane, tab)
@@ -338,15 +333,18 @@ def cmd_crew(a):
     if skipped:
         crew_fallback(proj, name, a.role, skipped, model)
     if len(crew_reports(proj, name)) <= seen:  # one that has reported has started, and may be gone already
+        blind = h and not h["login_screens"]  # its sign-in screen's text is not known yet (Grok): no Enter and no second brief, either could land on it
         try:
-            fc_fleet.await_start(agent, first)
+            fc_fleet.await_start(agent, first, **({"tries": 0} if blind else {}))
         except RuntimeError:  # a session left idle without its brief would block every retry as already running
             if h and fc_fleet.login_screen(agent):
                 crew_unstart(proj, name, pane, tab)
                 sys.exit(fc_harness.login_message(key))
             if len(crew_reports(proj, name)) <= seen and fc_fleet.agent_status(agent) not in ("working", "blocked", "done"):
                 crew_unstart(proj, name, pane, tab)
-                sys.exit(f"teammate {name} did not start on its brief: Enter and sending it again did nothing; its tab is closed and nothing is left registered: run the same crew start again")
+                did = (f"it was typed once and no key was pressed after it, because compose cannot tell {h['name']}'s sign-in or trust screen yet "
+                       f"(run `{h['exe']}` yourself in {cwd} and answer what it asks)") if blind else "Enter and sending it again did nothing"
+                sys.exit(f"teammate {name} did not start on its brief: {did}; its tab is closed and nothing is left registered: run the same crew start again")
     crew_up(proj, name)
     for p in fc_fleet.pane_processes(pane)[:1]:  # a teammate works for hours: the Mac stays awake for as long as its session lives
         fc_proc.keep_awake(p["pid"])

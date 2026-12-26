@@ -36,3 +36,15 @@ def brief_text(value, target):
         return OWN.sub("", text) if f.resolve() == Path(target).resolve() else text
     except (OSError, UnicodeDecodeError):
         return value
+
+def where(cwd, branch, work, repo):
+    """The lines above a brief that name the worktree the teammate works in: `work` of `repo`, else its own `cwd` on `branch`, else ""."""
+    if work:
+        return (f"Your session runs in the project worktree {cwd}; you work in your own worktree {work} of {repo}, on branch {branch}, "
+                f"by absolute path: read and edit its files there, and run its commands with `cd {work} && ...` and git with "
+                f"`git -C {work}`. Commit there; never switch branches in, or edit, the repo's own checkout or the project worktree. "
+                f"Report done with the branch name.\n\n")
+    if branch:
+        return (f"You work in your own worktree {cwd}, on branch {branch}. Commit there; never switch branches in, or edit, "
+                f"the repo's own checkout. Report done with the branch name.\n\n")
+    return ""

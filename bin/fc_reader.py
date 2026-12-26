@@ -46,7 +46,8 @@ def read_failure(wt, meta, output, log_path, diff="", earlier=()):
               + (" Never repeat a NEXT an earlier reflection already tried; say what the earlier ones ruled out." if earlier else ""))
     try:
         if fc_harness.harness_of(fc_config.TEST_READER):
-            p = fc_proc.run(fc_harness.once_command(fc_config.TEST_READER, wt, prompt, read_only=True), cwd=wt, env=fc_claude.headless_env(), timeout=READER_TIMEOUT)
+            p = fc_proc.run(fc_harness.once_command(fc_config.TEST_READER, wt, prompt, read_only=True), cwd=wt,
+                            env={**fc_claude.headless_env(), **fc_harness.env(fc_config.TEST_READER)}, timeout=READER_TIMEOUT)
             _, reply, _, usage = fc_harness.once_result(fc_config.TEST_READER, p)
         else:
             _, reply, _, usage = fc_claude.claude_once(wt, prompt, timeout=READER_TIMEOUT, model=fc_claude.claude_id(fc_config.TEST_READER), tools="Read,Grep,Glob")

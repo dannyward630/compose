@@ -359,7 +359,7 @@ TRANSIENT = re.compile(r"overloaded|rate.?limit|too many requests|\b(5\d\d|429)\
 def probe_once(model, timeout):
     """(ok, why, transient) from one probe turn. Only a clear answer (ok, or a refusal such as an unknown model) is definite."""
     try:
-        env = fc_claude.headless_env()
+        env = {**fc_claude.headless_env(), **fc_harness.env(model)}
         if model.startswith("pi:") and "OPENROUTER_API_KEY" in os.environ:  # pi's custom providers read the key from env, never argv
             env["OPENROUTER_API_KEY"] = os.environ["OPENROUTER_API_KEY"]
         if model.startswith("pi:"):

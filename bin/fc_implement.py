@@ -12,7 +12,7 @@ def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
         raise fc_models.PaymentRequired(fake, "Payment required to access this resource (simulated)")
     prompt = fc_core.scrub(prompt)
     if fc_harness.harness_of(model):
-        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env={**fc_claude.headless_env(), **fc_where.bp_env((task or {}).get("proj"))},
+        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env={**fc_claude.headless_env(), **fc_where.bp_env((task or {}).get("proj")), **fc_harness.env(model)},
                         timeout=timeout or 900)  # a scratch config: the browser host reaches its headed `bp launch` as BP_HOST
         return fc_harness.once_result(model, p)
     if fc_claude.is_claude(model):
