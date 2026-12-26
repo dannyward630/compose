@@ -118,6 +118,8 @@ GROK_SIGNED_IN = "you are logged in"   # looked for in lower case
 GROK_SIGNED_OUT = "you are not authenticated"   # looked for in lower case
 # No constant: `GROK_HOME=$(mktemp -d) XAI_API_KEY=$XAI_API_KEY grok models` says logged in; else signed_in and `grok_signed_in` (bin/fc_ready.py) also accept a set XAI_API_KEY, and the docs drop their line about it.
 GROK_LOGIN_SCREENS = ()   # `GROK_HOME=$(mktemp -d) grok` in a pane shows a sign-in screen: copy its fixed words here
+# Open a question (a trust or permission one) in a real Grok and `compose crew read` its pane: the last line matches and the question is above the box; else change this or `grok_dialog`.
+GROK_HINTS = r"(Ctrl\+\S|Shift\+x|Tab):[a-z]"
 GROK_SETTLE = 12          # `herdr agent start`, type a prompt as soon as it returns: if it is taken whole, set 0 (and the app's 12 too)
 GROK_SESSION_ENV = "GROK_SESSION_ID"   # in a session, `env | grep GROK_` shows it; else use the variable it sets, or start a manager's tab with COMPOSE_HARNESS=grok (the app: herdr --env)
 # No constant: `sleep 20` in the background, then end the turn: herdr shows it idle, then it takes a turn by itself; else the docs say foreground.
@@ -127,7 +129,7 @@ GROK_SESSION_ENV = "GROK_SESSION_ID"   # in a session, `env | grep GROK_` shows 
 # No constant: with the balance used up, `compose crew read` the pane: `LIMIT_LINE` (bin/fc_stall.py) and `PANE_PAY` (bin/fc_nightstate.py) match its line, else the watch and the night
 # miss it ("402 usage balance exhausted" matches neither today); add its words to both.
 # No constant: `GROK_HOME=$(mktemp -d) grok -p hi </dev/null` fails with a readable reason and opens nothing: crew start checks the sign-in first, but a headless implementer turn,
-# the test reader and `compose models --probe` do not; else they check `signed_in` first too.
+# the test reader, the `compose run` preflight (bin/fc_run.py) and `compose models --probe` do not; else they check `signed_in` first too.
 
 def _grok_argv(cid, effort, prompt, skill, cwd, results, work=None, more=()):
     return [*GROK_FENCE, *(["--model", cid] if cid is not None else []), *([GROK_EFFORT, effort] if effort else []),
@@ -178,9 +180,6 @@ def _grok_events(text):
     u = _as(dict, res.get("usage"))
     tin = sum(_as(int, u.get(k)) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     return _as(str, res.get("result")) if _grok_succeeded(res) else "", tools, {"tokens_in": tin, "tokens_out": _as(int, u.get("output_tokens")), "cost": 0.0}
-
-# Open a question (a trust or permission one) in a real Grok and `compose crew read` its pane: the last line matches and the question is above the box; else change this or `grok_dialog`.
-GROK_HINTS = r"(Ctrl\+\S|Shift\+x|Tab):[a-z]"
 
 def grok_dialog(lines):
     """The end of a Grok screen on one line, "" when its last line is not Grok's `Key:action` hints. Grok draws its dialog above its prompt
