@@ -62,6 +62,19 @@ def codex_signed_in():
         return True
     return False if "not logged in" in (p.stdout + p.stderr).lower() else None  # any other failure says nothing about the sign-in
 
+def grok_signed_in():
+    env = {**os.environ, **fc_harness.env("grok"), "GROK_HOME": str(fc_harness.home_dir("grok"))}
+    for _ in range(2):  # it exits 0 either way, and an expired token says signed out once while it is refreshed
+        p = ask(["grok", "models"], env)
+        if p is None:
+            return None
+        said = (p.stdout + p.stderr).lower()
+        if p.returncode == 0 and fc_harness.GROK_SIGNED_IN in said:
+            return True
+        if fc_harness.GROK_SIGNED_OUT not in said:
+            return None
+    return False
+
 def pi_signed_in():
     """pi's auth.json has an entry per provider; only whether there is one is read."""
     try:
@@ -88,7 +101,8 @@ def report():
         steps = [begin(entry(r, other, False, "did not answer"), step, r, checkout, other) for r in rows]
         keys = {k: begin({k: ("unchecked", None)}, fc_init.key_states, (k,)) for k in ("openrouter", "linear")}
         agents = []
-        for key, name, signed_in in (("claude", "Claude Code", claude_signed_in), ("codex", "Codex", codex_signed_in), ("pi", "pi", pi_signed_in)):
+        for key, name, signed_in in (("claude", "Claude Code", claude_signed_in), ("codex", "Codex", codex_signed_in),
+                                    ("grok", "Grok", grok_signed_in), ("pi", "pi", pi_signed_in)):
             installed = bool(shutil.which(key))
             agents.append((key, name, installed, begin(None, signed_in) if installed else lambda: None))
         tail = begin({"state": "off", "macs": []}, tailscale)

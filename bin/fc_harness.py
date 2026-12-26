@@ -113,8 +113,9 @@ GROK_EFFORT = "--reasoning-effort"   # each of low..max on the default model is 
 GROK_RULES = "--append-system-prompt"
 # `grok <GROK_TURN> --permission-mode bypassPermissions -p "Reply with exactly: ok"`, and with `--model no-such-model` (fails with a readable reason); else GROK_TURN, _grok_events, _grok_result.
 GROK_TURN = ("--output-format", "streaming-messages-json", "--verbatim", "--no-subagents")
-# `grok models; echo $?` signed in prints "You are logged in with grok.com.", with GROK_HOME=$(mktemp -d) "You are not authenticated.", exit 0 both times; else change GROK_SIGNED_IN.
+# `grok models; echo $?` signed in prints "You are logged in with grok.com.", with GROK_HOME=$(mktemp -d) "You are not authenticated.", exit 0 both times; else change GROK_SIGNED_IN and GROK_SIGNED_OUT.
 GROK_SIGNED_IN = "you are logged in"   # looked for in lower case
+GROK_SIGNED_OUT = "you are not authenticated"   # looked for in lower case
 # No constant: `GROK_HOME=$(mktemp -d) XAI_API_KEY=$XAI_API_KEY grok models` says logged in; else signed_in also accepts a set XAI_API_KEY, and the docs drop their line about it.
 GROK_LOGIN_SCREENS = ()   # `GROK_HOME=$(mktemp -d) grok` in a pane shows a sign-in screen: copy its fixed words here
 GROK_SETTLE = 12          # `herdr agent start`, type a prompt as soon as it returns: if it is taken whole, set 0 (and the app's 12 too)

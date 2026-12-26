@@ -617,7 +617,7 @@ class GrokRow(unittest.TestCase):
         self.assertEqual(h.GROK_WRITE_TOOLS, ("run_terminal_command", "search_replace", "write", "monitor", "scheduler_create", "workflow", "use_tool", "mcp__*"))
         self.assertEqual(h.GROK_READ_ONLY[:4], ("--permission-mode", "default", "--deny", "run_terminal_command"))
         self.assertEqual(h.GROK_TURN, ("--output-format", "streaming-messages-json", "--verbatim", "--no-subagents"))
-        self.assertEqual((h.GROK_SIGNED_IN, h.GROK_LOGIN_SCREENS, h.GROK_SETTLE, h.GROK_SESSION_ENV), ("you are logged in", (), 12, "GROK_SESSION_ID"))
+        self.assertEqual((h.GROK_SIGNED_IN, h.GROK_SIGNED_OUT, h.GROK_LOGIN_SCREENS, h.GROK_SETTLE, h.GROK_SESSION_ENV), ("you are logged in", "you are not authenticated", (), 12, "GROK_SESSION_ID"))
         self.assertEqual([h.env(m) for m in ("grok", "grok:x", "codex:x", "claude:opus")], [h.GROK_ENV, h.GROK_ENV, {}, {}])
 
     def test_a_teammate_never_asks_and_is_told_where_the_skill_is(self):

@@ -554,7 +554,7 @@ class Json(unittest.TestCase):
                 mock.patch.object(fc_steps, "STEPS", ()), self.serve(openrouter=Answer({}), linear=Answer({})):
             out = fc.fc_ready.report()
         self.assertEqual((out["tailscale"], out["browser_host"]), ({"state": "on", "macs": [{"name": "studio", "online": True}]}, {"machine": "air", "state": "ok"}))
-        self.assertEqual([a["signed_in"] for a in out["agents"]], [None, None, False])
+        self.assertEqual([a["signed_in"] for a in out["agents"]], [None, None, None, False])
         self.assertFalse((self.home / "paid").exists())
         for body, signed_in in (('echo "Not logged in" >&2; exit 1', False), ('echo "error: unrecognized subcommand" >&2; exit 2', None)):
             self.fake("codex", "", body=body)
@@ -564,6 +564,17 @@ class Json(unittest.TestCase):
             self.assertFalse(fc_checks.gh_authed())
             self.fake("gh", "", body='[ "$1" = api ] && echo "error connecting to api.github.com" >&2; exit 1')
             self.assertRaises(RuntimeError, fc_checks.gh_authed)
+
+    def test_json_asks_grok_again_before_calling_it_signed_out(self):
+        os.environ["GROK_HOME"] = str(self.home / "gk")
+        asked, out, into = self.home / "asked", "You are not authenticated.", "You are logged in with grok.com."
+        for first, then, signed_in, asks in ((into, into, True, 1), (out, out, False, 2), (out, into, True, 2), ("error: offline", into, None, 1)):
+            asked.unlink(missing_ok=True)
+            self.fake("grok", "", body=f'say="{first}"; [ -e "$HOME/asked" ] && say="{then}"; echo "$GROK_HOME|$GROK_DISABLE_AUTOUPDATER|$*" >> "$HOME/asked"; echo "$say"; exit 0')
+            self.assertIs(fc.fc_ready.grok_signed_in(), signed_in)
+            self.assertEqual(asked.read_text().splitlines(), [f"{self.home / 'gk'}|1|models"] * asks)
+        (self.bin / "grok").unlink()  # no answer at all
+        self.assertIsNone(fc.fc_ready.grok_signed_in())
 
     def test_json_ends_in_time_with_a_check_stuck_and_a_command_hung(self):
         self.fake("gh", "", body='[ "$1" = warm ] && exit 0; echo $$ > "$HOME/pid"; exec /bin/sleep 20')
@@ -588,7 +599,7 @@ compose.main()"""
         out, raw = self.cli()
         self.assertNotIn("someone@example.com", raw)
         self.assertEqual([(a["id"], a["installed"], a["signed_in"]) for a in out["agents"]],
-                         [("claude", True, True), ("codex", True, True), ("pi", True, False)])
+                         [("claude", True, True), ("codex", True, True), ("grok", False, None), ("pi", True, False)])
 
     def test_json_writes_nothing(self):
         compose = self.home / ".compose"
