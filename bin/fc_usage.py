@@ -95,18 +95,20 @@ def _left_out(what):
 def work(repo, name, day):
     """The contract's `work` entries of one repo, unsorted: every project with a cost or an uncounted teammate, one whose folder
     is gone included. `name` stands for the repo when it cannot say its own. A project that cannot be read is left out."""
-    repo, lines, projects = Path(repo), {}, {}
+    repo, lines, projects, damaged = Path(repo), {}, {}, {}
     for e in fc_history.read(repo, None, 0):
         if isinstance(e.get("project"), str):
             lines.setdefault(e["project"], []).append(e)
     if repo.is_dir():
-        projects = fc_core.all_projects(repo)
+        projects = fc_core.all_projects(repo, damaged)
         try:
             name = fc_repos.repo_name(repo) or name  # as `fleet` names it
         except (OSError, ValueError):
             pass
+    for slug in damaged:  # and not listed from its history, as a project whose folder is gone would be
+        _left_out(slug)
     out = []
-    for slug in sorted({*projects, *lines}):
+    for slug in sorted({*projects, *lines} - {*damaged}):
         worktree, proj = projects.get(slug, (None, None))
         try:
             title, today, total = _piece(slug, proj, lines.get(slug, []), day)

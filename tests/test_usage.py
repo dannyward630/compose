@@ -11,6 +11,7 @@ import fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_usage  # noqa: E402
 
 DAY = time.strftime("%Y-%m-%d")
 NOON, BEFORE = DAY + " 12:00:00", "2020-01-01 12:00:00"
+ALL_PROJECTS = fc_core.all_projects  # the real one, which setUp stands in for
 NOTHING = {"input": 0, "cache_created": 0, "cache_read": 0, "output": 0}
 
 
@@ -32,7 +33,7 @@ class Usage(unittest.TestCase):
         self.repo = Path(tempfile.mkdtemp()).resolve()
         self.projects, self.lines, self.mates = {}, [], {}
         for target, name, stand_in in (
-                (fc_core, "all_projects", lambda repo: self.projects),
+                (fc_core, "all_projects", lambda repo, damaged: self.projects),
                 (fc_history, "read", lambda repo, project, last: self.lines),
                 (fc_history, "main_repo", str),
                 (fc_cost, "rows", lambda proj, day: self.mates.get(proj.name, [])),
@@ -103,6 +104,16 @@ class Usage(unittest.TestCase):
             got = self.work()
         self.assertEqual(list(got), ["gone"])
         self.assertEqual(err.getvalue(), "compose usage: damaged could not be read and is not counted\n")
+        checkouts = [(self.repo / w, "main") for w in ("one", "two")]  # a slug in two has its verify.json read
+        for wt, _ in checkouts:
+            for slug, text in (("broken", "{"), ("fine", "{}")):
+                (wt / ".compose" / slug).mkdir(parents=True)
+                (wt / ".compose" / slug / "verify.json").write_text(text)
+        self.lines = [line("broken", "task", cost=1), line("fine", "task", cost=1)]
+        with mock.patch.object(fc_core, "all_projects", ALL_PROJECTS), mock.patch.object(fc_core, "worktree_branches", lambda repo: checkouts), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(list(self.work()), ["fine"])
+        self.assertEqual(err.getvalue(), "compose usage: broken could not be read and is not counted\n")
         self.assertEqual((got["gone"]["worktree"], got["gone"]["title"]), (None, "gone"))
 
     def test_kind(self):
