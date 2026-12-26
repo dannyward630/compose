@@ -183,7 +183,7 @@ The team lead never starts `watch` itself.
 Its tab carries `COMPOSE_ROLE`, `COMPOSE_PROJECT`, and `COMPOSE_REPO`, and the plugin's Stop hook (`compose rewake`) parks a watch whenever one of its turns ends (an engineering manager gets the same: one per project it holds, and one for the factory when it holds that seat, all under the hook so the first event wakes it once).
 The watch's event wakes the idle session (Claude Code's `asyncRewake`), and the next turn end parks the next watch.
 A Codex session has no background wake, so it runs `compose watch ... --timeout 240` in the foreground.
-A Grok session has no Stop hook, so it runs `compose watch ... --timeout 240` as a background command, whose end starts its next turn.
+A Grok session has no Stop hook, so it runs `compose watch ... --timeout 3600` as a background command, whose end starts its next turn.
 A lock keeps one watch per watcher.
 A second hook exits at once, and a second `watch` of the same session is refused, naming the first one's pid.
 The hook does nothing in any other session, and its watch ends with the session that parked it (an engineering manager's hook passes a stop signal on to its watches and ends them itself when its session is gone).
@@ -210,4 +210,4 @@ Past `compact.restart` tokens, a team lead that would be compacted is restarted 
 A `run` or `verify` it started keeps going meanwhile.
 Those work in their own session, so a closed tab or a crashed session never ends them.
 Only outside herdr do the engineering manager and the team lead run `watch` themselves; inside herdr the hook parks the manager's watches too.
-Outside herdr, or in a harness without a Stop hook, the engineering manager runs `compose watch --repo <wt> --project <slug> --from orchestrator --timeout 240` as a Bash background command, never in a Monitor (it expires silently, and a turn that ends on it never wakes), acts on the lines it prints, and runs it again.
+Outside herdr, or in a harness without a Stop hook (Grok: `--timeout 3600`), the engineering manager runs `compose watch --repo <wt> --project <slug> --from orchestrator --timeout 240` as a Bash background command, never in a Monitor (it expires silently, and a turn that ends on it never wakes), acts on the lines it prints, and runs it again.

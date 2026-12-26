@@ -156,7 +156,7 @@ def cmd_rewake(a):
         ev = {}
     if not isinstance(ev, dict):
         ev = {}
-    grok = os.environ.get("GROK_SESSION_ID")  # written out, not GROK_SESSION_ENV: what a hook process gets is known, while that constant names the shell's variable and may change
+    grok = os.environ.get("GROK_SESSION_ID")  # written out, not GROK_SESSION_ENV: that constant names the shell's variable and may change, and what a hook gets is still to confirm (the Grok block in bin/fc_harness.py)
     if grok and grok in (ev.get("session_id"), ev.get("sessionId")):
         return  # Grok would hold the turn until the hook ends; the ids are compared because a Claude Code session started from a Grok shell inherits the variable
     fc_hooks.restore_pane_env(ev.get("cwd"))  # a team lead restored after a computer restart has lost the env its tab was created with

@@ -618,6 +618,7 @@ class GrokRow(unittest.TestCase):
         self.assertEqual(h.GROK_READ_ONLY[:4], ("--permission-mode", "default", "--deny", "run_terminal_command"))
         self.assertEqual(h.GROK_TURN, ("--output-format", "streaming-messages-json", "--verbatim", "--no-subagents"))
         self.assertEqual((h.GROK_SIGNED_IN, h.GROK_SIGNED_OUT, h.GROK_LOGIN_SCREENS, h.GROK_SETTLE, h.GROK_SESSION_ENV), ("you are logged in", "you are not authenticated", (), 12, "GROK_SESSION_ID"))
+        self.assertEqual(h.GROK_HINTS, r"(Ctrl\+\S|Shift\+x|Tab):[a-z]")
         self.assertEqual([h.env(m) for m in ("grok", "grok:x", "codex:x", "claude:opus")], [h.GROK_ENV, h.GROK_ENV, {}, {}])
 
     def test_a_teammate_never_asks_and_is_told_where_the_skill_is(self):
@@ -645,6 +646,8 @@ class GrokRow(unittest.TestCase):
         self.assertEqual(str(cm.exception), "Grok failed: 402 usage balance exhausted")
         self.assertEqual(fc_harness.probe_result("grok", self.done({"type": "error", "message": "no such model"})), (False, "no such model"))
         self.assertEqual(fc_harness.probe_result("grok", subprocess.CompletedProcess([], 3, "", "")), (False, "exit 3"))
+        old = "error: unexpected argument '--verbatim' found\n\nUsage: grok -p\n\nFor more information, try '--help'.\n"
+        self.assertEqual(fc_harness.probe_result("grok", subprocess.CompletedProcess([], 2, "", old)), (False, old.splitlines()[0]))
 
     def test_a_malformed_event_gives_a_verdict_and_never_raises(self):
         ok, events = self.RESULT, fc_harness.HARNESSES["grok"]["events"]
@@ -683,6 +686,15 @@ class GrokSignIn(unittest.TestCase):
     def test_no_executable_is_not_signed_in_and_the_message_names_the_command_to_run(self):
         with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "none")}): self.assertIs(fc_harness.signed_in("grok"), False)
         self.assertTrue(fc_harness.login_message("grok").endswith(f"run `GROK_HOME={self.tmp / 'gh'} grok login` yourself, then the same crew start again."))
+
+    def test_a_signed_out_grok_model_is_passed_over_without_a_probe(self):
+        pick = fc.fc_crew.fc_crewpick.crew_pick_full
+        with mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")) as probe, mock.patch.object(fc_harness, "signed_in", return_value=False) as asked:
+            with self.assertRaises(SystemExit) as e: pick("tester", "grok:grok-4.6")
+            self.assertIn("grok login", str(e.exception)); probe.assert_not_called()
+            asked.reset_mock(); pick("tester", "codex:x"); asked.assert_not_called()
+            asked.return_value = True; probe.reset_mock()
+            self.assertEqual(pick("tester", "grok:grok-4.6")[0], "grok:grok-4.6"); probe.assert_called_once_with("grok:grok-4.6")
 
 
 class GrokManager(unittest.TestCase):

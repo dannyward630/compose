@@ -1,6 +1,6 @@
 """The model a teammate session runs: the models.crew entry its role resolves to, its fallback chain under the role's tier, and the
 first model in that chain its harness can run."""
-import sys
+import shutil, sys
 import fc_config, fc_claude, fc_harness, fc_models, fc_tiers
 
 
@@ -54,7 +54,11 @@ def crew_pick_full(role, explicit=None, pin=None):
             sys.exit(f"{label} is {m!r}, but teammate sessions run in {join(names)}: use {join(uses)}{where}; OpenCode ids are for implementers only")
     skipped = []
     for model, effort in chain:
-        if (ok := fc_models.model_available(model))[0]:
+        key = fc_harness.harness_of(model)
+        h = fc_harness.HARNESSES.get(key, {})
+        asks = "login_text" in h and fc_harness.model_id(model) and shutil.which(h["exe"])  # Grok: a signed-out `grok -p` might open a sign-in, so it is not probed
+        ok = (False, fc_harness.login_message(key)) if asks and not fc_harness.signed_in(key) else fc_models.model_available(model)
+        if ok[0]:
             break
         skipped.append(f"{model} unavailable ({ok[1]})")
     else:
