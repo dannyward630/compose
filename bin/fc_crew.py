@@ -337,7 +337,7 @@ def cmd_crew(a):
             if len(crew_reports(proj, name)) <= seen and fc_fleet.agent_status(agent) not in ("working", "blocked", "done"):
                 if blind:  # it may be at work, seen late or on a host with no status for it: closing it would lose that, and a second start would run the brief twice
                     crew_hold(proj, record, tab, pane, "not seen to start on its brief, look in its tab", "was not seen to start: the brief was typed once and no key was pressed after it, because "
-                              f"compose cannot tell {h['name']}'s sign-in or trust screen yet. Its screen", "to look at first: answer what it asks; only if the brief is not there, send it again with", first)
+                              f"compose cannot tell {h['name']}'s sign-in or trust screen yet. Its screen", "to look at first: answer what it asks, press Enter if the brief waits in its box, and only if the brief is not there, send it again with", first)
                 crew_unstart(proj, name, pane, tab)
                 sys.exit(f"teammate {name} did not start on its brief: Enter and sending it again did nothing; its tab is closed and nothing is left registered: run the same crew start again")
     crew_up(proj, name)

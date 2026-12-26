@@ -127,7 +127,7 @@ GROK_SESSION_ENV = "GROK_SESSION_ID"   # in a session, `env | grep GROK_` shows 
 
 def _grok_argv(cid, effort, prompt, skill, cwd, results, work=None, more=()):
     return [*GROK_FENCE, *(["--model", cid] if cid is not None else []), *([GROK_EFFORT, effort] if effort else []),
-            GROK_RULES, prompt + "\n\nThe compose skill is the file " + str(skill) + "."]
+            GROK_RULES, prompt + " The compose skill is the file " + str(skill) + "."]  # no newline: herdr answers invalid_agent_argument to one
 
 def _grok_once(cid, cwd, prompt, read_only=False, effort=None):
     return ["grok", *GROK_TURN, *(GROK_READ_ONLY if read_only else GROK_FENCE), *(["--model", cid] if cid is not None else []),

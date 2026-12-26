@@ -536,6 +536,12 @@ class BlockedAgent(unittest.TestCase):
         with mock.patch.object(fc.fc_fleet, "read", return_value=screen):
             self.assertEqual(fc.fc_fleet.dialog("shop-001"), "Bash command / rm -rf ./victim / Do you want to proceed? / 1. Yes / 4. No")
 
+    def test_a_grok_dialog_is_read_above_its_prompt_box_and_a_long_screen_keeps_its_end(self):
+        screen = "\n".join(["  old " * 100, "  Trust this folder?", "  ┃  1 (●) Yes", "─" * 40, "❯", "─" * 40, "  grok-4.6 │ 1/2:select │ Ctrl+c:cancel", ""])
+        with mock.patch.object(fc.fc_fleet, "read", return_value=screen):
+            shown = fc.fc_fleet.dialog("shop-001")
+        self.assertTrue(shown.endswith("old / Trust this folder? / ┃  1 (●) Yes"), shown); self.assertEqual(len(shown), 400)
+
     def test_the_blocked_event_names_what_the_agent_waits_at(self):
         before = {"tasks": {}, "agents": {}, "run": False, "verify": None}
         after = {**before, "agents": {"shop-001": "blocked"}}

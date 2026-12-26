@@ -623,7 +623,7 @@ class GrokRow(unittest.TestCase):
     def test_a_teammate_never_asks_and_is_told_where_the_skill_is(self):
         self.assertEqual(fc_harness.crew_argv("grok:grok-4.6", "high", "p", "/s/SKILL.md", "/w", "/r"),
                          ["--permission-mode", "bypassPermissions", "--model", "grok-4.6", "--reasoning-effort", "high",
-                          "--append-system-prompt", "p\n\nThe compose skill is the file /s/SKILL.md."])
+                          "--append-system-prompt", "p The compose skill is the file /s/SKILL.md."])  # one line: herdr refuses to start an agent with a newline in an argument
         self.assertEqual(fc_harness.crew_argv("grok", None, "p", "/s", "/w", "/r")[2], "--append-system-prompt")
 
     def test_a_read_only_turn_denies_every_tool_that_writes_and_never_bypasses(self):
