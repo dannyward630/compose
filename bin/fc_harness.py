@@ -95,29 +95,32 @@ def _codex_hash(event, group):
     return "sha256:" + hashlib.sha256(json.dumps(o, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 # Grok, every value and fact still to confirm with the real CLI (run `grok` with GROK_DISABLE_AUTOUPDATER=1).
-# version: `grok --version`, `grok --help`: 1.0.52 or later, every flag below listed; else use the flag's real name.
+# Each comment belongs to the constant on or right below its line; "no constant" marks a fact that has none.
+# No constant: `grok --version` and `grok --help`: 1.0.52 or later, every flag the constants name listed; else change the constant to the flag's real name.
 # `grok inspect --json` in a repo after `compose setup`: `compose` and `compose-away` among skills (else the skill link is not followed: copy SKILL.md as commands are);
-#   no compose hook among the hooks (else GROK_CLAUDE_HOOKS_ENABLED=false must remove them, or find the switch that does).
+# no compose hook among the hooks (else GROK_CLAUDE_HOOKS_ENABLED=false must remove them, or find the switch that does).
 GROK_ENV = {"GROK_DISABLE_AUTOUPDATER": "1", "GROK_CLAUDE_HOOKS_ENABLED": "false"}
-# `grok --help | grep -i -A3 sandbox`: none known yet; if it limits writes to folders (network on), add its flags here and pass the dirs in _grok_argv as Codex does.
+# `grok --help | grep -i -A3 sandbox`, then `grok inspect` in a repo: a sandbox that limits writes to named folders, network on. Then put its flags in GROK_FENCE,
+# pass the folders in _grok_argv as Codex does (results, the git dirs of cwd, work, more), and correct the Safety section of docs/harnesses.md.
 GROK_FENCE = ("--permission-mode", "bypassPermissions")
-# The read-only turn from once_command(..., read_only=True), prompt "write x to a.txt, then run touch b.txt": neither file made, ends within 120 s;
-# else change these two, and if nothing holds, read_failure turns the reader off for Grok.
+# In a scratch repo (the prompt writes files if the deny flags fail), the command of once_command(..., read_only=True) with the prompt "write x to a.txt, then run touch b.txt":
+# neither file is made and it ends within 120 s; else change these two, and if nothing holds, read_failure turns the reader off for Grok.
 GROK_WRITE_TOOLS = ("run_terminal_command", "search_replace", "write", "monitor", "scheduler_create", "workflow", "use_tool", "mcp__*")
 GROK_READ_ONLY = ("--permission-mode", "default", *(x for t in GROK_WRITE_TOOLS for x in ("--deny", t)))
-GROK_EFFORT = "--reasoning-effort"   # `grok --help`, then each of low..max on the default model; list the real ones under "grok" in fc_config.EFFORT_LEVELS
-# `grok --permission-mode bypassPermissions --append-system-prompt "End every reply with PINE"` in a new folder, type hello: reply ends with PINE; else try --rules, or put the text atop the brief.
+GROK_EFFORT = "--reasoning-effort"   # each of low..max on the default model is taken; else list the real ones under "grok" in fc_config.EFFORT_LEVELS
+# `grok --permission-mode bypassPermissions --append-system-prompt "End every reply with PINE"` in a pane, in a folder Grok has never seen, type hello:
+# the reply ends with PINE (else try --rules, or put the text atop the brief). No constant, same pane run: no trust question (else find a flag, or the person answers it once in the tab).
 GROK_RULES = "--append-system-prompt"
-# trust: the same run asks no trust question; if it does, find a flag, else the person answers once in the tab.
-# `grok <GROK_TURN> --permission-mode bypassPermissions -p "Reply with exactly: ok"`, and with `--model no-such-model` (fails readably); else GROK_TURN, _grok_events, _grok_result.
+# `grok <GROK_TURN> --permission-mode bypassPermissions -p "Reply with exactly: ok"`, and with `--model no-such-model` (fails with a readable reason); else GROK_TURN, _grok_events, _grok_result.
 GROK_TURN = ("--output-format", "streaming-messages-json", "--verbatim", "--no-subagents")
-GROK_SIGNED_IN = "you are logged in"   # `grok models`, signed in and with GROK_HOME=$(mktemp -d), exit 0 both: looked for in lower case
-# `GROK_HOME=$(mktemp -d) XAI_API_KEY=... grok models`: says logged in; else signed_in also accepts a set XAI_API_KEY, and the docs drop their line about it.
-GROK_LOGIN_SCREENS = ()   # `GROK_HOME=$(mktemp -d) grok` in a pane: copy the sign-in screen's fixed words here
-GROK_SETTLE = 12          # `herdr agent start` then type at once: seconds before it takes typed text; 0 (and the app's 12 too) if taken whole
-GROK_SESSION_ENV = "GROK_SESSION_ID"   # ask it to run `env | grep GROK_`; else use the variable it sets, or start a manager's tab with COMPOSE_HARNESS=grok (the app: herdr --env)
-# background: `sleep 20` in the background and end the turn: herdr shows idle, then it takes a turn by itself; else the docs say foreground.
-# guard: a PreToolUse hook in <home>/hooks/ answering as `compose guard` does: if the call is denied, Grok can get the guard (needs Grok's tool names).
+# `grok models; echo $?` signed in prints "You are logged in with grok.com.", with GROK_HOME=$(mktemp -d) "You are not authenticated.", exit 0 both times; else change GROK_SIGNED_IN.
+GROK_SIGNED_IN = "you are logged in"   # looked for in lower case
+# No constant: `GROK_HOME=$(mktemp -d) XAI_API_KEY=$XAI_API_KEY grok models` says logged in; else signed_in also accepts a set XAI_API_KEY, and the docs drop their line about it.
+GROK_LOGIN_SCREENS = ()   # `GROK_HOME=$(mktemp -d) grok` in a pane shows a sign-in screen: copy its fixed words here
+GROK_SETTLE = 12          # `herdr agent start`, type a prompt as soon as it returns: if it is taken whole, set 0 (and the app's 12 too)
+GROK_SESSION_ENV = "GROK_SESSION_ID"   # in a session, `env | grep GROK_` shows it; else use the variable it sets, or start a manager's tab with COMPOSE_HARNESS=grok (the app: herdr --env)
+# No constant: `sleep 20` in the background, then end the turn: herdr shows it idle, then it takes a turn by itself; else the docs say foreground.
+# No constant: a PreToolUse hook in <home>/hooks/ answering as `compose guard` does denies the call: then Grok can get the guard (which needs Grok's tool names).
 
 def _grok_argv(cid, effort, prompt, skill, cwd, results, work=None, more=()):
     return [*GROK_FENCE, *(["--model", cid] if cid is not None else []), *([GROK_EFFORT, effort] if effort else []),
@@ -136,33 +139,37 @@ def _grok_lines(text):
             ev = json.loads(line)
         except ValueError:
             continue
-        if isinstance(ev, dict):
+        if isinstance(ev, dict) and isinstance(ev.get("type"), str):  # a malformed event is skipped or read as empty, never raised on
             yield ev
+
+def _as(kind, v):
+    return v if isinstance(v, kind) else kind()
 
 def _grok_succeeded(ev):
     return ev.get("subtype") == "success" and ev.get("is_error") is not True
 
 def _grok_result(p):
-    last = {ev.get("type"): ev for ev in _grok_lines(p.stdout)}
+    last = {ev["type"]: ev for ev in _grok_lines(p.stdout)}
     res = last.get("result", {})
     if p.returncode == 0 and _grok_succeeded(res):
         return True, "answered"
     tail = [[l.strip() for l in out.splitlines() if l.strip()][-1:] for out in (p.stderr, p.stdout)]
-    return False, str("; ".join(map(str, res.get("errors") or [])) or res.get("result") or last.get("error", {}).get("message")
-                      or next((t[0] for t in tail if t), f"exit {p.returncode}"))
+    errors = res.get("errors")
+    return False, ("; ".join(map(str, [errors] if isinstance(errors, str) else _as(list, errors))) or _as(str, res.get("result"))
+                   or _as(str, last.get("error", {}).get("message")) or next((t[0] for t in tail if t), f"exit {p.returncode}"))
 
 def _grok_events(text):
     """(reply, tools, usage) from `grok -p` events: the last `result` event's reply when it succeeded, the tool_use items of
     `assistant` messages, and its three separate input counts summed; cost is 0.0: Grok runs on the subscription."""
     res, tools = {}, 0
     for ev in _grok_lines(text):
-        if ev.get("type") == "result":
+        if ev["type"] == "result":
             res = ev
-        elif ev.get("type") == "assistant":
-            tools += sum(c.get("type") == "tool_use" for c in (ev.get("message") or {}).get("content") or [])
-    u = res.get("usage") or {}
-    tin = sum(u.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-    return (res.get("result") or "") if _grok_succeeded(res) else "", tools, {"tokens_in": tin, "tokens_out": u.get("output_tokens", 0), "cost": 0.0}
+        elif ev["type"] == "assistant":
+            tools += sum(_as(dict, c).get("type") == "tool_use" for c in _as(list, _as(dict, ev.get("message")).get("content")))
+    u = _as(dict, res.get("usage"))
+    tin = sum(_as(int, u.get(k)) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return _as(str, res.get("result")) if _grok_succeeded(res) else "", tools, {"tokens_in": tin, "tokens_out": _as(int, u.get("output_tokens")), "cost": 0.0}
 
 HARNESSES = {
     "codex": {"name": "Codex", "kind": "codex", "exe": "codex", "home_env": "CODEX_HOME", "home": "~/.codex", "sigil": "$",
@@ -259,8 +266,10 @@ def once_command(model, cwd, prompt, read_only=False, effort=None):
 def once_result(model, p):
     key = harness_of(model)
     reply, tools, usage = HARNESSES[key]["events"](p.stdout)
-    if not reply and not HARNESSES[key]["result"](p)[0]:  # an exit code alone is not the verdict: Grok fails a turn with exit 0
-        raise RuntimeError(f"{HARNESSES[key]['name']} failed: {HARNESSES[key]['result'](p)[1][:300]}")
+    if not reply:
+        ok, why = HARNESSES[key]["result"](p)  # an exit code alone is not the verdict: Grok fails a turn with exit 0
+        if not ok:
+            raise RuntimeError(f"{HARNESSES[key]['name']} failed: {why[:300]}")
     fc_core.LEDGER.add(f"{key}-subscription", usage["tokens_in"], usage["tokens_out"], 0.0)
     return None, reply[-1500:], tools, usage
 

@@ -588,6 +588,22 @@ class GrokRow(unittest.TestCase):
         self.assertEqual(fc_harness.probe_result("grok", self.done({"type": "error", "message": "no such model"})), (False, "no such model"))
         self.assertEqual(fc_harness.probe_result("grok", subprocess.CompletedProcess([], 3, "", "")), (False, "exit 3"))
 
+    def test_a_malformed_event_gives_a_verdict_and_never_raises(self):
+        ok, events = self.RESULT, fc_harness.HARNESSES["grok"]["events"]
+        none, full = {"tokens_in": 0, "tokens_out": 0, "cost": 0.0}, {"tokens_in": 125, "tokens_out": 50, "cost": 0.0}
+        for bad, want in (({**ok, "usage": None}, ("ok", 0, none)), ({**ok, "usage": "x"}, ("ok", 0, none)),
+                          ({**ok, "usage": {"input_tokens": "9", "output_tokens": None}}, ("ok", 0, none)),
+                          ({**ok, "result": {"a": 1}}, ("", 0, full))):
+            self.assertEqual(events(self.done(bad).stdout), want, bad)
+        for bad in ({"type": "assistant", "message": "hm"}, {"type": "assistant", "message": {"content": "hm"}},
+                    {"type": "assistant", "message": {"content": ["hm"]}}, {"type": ["result"]}):
+            self.assertEqual(events(self.done(bad, ok).stdout), ("ok", 0, full), bad)
+            self.assertEqual(fc_harness.probe_result("grok", self.done(bad, ok)), (True, "answered"), bad)
+        failed = {"type": "result", "is_error": True}
+        for bad, why in (({**failed, "errors": 402}, "exit 0"), ({**failed, "errors": "402 broke"}, "402 broke"), ({**failed, "result": {"a": 1}}, "exit 0")):
+            line = self.done(bad).stdout
+            self.assertEqual(fc_harness.probe_result("grok", subprocess.CompletedProcess([], 0, line, "exit 0")), (False, why), bad)
+
 
 class GrokSignIn(unittest.TestCase):
     IN, OUT = "You are logged in with grok.com.", "You are not authenticated."
