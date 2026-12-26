@@ -59,11 +59,26 @@ class Usage(unittest.TestCase):
     def test_history_lines_and_result_files_are_each_counted_once(self):
         self.project("a", ["001", "002"], {"001": {"cost": 9, "reference_cost": 9}, "002": {"cost": 4, "reference_cost": 0}})
         self.lines = [line("a", "task", task="001", cost=1, reference_cost=10), line("a", "task", task="001", cost=2),
-                      line("a", "task", BEFORE, task="003", cost=8), line("a", "verify-end", reference_cost=5), line("a", "run-end", cost=100)]
+                      line("a", "task", BEFORE, task="003", cost=8), line("a", "verify-end", reference_cost=5)]
         a = self.work()["a"]
         self.assertEqual((a["repo"], a["title"], a["worktree"]), ("acme/app", "Title of a", str(self.repo)))
         self.assertEqual(a["today"]["kinds"], [{"kind": "build", "real": 3, "list": 10}, {"kind": "verify", "real": 0, "list": 5}])
         self.assertEqual((a["total"]["real"], a["total"]["list"]), (15, 15))  # 002 from its file, 003 from yesterday
+
+    def test_a_run_adds_only_what_it_cost_beyond_its_tasks(self):
+        self.project("a")
+        start, task, end = ("run-start", "task", "run-end")
+        self.lines = [line("a", start), line("a", task, cost=1, reference_cost=2), line("a", end, cost=1, reference_cost=2),
+                      line("a", start, BEFORE), line("a", task, BEFORE, cost=1, reference_cost=5), line("a", end, cost=4, reference_cost=3),
+                      line("a", end, cost=100), line("a", start), line("a", end)]  # no start; interrupted
+        a = self.work()["a"]
+        self.assertEqual((a["total"]["real"], a["total"]["list"], a["today"]["real"], a["today"]["list"]), (5, 7, 4, 2))
+
+    def test_a_bad_record_costs_only_itself(self):
+        self.project("a", ["002", "003"], {"002": [1], "003": {"cost": 2}})
+        self.lines = [line("a", "task", None, cost=1), line("a", "task", cost="x", reference_cost=3)]
+        a = self.work()["a"]
+        self.assertEqual((a["total"]["real"], a["total"]["list"], a["today"]["real"], a["today"]["list"]), (3, 3, 0, 3))
 
     def test_a_teammate_is_split_by_day_and_one_without_a_log_is_uncounted(self):
         self.project("a")
@@ -84,14 +99,16 @@ class Usage(unittest.TestCase):
         self.project("damaged", cache="{")
         self.project("idle")
         self.lines = [line("gone", "task", cost=1), line("damaged", "task", cost=1)]
-        got = self.work()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            got = self.work()
         self.assertEqual(list(got), ["gone"])
+        self.assertEqual(err.getvalue(), "compose usage: damaged could not be read and is not counted\n")
         self.assertEqual((got["gone"]["worktree"], got["gone"]["title"]), (None, "gone"))
 
     def test_kind(self):
         for role, kind in {"orchestrator": "lead", "planner-9": "plan", "design-003": "design", "tests-1": "test", "builder": "other",
                            "fix-3": "build", "groundwork2": "build", "repro": "build", "research": "plan", "review-2": "review",
-                           "ht5-setup": "verify", "toolsmith": "other"}.items():
+                           "ht5-setup": "verify", "toolsmith": "other", "architect": "plan"}.items():
             with self.subTest(role):
                 self.assertEqual(fc_usage.kind({"role": role}), kind)
 
@@ -110,8 +127,9 @@ class Usage(unittest.TestCase):
         said = {"program": "claude", "plan": "max", "as_of": None, "windows": [{"minutes": 300, "only": None, "used": 59, "resets_at": None}]}
         limits = lambda: {"subscriptions": [said], "openrouter": None}
         self.assertEqual(self.run_usage(False, limits), "claude max  5h 59% used\ntoday  paid $1.00  covered $3.00\n")
-        with mock.patch.object(fc_repos, "paths", side_effect=OSError):
+        with mock.patch.object(fc_repos, "paths", side_effect=OSError), contextlib.redirect_stderr(io.StringIO()) as err:
             got = self.run_usage(True, limits)
+        self.assertIn("the spend could not be read", err.getvalue())
         self.assertEqual((got["subscriptions"], got["work"]), ([said], []))
 
 

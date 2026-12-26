@@ -1,16 +1,16 @@
 """`compose usage`: what each subscription has left, and what the work cost, today and in all, by piece of work and by kind of
 work. It covers the active workspace and needs no repository. Dollars paid (`real`) and the list price of what a subscription
 covered (`list`) are never added together: only the order of the pieces looks at both."""
-import json, time
-from concurrent.futures import ThreadPoolExecutor
+import contextlib, json, sys, threading, time
 from pathlib import Path
 
 import fc_appview, fc_config, fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_tasks
 
 KINDS = ("lead", "plan", "design", "test", "build", "review", "verify", "other")  # in the order printed
 ROLE_KIND = {"lead": "lead", "planner": "plan", "designer": "design", "tests": "test", "builder": "build", "verify": "verify"}
-BEGINS = {"fix": "build", "repro": "build", "groundwork": "build", "explore": "plan", "research": "plan", "review": "review"}
-LINES = {"task": "build", "verify-end": "verify"}  # the history lines that hold dollars of their own: a run-end repeats its tasks'
+BEGINS = {"fix": "build", "repro": "build", "groundwork": "build", "explore": "plan", "research": "plan", "review": "review",
+          **dict.fromkeys(fc_config.PLANNING_ROLES, "plan")}
+LINES = {"task": "build", "verify-end": "verify"}  # a run-end holds its tasks' dollars again: see _run_extra
 
 
 def kind(record):
@@ -25,6 +25,28 @@ def _add(spend, kind, real, listed):
     sums[1] += listed
 
 
+def _number(x):
+    return fc_limits.number(x) or 0
+
+
+def _dollars(line):
+    return _number(line.get("cost")), _number(line.get("reference_cost"))
+
+
+def _run_extra(lines):
+    """(run-end line, (real, list)) of what each run cost beyond its tasks: its end holds the whole run's ledger, with the run's own
+    model calls that no task line has. An end with no start before it, or with no cost (an interrupted run), adds nothing."""
+    tasks = None  # the dollars of the task lines since the run began
+    for e in lines:
+        if e.get("kind") == "run-start":
+            tasks = [0.0, 0.0]
+        elif tasks and e.get("kind") == "task":
+            tasks = [a + b for a, b in zip(tasks, _dollars(e))]
+        elif tasks and e.get("kind") == "run-end":
+            yield e, [max(0.0, a - b) for a, b in zip(_dollars(e), tasks)]
+            tasks = None
+
+
 def _printed(spend):
     """The contract's `today` or `total`: the sums are taken from the rounded kinds, so the kinds add up to them as printed."""
     kinds = [{"kind": k, "real": round(spend["kinds"][k][0], 4), "list": round(spend["kinds"][k][1], 4)} for k in KINDS if k in spend["kinds"]]
@@ -35,22 +57,23 @@ def _printed(spend):
 def _piece(slug, proj, lines, day):
     """(title, today, total) of one project from its history lines and, while its folder stands, its result files and teammates."""
     today, total = ({"kinds": {}, "uncounted": 0} for _ in range(2))
-    for e in lines:
-        if k := LINES.get(e.get("kind")):
-            for spend in (total, today) if e["at"][:10] == day else (total,):
-                _add(spend, k, e.get("cost") or 0, e.get("reference_cost") or 0)
+    spent = [(e, LINES[str(e.get("kind"))], _dollars(e)) for e in lines if str(e.get("kind")) in LINES]
+    for e, k, dollars in spent + [(e, "build", extra) for e, extra in _run_extra(lines)]:
+        for spend in (total, today) if str(e.get("at"))[:10] == day else (total,):
+            _add(spend, k, *dollars)
     if not proj:
         return slug, _printed(today), _printed(total)
     cache = fc_tasks.linear_cache(proj)
-    recorded = {e.get("task") for e in lines if e.get("kind") == "task"}
+    recorded = {str(e.get("task")) for e in lines if e.get("kind") == "task"}
     for task in cache.get("tasks") or []:
-        if task["id"] in recorded:
+        if str(task["id"]) in recorded:
             continue
         try:
             result = json.loads((proj / "results" / f"{task['id']}.json").read_text())
         except (OSError, ValueError):
             continue
-        _add(total, "build", result.get("cost") or 0, result.get("reference_cost") or 0)  # the file names no day it was paid
+        if isinstance(result, dict):
+            _add(total, "build", *_dollars(result))  # the file names no day it was paid
     for row in fc_cost.rows(proj, day=day):
         if row["role"] == "run":  # a run provider: its dollars are in the task lines
             continue
@@ -62,6 +85,11 @@ def _piece(slug, proj, lines, day):
             elif spend is total or began:
                 spend["uncounted"] += 1
     return (cache.get("feature") or {}).get("title") or slug, _printed(today), _printed(total)
+
+
+def _left_out(what):
+    """Say that money is missing from the figures. The error's text is not quoted."""
+    print(f"compose usage: {what} could not be read and is not counted", file=sys.stderr)
 
 
 def work(repo, name, day):
@@ -83,6 +111,7 @@ def work(repo, name, day):
         try:
             title, today, total = _piece(slug, proj, lines.get(slug, []), day)
         except Exception:  # whatever one damaged project raises, the rest are printed
+            _left_out(slug)
             continue
         if total["kinds"] or total["uncounted"]:
             out.append({"project": slug, "worktree": worktree and str(worktree), "repo": name, "title": title, "today": today, "total": total})
@@ -99,7 +128,7 @@ def _workspace_work(day):
                 seen.add(main)
                 out += work(main, name, day)
         except Exception:
-            continue
+            _left_out(name)
     size = lambda spend: spend["real"] + spend["list"]  # an order, as the app's bars measure a piece; never printed
     return sorted(out, key=lambda w: (-size(w["today"]), -size(w["total"]), w["repo"], w["project"]))
 
@@ -120,17 +149,19 @@ def _line(sub):
 def cmd_usage(a):
     """Print the subscriptions and the work. The limits are asked while the spend is added up, as one after the other could pass
     the 20 seconds the app waits; when either fails, the other is still printed."""
-    day = time.strftime("%Y-%m-%d")
-    with ThreadPoolExecutor(1) as pool:
-        asked = pool.submit(fc_limits.read)
-        try:
-            found = _workspace_work(day)
-        except Exception:
-            found = None
-        try:
-            limits = asked.result()
-        except Exception:  # no error is quoted: it could name the account
-            limits = {"subscriptions": [], "openrouter": None}
+    day, answered = time.strftime("%Y-%m-%d"), []
+    def ask():
+        with contextlib.suppress(Exception):  # no error is quoted: it could name the account
+            answered.append(fc_limits.read())
+    asking = threading.Thread(target=ask, daemon=True)  # daemon: a Ctrl-C is not held up, and compose then ends the programs
+    asking.start()
+    try:
+        found = _workspace_work(day)
+    except Exception:
+        found = None
+        _left_out("the spend")
+    asking.join()
+    limits = answered[0] if answered else {"subscriptions": [], "openrouter": None}
     if a.json:
         print(json.dumps({"day": day, "subscriptions": limits["subscriptions"],
                           "account": {"workspace": fc_config.WORKSPACE, "openrouter": limits["openrouter"]}, "work": found or []}))
