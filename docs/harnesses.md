@@ -75,7 +75,7 @@ The reserved names are exactly the keys of this table, so a new key reserves its
   `crew start` checks `codex login status` first, and never signs in for you.
 - A Grok teammate needs a signed-in Grok.
   `crew start` reads `grok models` first, and never signs in for you.
-  compose then waits 12 seconds before the first prompt, because Grok loses text typed earlier.
+  compose then waits 12 seconds before the first prompt, because another tool measured an old Grok losing text typed earlier.
 - An implementer, a fallback and a fix round on a `codex` id run through `codex exec`, headless and without a session, in the task's clone.
   On a `grok` id they run the same way, through `grok -p`.
 - `test_reader` runs the same way with a read-only sandbox (on a `grok` id, with each tool that writes denied), so the reader can point at a file and line but never edit or run anything.
@@ -114,15 +114,16 @@ The block, its keys and what a bad entry does are in [config.md](config.md), so 
 A harness session runs tools on this machine, so this section is the page's safety half: what a session may do, and what compose never does.
 The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a crew session, and `_codex_once` and `_grok_once` for a one-shot turn.
 
-- A Codex teammate or the team lead runs in MH-9's fence: `-s workspace-write -a never`, the network on, and the cwd trusted.
-- `--add-dir` gives the session the results folder and the checkout's git dirs, and the team lead also gets compose's config folder and the treehouse pool.
-- A session may therefore write inside its cwd and every folder the fence adds, and it may use the network; with `-a never` it never waits on an approval prompt.
-- The one-shot fence is a departure from MH-9's words the product owner confirmed (NEB-1533, 2026-10-22): the test reader's turn gets `-s read-only`, and every other one-shot turn gets `-s workspace-write` with the network on and `--add-dir` for the git dirs only.
+- A Codex teammate or a Codex team lead runs in MH-9's fence: `-s workspace-write -a never`, the network on, and the cwd trusted.
+- `--add-dir` gives the Codex session the results folder and the checkout's git dirs, and the team lead also gets compose's config folder and the treehouse pool.
+- A Codex session may therefore write inside its cwd and every folder the fence adds, and it may use the network; with `-a never` it never waits on an approval prompt.
+- Codex's one-shot fence is a departure from MH-9's words the product owner confirmed (NEB-1533, 2026-10-22): the test reader's turn gets `-s read-only`, and every other one-shot turn gets `-s workspace-write` with the network on and `--add-dir` for the git dirs only.
 
 - A Grok teammate runs with `--permission-mode bypassPermissions` and no sandbox: it never waits on an approval, it uses the network, and it may write anywhere your user can, as a pi teammate may.
 - The test reader's turn on a `grok` id denies each tool that writes, with `--deny`.
-- A Grok session has none of compose's hooks: `guard`, `skillcheck` and `reenter` do not run in it, as in pi.
-- compose turns off Grok's reading of Claude Code's hooks in the sessions it starts, and its own Stop hook returns at once in a Grok session you started yourself.
+- A Grok session compose starts has none of compose's hooks: `guard`, `skillcheck` and `reenter` do not run in it, as in pi.
+- In the sessions it starts, compose sets a variable meant to turn off Grok's reading of Claude Code's hooks.
+- In a Grok session you started yourself, compose's own Stop hook returns at once if Grok gives the hook its session id, which has not been seen here.
 
 - For Codex, `compose setup` writes compose's hooks into the harness home's `hooks.json` and their trust records into its `config.toml`, merged into whatever is already there, never replaced.
 - Each trust record is keyed by the resolved `hooks.json` path, so a symlinked `CODEX_HOME` still matches.
@@ -130,9 +131,9 @@ The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a cre
 
 - herdr gives every new pane the row's `home_env` (`CODEX_HOME`, `GROK_HOME`) when the caller has it set, and `PATH`; the pane rules are in [herdr.md](herdr.md).
 - Before a Codex `crew start`, it runs the row's read-only sign-in check, `codex login status`, with the pane's home.
-- Before a Grok start compose runs `grok models`, which reads the sign-in and starts no agent, and asks a second time because an expired token is refreshed by the first.
+- Before a Grok start compose runs `grok models`, which reads the sign-in and starts no agent, and asks once more if the first answer does not say you are logged in, since an expired token is said to be refreshed by the first.
 - compose never signs in, and it never presses a key on a sign-in screen it can tell: a failed check exits with `login_message`'s text, which names the `codex login` or `grok login` to run yourself.
-- compose cannot tell Grok's sign-in or trust screen yet, so it types a Grok teammate's brief once, and never presses Enter or types it again.
+- compose cannot tell Grok's sign-in or trust screen yet, so it types a Grok teammate's brief once, and never presses Enter after it or types it again.
   A Grok not seen to start on its brief within about 20 seconds keeps its tab and is reported `blocked`, so look in the tab.
 
 - compose still starts on Python 3.9, so no module imports `tomllib` at module level.
@@ -155,6 +156,8 @@ The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a cre
 - Grok's flags were read from other tools and not run here (2026-12-26).
   The comment above the `GROK_` constants in `bin/fc_harness.py` lists each command to run and what to change.
 - Whether a Grok session you started yourself runs compose's Claude Code hooks has not been seen.
+- That `GROK_CLAUDE_HOOKS_ENABLED=false`, which compose sets, turns off Grok's reading of Claude Code's hooks has not been seen here.
+- That the end of a background command starts Grok's next turn, which is how a Grok manager or team lead hears events, has not been seen here.
 - A Grok sign-in with only `XAI_API_KEY` may be refused.
 - A used-up Grok balance fails the turn and does not halt the run for payment.
 - Outside herdr, bare `compose` prints `opening herdr session compose: run claude in a pane and type /compose`.

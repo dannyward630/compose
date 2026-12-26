@@ -95,7 +95,7 @@ A rate limit, or a provider too busy to start the turn (a 429 or a 5xx before an
 It takes a `claude:`, `codex:` or `grok:` model and runs headless with read-only tools.
 A `claude:` reader bills to the Claude Code subscription, never an API key or OpenRouter: every headless Claude call the CLI makes drops `ANTHROPIC_*` (key, auth token, base URL, model overrides) from its environment.
 A `codex:` reader bills to the ChatGPT subscription, booked at `$0`.
-A `grok:` reader bills to the Grok subscription, booked at `$0`.
+A `grok:` reader bills to the Grok account it is signed in to, booked at `$0`.
 `null` sends the raw test output alone.
 It is not probed first: when it fails, the raw output goes back instead.
 
