@@ -6,7 +6,7 @@ from pathlib import Path
 os.environ["HERDR_ENV"] = ""
 
 from tests.test_trail_setup import fc  # loads compose.py, which puts bin/ on the path
-import fc_appview, fc_ask, fc_core, fc_fleetview, fc_status
+import fc_appview, fc_ask, fc_core, fc_fleetview, fc_host, fc_status
 
 
 def row(state="pending", attempts=0):
@@ -135,7 +135,7 @@ class Team(unittest.TestCase):
     def test_a_working_lead_says_what_it_does_since_when_and_where(self):
         self.crew("shop-orchestrator", "orchestrator", "working", "x" * 100, pane="w3:p4")
         self.assertEqual(self.team(), [{"role": "lead", "name": "shop-orchestrator", "count": 1, "status": "working",
-                                        "doing": "x" * 80, "since": "2026-12-25 10:41:07", "session": "w3:p4"}])
+                                        "doing": "x" * 80, "since": "2026-12-25 10:41:07", "session": "w3:p4", "tasks": []}])
 
     def test_each_report_state_and_role_has_its_word(self):
         for name, role, state, want in [("a", "planner", "needs-user", ("planner", "needs_you")), ("b", "designer", "blocked", ("designer", "needs_you")),
@@ -154,13 +154,15 @@ class Team(unittest.TestCase):
 
     def test_running_rows_are_one_builder_group_from_the_first_attempt_on(self):
         self.assertEqual(self.team(row("running")), [{"role": "builder", "name": "", "count": 1, "status": "working",
-                                                      "doing": "1 building", "since": None, "session": None}])
+                                                      "doing": "1 building", "since": None, "session": None,
+                                        "tasks": [{"id": "T1", "issue": "", "title": "a task", "attempt": 1, "since": None, "agent": fc_host.agent_name(self.proj.name, "T1")}]}])
         rows = [row("running"), row("running", 2), row(), row("passed", 1), row("merged (hand)", 1)]
         self.assertEqual([(t["count"], t["doing"]) for t in self.team(*rows)], [(2, "2 building")])
 
     def test_paused_rows_are_one_paused_group(self):
         self.assertEqual(self.team(row("paused", 1), row("paused")), [{"role": "builder", "name": "", "count": 2, "status": "paused",
-                                                                       "doing": "2 paused", "since": None, "session": None}])
+                                                                       "doing": "2 paused", "since": None, "session": None,
+                                                                       "tasks": [{"id": "T1", "issue": "", "title": "a task", "attempt": 1, "since": None, "agent": fc_host.agent_name(self.proj.name, "T1")}, {"id": "T1", "issue": "", "title": "a task", "attempt": 0, "since": None, "agent": fc_host.agent_name(self.proj.name, "T1")}]}])
 
     def test_what_the_shed_stopped_reads_paused(self):
         self.crew("d", "designer", "working", pane="w1:p1")
@@ -170,13 +172,39 @@ class Team(unittest.TestCase):
         stopped = [{"kind": "teammate", "pane": "w1:p1"}, {"kind": "teammate", "pane": "w1:p2"},
                    *({"kind": "implementer", "cwd": f"/p/worktrees/{tid}"} for tid in ("001", "004"))]  # 004 reads paused already
         with mock.patch.object(fc_appview.fc_shed, "stopped_in", return_value=stopped):
-            got = [(t["name"], t["status"], t["count"]) for t in self.team(*rows)]
+            team = self.team(*rows)
+        got = [(t["name"], t["status"], t["count"]) for t in team]
         self.assertEqual(got, [("p", "needs_you", 1), ("", "working", 2), ("o", "working", 1), ("d", "paused", 1), ("", "paused", 2)])
+        builders = [t for t in team if t["role"] == "builder"]
+        self.assertEqual([[(k["id"], k["attempt"]) for k in t["tasks"]] for t in builders],
+                         [[("002", 1), ("003", 1)], [("001", 1), ("004", 0)]])  # 001 was cut mid-turn: still on its first attempt
+        self.assertEqual([t["count"] for t in builders], [len(t["tasks"]) for t in builders])
         with mock.patch.object(fc_appview.fc_shed, "stopped_in", return_value=stopped):
             self.assertEqual([t["doing"] for t in self.team(rows[0]) if t["role"] == "builder"], ["1 paused"])  # no "0 building"
 
     def test_a_paused_first_turn_is_on_the_team(self):
         self.assertEqual([(t["status"], t["doing"]) for t in self.team(row("paused"))], [("paused", "1 paused")])
+
+    def test_a_builder_group_names_each_task(self):
+        rows = [{**row("running"), "linear": "JOB-2", "started_at": "2026-12-26 10:12:40"}, {**row("running", 1), "id": "T2"}, row()]
+        got = self.team(*rows)
+        self.assertEqual([(t["count"], [(k["id"], k["attempt"]) for k in t["tasks"]]) for t in got], [(2, [("T1", 1), ("T2", 2)])])
+        self.assertEqual([got[0]["tasks"][0][k] for k in ("issue", "title", "since")], ["JOB-2", "a task", "2026-12-26 10:12:40"])
+
+    def test_a_paused_group_and_a_stuck_builder_name_their_tasks(self):
+        got = self.team(row("paused", 1), row("failed", 3))
+        self.assertEqual([(t["status"], [k["attempt"] for k in t["tasks"]]) for t in got], [("stuck", [3]), ("paused", [1])])
+
+    def test_a_tasks_agent_is_the_name_compose_starts_it_under(self):
+        self.assertEqual(self.team(row("running"))[0]["tasks"][0]["agent"], fc_host.agent_name(self.proj.name, "T1"))
+
+    def test_a_task_without_an_issue_or_a_start_says_so(self):
+        task = self.team(row("running"))[0]["tasks"][0]
+        self.assertEqual((task["issue"], task["since"]), ("", None))
+
+    def test_only_builders_have_tasks(self):
+        self.crew("shop-orchestrator", "orchestrator", "working")
+        self.assertEqual([t["tasks"] for t in self.team(in_flight=["verify since 10:41"])], [[], []])
 
     def test_a_row_nobody_works_on_is_not_on_the_team(self):
         for state in ("pending", "held", "unproven", "blocked", "blocked_by_001", "unclear", "unchained"):
@@ -184,7 +212,7 @@ class Team(unittest.TestCase):
                 self.assertEqual(self.team(row(state, 1)), [])
 
     def test_a_running_verify_is_on_the_team_once(self):
-        entry = {"role": "verify", "name": "", "count": 1, "status": "working", "doing": "Verifying", "since": None, "session": None}
+        entry = {"role": "verify", "name": "", "count": 1, "status": "working", "doing": "Verifying", "since": None, "session": None, "tasks": []}
         self.assertEqual(self.team(in_flight=["verify since 10:41"]), [entry])
         self.assertEqual(self.team(in_flight=["run since 10:41"]), [])
         self.crew("v", "verify", "working", "checking")
@@ -192,7 +220,8 @@ class Team(unittest.TestCase):
 
     def test_a_failed_row_is_a_stuck_builder_of_its_own(self):
         self.assertEqual(self.team(row("rejected_size", 2)), [{"role": "builder", "name": "T1", "count": 1, "status": "stuck",
-                                                              "doing": "T1 rejected size, attempt 2", "since": None, "session": None}])
+                                                              "doing": "T1 rejected size, attempt 2", "since": None, "session": None,
+                                                              "tasks": [{"id": "T1", "issue": "", "title": "a task", "attempt": 2, "since": None, "agent": fc_host.agent_name(self.proj.name, "T1")}]}])
 
     def test_an_unreadable_record_is_skipped(self):
         (self.proj / "results" / "crew" / "bad.json").write_text("{")
@@ -407,6 +436,12 @@ class OnStories(unittest.TestCase):
         self.assertEqual(self.doing(self.on(rows)), [[("builder", "working", "2 building", 2)],
                                                      [("builder", "stuck", "22 failed, attempt 1", 1), ("builder", "paused", "1 paused", 1)]])
 
+    def test_a_storys_builder_holds_its_own_tasks_in_the_projects_shape(self):
+        rows = [self.task("11", "JOB-11", "running"), self.task("21", "JOB-21", "running")]
+        got = [s["team"][0] for s in self.on(rows)]
+        self.assertEqual([[k["id"] for k in t["tasks"]] for t in got], [["11"], ["21"]])
+        self.assertEqual(got, [fc_appview.team(Path("/x/shop"), [r])[0] for r in rows])
+
     def test_a_test_writer_stands_on_its_tasks_story(self):
         writer = self.writer("working")
         got = self.on([self.task("21", "JOB-21", "pending")], [writer])
@@ -473,8 +508,9 @@ class InFleet(unittest.TestCase):
         v = self.view()
         self.assertEqual(v["stage"], {"step": "build", "index": 3, "note": "Building \u00b7 1 of 2 tasks", "waits": True})
         self.assertEqual(v["team"], [
-            {"role": "lead", "name": "shop-orchestrator", "count": 1, "status": "needs_you", "doing": "Which resume?", "since": "2026-12-25 10:37:00", "session": "w3:p4"},
-            {"role": "builder", "name": "", "count": 1, "status": "working", "doing": "1 building", "since": None, "session": None}])
+            {"role": "lead", "name": "shop-orchestrator", "count": 1, "status": "needs_you", "doing": "Which resume?", "since": "2026-12-25 10:37:00", "session": "w3:p4", "tasks": []},
+            {"role": "builder", "name": "", "count": 1, "status": "working", "doing": "1 building", "since": None, "session": None,
+             "tasks": [{"id": "T2", "issue": "", "title": "a task", "attempt": 2, "since": None, "agent": "shop-T2"}]}])
         self.assertEqual(v["product"], {"name": "Autofill", "url": self.URL})
         self.assertEqual(v["waiting"], [{"id": "WAIT1", "kind": "answer", "line": "Which resume?", "recommendation": "The one changed last", "stops": True,
                                          "opened": "2026-12-25 10:37:00", "seen": None, "by": "lead", "options": ["The one changed last", "The first one"]}])
@@ -488,6 +524,13 @@ class InFleet(unittest.TestCase):
             (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": passed, "rounds": 7}))
             v = self.view()["verify"]
             self.assertEqual((v["passed"], v["why"], v["stages"]), (passed, "", []))
+
+    def test_when_a_task_started_reaches_the_team_from_its_result_file(self):
+        (self.proj / "results" / "T2.json").write_text(json.dumps({"status": "running", "attempts": 0, "started_at": "2026-12-26 10:12:40"}))
+        with mock.patch.object(fc_status.fc_tasks, "run_alive", return_value=True):
+            built = fc_status.task_state(self.wt, self.proj, {"id": "T2", "title": "a task"}, "", {"prefix": "compose/", "have": set(), "merged": set()})
+        with mock.patch.object(fc_fleetview.fc_status, "board", return_value={"rows": [built]}):
+            self.assertEqual([k["since"] for t in self.view()["team"] for k in t["tasks"]], ["2026-12-26 10:12:40"])
 
     def test_a_running_verify_reaches_the_stage_the_team_and_in_flight_from_one_read(self):
         with mock.patch.object(fc_fleetview.fc_status, "in_flight", return_value=in_flight("verify")) as read:

@@ -65,7 +65,7 @@ def task_state(repo, proj, meta, trunk_head, facts=None):
     return {"id": tid, "title": meta.get("title", ""), "state": state, "attempts": r.get("attempts", 0), "seconds": r.get("seconds", 0.0),
             "cost": r.get("cost", 0.0), "reference_cost": r.get("reference_cost") or 0.0, "note": note, "model": (r.get("model") or ("" if design else meta.get("model", ""))).split("/")[-1],
             "linear": str(meta.get("linear") or ""), "workflow": wf, "depth": dp,
-            "escalations": n["escalations"], "fix_rounds": n["fix_rounds"]}
+            "escalations": n["escalations"], "fix_rounds": n["fix_rounds"], "started_at": r.get("started_at")}
 
 def git_dirs(repo):
     """(git dir, common dir) of a checkout: the refs live in the common dir, HEAD in the git dir."""

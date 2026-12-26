@@ -100,6 +100,9 @@ A feature is in `build` from the moment its first task runs, and in `verify` whi
 `team` lists who is on the project, each with a `role` (`lead`, `planner`, `designer`, `tests`, `builder`, `verify` or `other`), a `name`, a `count`, a `status` (`needs_you`, `stuck`, `working`, `paused`, `done` or `idle`), what it is `doing`, `since` when, and its `session` (the last two `null` when it has none).
 The tasks running now are one `builder` entry with their `count`, the paused ones another, and each failed task one of its own that is `stuck`; a task nobody works on (held, blocked, not started) is not on the team.
 A teammate or implementer compose stopped because the Mac is overloaded is `paused`, not `working`, and a `paused` designer or verify teammate still holds the `stage`.
+Every entry also has `tasks`, `[]` for every role but `builder`, where it has one element for each implementer the entry counts, in the board's order.
+Each element has the task's `id`, its Linear `issue` (`""` when it has none), its `title`, the `attempt` it is on, `since` when it started (`null` when unrecorded), and `agent`, the name compose gives its agent in the terminal host.
+`agent` is a name, not a claim that the agent runs: an implementer that runs headless has none by that name.
 A running `compose verify` is a `verify` entry with no name, unless a verify teammate is listed already.
 A hand tester (`handtest`, `handtest-qa`) counts as a verify teammate, and a role with a suffix as its family: `planner-895` is a `planner`, `design-003` a `designer`.
 Each story also has a `team`, with entries shaped as the project's, and `waits`.

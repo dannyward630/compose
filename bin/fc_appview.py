@@ -114,7 +114,7 @@ def team(proj, rows, in_flight=()):
         out.append(_member(role, path.stem, status, str(last.get("message") or "")[:80], since=last.get("at"), session=record.get("pane")))
     if _verify_runs(in_flight) and not any(t["role"] == "verify" for t in out):
         out.append(_member("verify", "", "working", "Verifying"))
-    out += _builders(rows, shed)
+    out += _builders(proj, rows, shed)
     return sorted(out, key=_rank)
 
 
@@ -127,15 +127,15 @@ def _shed(proj):
     <proj>/worktrees/<task id> (fc_implement.run_task)."""
     return {Path(r["cwd"]).name for r in fc_shed.stopped_in(proj) if r["kind"] == "implementer" and r.get("cwd")}
 
-def _builders(rows, shed=frozenset()):
+def _builders(proj, rows, shed=frozenset()):
     """The implementers of `rows` as team entries: one for the running, one for the paused, one for each failed. The whole board
     and each story group them alike. A running one whose task is in `shed` is paused."""
     out = []
     builders = ["paused" if _builder(r) == "working" and r["id"] in shed else _builder(r) for r in rows]
     for status, doing in (("working", "building"), ("paused", "paused")):
-        if n := builders.count(status):
-            out.append(_member("builder", "", status, f"{n} {doing}", count=n))
-    return out + [_member("builder", r["id"], "stuck", f"{r['id']} {r['state'].replace('_', ' ')}, attempt {r['attempts']}")
+        if on := [r for r, b in zip(rows, builders) if b == status]:
+            out.append(_member("builder", "", status, f"{len(on)} {doing}", count=len(on), tasks=[_task(proj, r) for r in on]))
+    return out + [_member("builder", r["id"], "stuck", f"{r['id']} {r['state'].replace('_', ' ')}, attempt {r['attempts']}", tasks=[_task(proj, r)])
                   for r in rows if _builder(r) == "stuck"]
 
 def on_stories(proj, stories, rows, team, items, parents):
@@ -148,14 +148,20 @@ def on_stories(proj, stories, rows, team, items, parents):
     for story in stories:
         mine = [r for r in rows if parents.get(r["linear"]) == story["id"]]
         writers = {fc_host.agent_name(proj.name, f"tests-{r['id']}") for r in mine}
-        on = _builders(mine, shed) + [t for t in team if t["name"] in writers and t["status"] not in ("done", "idle")]
+        on = _builders(proj, mine, shed) + [t for t in team if t["name"] in writers and t["status"] not in ("done", "idle")]
         out.append({**story, "team": sorted(on, key=_rank),
                     "waits": any(i == story["id"] or parents.get(i) == story["id"] for i in asked)})
     return out
 
-def _member(role, name, status, doing, count=1, since=None, session=None):
+def _member(role, name, status, doing, count=1, since=None, session=None, tasks=()):
     """One entry of `team`, with every key the app decodes."""
-    return {"role": role, "name": name, "count": count, "status": status, "doing": doing, "since": since, "session": session}
+    return {"role": role, "name": name, "count": count, "status": status, "doing": doing, "since": since, "session": session, "tasks": list(tasks)}
+
+def _task(proj, row):
+    """One implementer of a `builder` entry. `attempts` counts finished turns, so a running row is on the next one,
+    also when the shed holds it and its entry reads paused: it was cut mid-turn."""
+    return {"id": row["id"], "issue": row.get("linear") or "", "title": row["title"], "attempt": row["attempts"] + (_builder(row) == "working"),
+            "since": row.get("started_at"), "agent": fc_host.agent_name(proj.name, row["id"])}
 
 def _role(record):
     """The app's role for a crew record, whose own is often a family and what it is on: `planner-895`, `design-003`, `tests-1721`."""
