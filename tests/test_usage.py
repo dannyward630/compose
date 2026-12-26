@@ -1,0 +1,119 @@
+import hermetic  # first: no test sees the real home
+import contextlib, io, json, os, sys, tempfile, time, unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+os.environ["HERDR_ENV"] = ""
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
+import fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_usage  # noqa: E402
+
+DAY = time.strftime("%Y-%m-%d")
+NOON, BEFORE = DAY + " 12:00:00", "2020-01-01 12:00:00"
+NOTHING = {"input": 0, "cache_created": 0, "cache_read": 0, "output": 0}
+
+
+def tokens(n):
+    return {**NOTHING, "input": n}
+
+
+def mate(role, started, sums, today=None, model="claude-x"):
+    """A teammate row of fc_cost.rows: `sums` None for one with no session log."""
+    return {"name": role, "role": role, "model": model, "started_at": started, **(sums or dict.fromkeys(NOTHING)), "day": today}
+
+
+def line(project, kind, at=NOON, **fields):
+    return {"at": at, "project": project, "kind": kind, **fields}
+
+
+class Usage(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp()).resolve()
+        self.projects, self.lines, self.mates = {}, [], {}
+        for target, name, stand_in in (
+                (fc_core, "all_projects", lambda repo: self.projects),
+                (fc_history, "read", lambda repo, project, last: self.lines),
+                (fc_history, "main_repo", str),
+                (fc_cost, "rows", lambda proj, day: self.mates.get(proj.name, [])),
+                (fc_repos, "repo_name", lambda repo: "acme/app"),
+                (fc_repos, "paths", lambda: {"acme/app": str(self.repo)})):
+            p = mock.patch.object(target, name, stand_in)
+            p.start()
+            self.addCleanup(p.stop)
+        price = mock.patch.dict(fc_cost.fc_config.PRICES, {"claude-x": (1.0, 1.0), "paid-x": (2.0, 2.0)})
+        price.start()
+        self.addCleanup(price.stop)
+
+    def project(self, name, tasks=(), results=None, cache=None):
+        proj = self.repo / name
+        (proj / "results").mkdir(parents=True)
+        (proj / "results" / "tasks.json").write_text(cache or json.dumps({"feature": {"title": "Title of " + name}, "tasks": [{"id": t} for t in tasks]}))
+        for tid, r in (results or {}).items():
+            (proj / "results" / f"{tid}.json").write_text(json.dumps(r))
+        self.projects[name] = (self.repo, proj)
+
+    def work(self):
+        return {w["project"]: w for w in fc_usage.work(self.repo, "key", DAY)}
+
+    def test_history_lines_and_result_files_are_each_counted_once(self):
+        self.project("a", ["001", "002"], {"001": {"cost": 9, "reference_cost": 9}, "002": {"cost": 4, "reference_cost": 0}})
+        self.lines = [line("a", "task", task="001", cost=1, reference_cost=10), line("a", "task", task="001", cost=2),
+                      line("a", "task", BEFORE, task="003", cost=8), line("a", "verify-end", reference_cost=5), line("a", "run-end", cost=100)]
+        a = self.work()["a"]
+        self.assertEqual((a["repo"], a["title"], a["worktree"]), ("acme/app", "Title of a", str(self.repo)))
+        self.assertEqual(a["today"]["kinds"], [{"kind": "build", "real": 3, "list": 10}, {"kind": "verify", "real": 0, "list": 5}])
+        self.assertEqual((a["total"]["real"], a["total"]["list"]), (15, 15))  # 002 from its file, 003 from yesterday
+
+    def test_a_teammate_is_split_by_day_and_one_without_a_log_is_uncounted(self):
+        self.project("a")
+        self.mates["a"] = [mate("planner", BEFORE, tokens(3_000_000), tokens(1_000_000)), mate("fix-3", NOON, None),
+                           mate("tests-1", BEFORE, None), mate("lead", NOON, tokens(5), tokens(5), model="unpriced"),
+                           mate("builder", NOON, tokens(1_000_000), tokens(1_000_000), model="paid-x")]
+        a = self.work()["a"]
+        self.assertEqual((a["today"]["real"], a["today"]["list"], a["today"]["uncounted"]), (2, 1, 2))
+        self.assertEqual((a["total"]["real"], a["total"]["list"], a["total"]["uncounted"]), (2, 3, 3))
+
+    def test_kinds_add_up_to_their_entry_after_rounding(self):
+        self.project("a")
+        self.lines = [line("a", k, cost=0.00006, reference_cost=0.00006) for k in ("task", "verify-end")]
+        got = self.work()["a"]["total"]
+        self.assertEqual([got["real"], got["list"]], [0.0002, 0.0002])
+
+    def test_a_gone_folder_is_listed_and_a_damaged_project_is_left_out(self):
+        self.project("damaged", cache="{")
+        self.project("idle")
+        self.lines = [line("gone", "task", cost=1), line("damaged", "task", cost=1)]
+        got = self.work()
+        self.assertEqual(list(got), ["gone"])
+        self.assertEqual((got["gone"]["worktree"], got["gone"]["title"]), (None, "gone"))
+
+    def test_kind(self):
+        for role, kind in {"orchestrator": "lead", "planner-9": "plan", "design-003": "design", "tests-1": "test", "builder": "other",
+                           "fix-3": "build", "groundwork2": "build", "repro": "build", "research": "plan", "review-2": "review",
+                           "ht5-setup": "verify", "toolsmith": "other"}.items():
+            with self.subTest(role):
+                self.assertEqual(fc_usage.kind({"role": role}), kind)
+
+    def run_usage(self, as_json, limits):
+        with mock.patch.object(fc_limits, "read", limits), contextlib.redirect_stdout(io.StringIO()) as out:
+            fc_usage.cmd_usage(SimpleNamespace(json=as_json))
+        return json.loads(out.getvalue()) if as_json else out.getvalue()
+
+    def test_the_command_prints_what_it_has_when_the_other_half_fails(self):
+        self.project("small")
+        self.project("big")
+        self.lines = [line("small", "task", cost=1), line("big", "task", reference_cost=3)]
+        got = self.run_usage(True, mock.Mock(side_effect=RuntimeError))
+        self.assertEqual((got["day"], got["subscriptions"], got["account"]["openrouter"]), (DAY, [], None))
+        self.assertEqual([w["project"] for w in got["work"]], ["big", "small"])
+        said = {"program": "claude", "plan": "max", "as_of": None, "windows": [{"minutes": 300, "only": None, "used": 59, "resets_at": None}]}
+        limits = lambda: {"subscriptions": [said], "openrouter": None}
+        self.assertEqual(self.run_usage(False, limits), "claude max  5h 59% used\ntoday  paid $1.00  covered $3.00\n")
+        with mock.patch.object(fc_repos, "paths", side_effect=OSError):
+            got = self.run_usage(True, limits)
+        self.assertEqual((got["subscriptions"], got["work"]), ([said], []))
+
+
+if __name__ == "__main__":
+    unittest.main()
