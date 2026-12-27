@@ -1,8 +1,10 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, sys, tempfile, time, unittest
+import contextlib, importlib.machinery, importlib.util, json, os, sys, tempfile, time, unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
+from test_screens import CLAUDE_TRUST, IMPORTS  # before the modules are loaded anew below
 
 _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoader("fc", str(Path(__file__).resolve().parents[1] / "bin" / "compose.py")))
 fc = importlib.util.module_from_spec(_spec)
@@ -114,3 +116,43 @@ class WaitOnTheOwner(unittest.TestCase):
         with mock.patch.object(fc.fc_status, "board", return_value={"rows": [row]}):
             self.assertTrue(self.wakes("working", "run started; parallel: started 002", hours=1, again=False))
 
+
+class HeldAtAQuestion(unittest.TestCase):
+    """The person's answer is no event: the watch itself sees the host's word change, closes the question and tells who sends the brief."""
+    setUp = WaitOnTheOwner.setUp
+
+    def watch(self, role, status, screen, blocked=3):
+        """(lines printed, screens read for a question) by one watch of `role` while the held teammate is blocked for `blocked` lists, then `status`."""
+        lists = iter(["blocked"] * blocked)
+        listed = lambda: [{"name": ORCH, "agent_status": "working"}, {"name": "hw-eol", "agent_status": next(lists, status)}]
+        a = SimpleNamespace(repo=str(self.repo), now=False, from_=None, timeout=30 if blocked else 0.3, interval=0.01, stall=10_000, rewake=False)  # 30: it ends at its wake
+        out = []
+        with mock.patch("fc_fleet.agents", listed), mock.patch("fc_fleet.read", return_value=screen), mock.patch("fc_screens.look", return_value=screen) as look, \
+                mock.patch.object(fc.fc_watch, "AGENTS_INTERVAL", 0), mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), \
+                mock.patch.object(fc.fc_watch, "load_events", return_value=[]), mock.patch.object(fc.fc_crew, "desktop_notify"), \
+                mock.patch.dict(os.environ, {"COMPOSE_ROLE": role}), mock.patch("builtins.print", out.append), contextlib.suppress(SystemExit):
+            fc.fc_watch.cmd_watch(a)
+        return [line.split("] ", 1)[1] for line in out if "event timeout" not in line], look.call_count
+
+    def hold(self, reports_to):
+        crew = self.proj / "results" / "crew"
+        for name, up in ((ORCH, "manager"), ("hw-eol", reports_to)):
+            (crew / f"{name}.json").write_text(json.dumps({"name": name, "agent": name, "reports_to": up}))
+        (crew / "hw-eol.status").write_text(json.dumps({"at": clock(time.time()), "state": "blocked", "message": "Trust this folder?", "asked": "Read your brief."}) + "\n")
+        fc.fc_waiting.open_stop(self.proj, "hw-eol", "", "p1", fc.fc_watch.fc_screens.known(CLAUDE_TRUST))
+
+    def test_an_answered_question_wakes_the_one_who_sends_the_brief_once(self):
+        for role, other in (("orchestrator", ""), ("", "orchestrator")):
+            with self.subTest(role=role):
+                self.setUp()
+                self.hold(role or "manager")
+                [line], looks = self.watch(role, "idle", "\u276f \n")
+                self.assertIn("stall=unbriefed agent=hw-eol ", line)
+                self.assertIn("compose crew prompt --project hw --agent hw-eol 'Read your brief.'", line)
+                self.assertEqual((looks, fc.fc_waiting.open_items(self.proj)), (1, []))
+                self.assertEqual([self.watch(r, "idle", "\u276f \n", blocked=0) for r in (role, other)], [([], 0)] * 2)
+
+    def test_a_question_the_host_calls_idle_is_looked_at_once_and_not_at_every_look(self):
+        self.hold("orchestrator")
+        self.assertEqual(self.watch("orchestrator", "idle", IMPORTS, blocked=0), ([], 1))
+        self.assertEqual([i["ask"] for i in fc.fc_waiting.open_items(self.proj)], ["imports"])

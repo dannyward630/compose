@@ -60,20 +60,25 @@ class Stuck(unittest.TestCase):
     def test_a_teammate_whose_question_was_answered_and_whose_brief_was_not_sent_fires_once(self):
         W = fc.fc_waiting
         (self.proj / "results" / "crew").mkdir()
-        (self.proj / "results" / "crew" / f"{WORKER}.json").write_text(json.dumps({"name": WORKER, "agent": f"{WORKER}-2"}))
+        for name, up in ((WORKER, "orchestrator"), (ORCH, "manager")):
+            (self.proj / "results" / "crew" / f"{name}.json").write_text(json.dumps({"name": name, "agent": name.replace(WORKER, f"{WORKER}-2"), "reports_to": up}))
         W.open_stop(self.proj, f"{WORKER}-2", "Allow?", "p1", {"ask": "imports", "program": "claude"})
         snap = {**self.snap(), "agents": {ORCH: "idle", f"{WORKER}-2": "idle"}, "run": True}
         snap["crew"][WORKER][-1].update(state="blocked", asked="Read it's brief.")
-        unbriefed = lambda: [e for e in self.stalls(0, snap) if "stall=unbriefed" in e]
+        def unbriefed(role="orchestrator", **kw):
+            with mock.patch.dict(os.environ, {"COMPOSE_ROLE": role}):  # "": the manager's watch
+                return [e for e in self.stalls(0, {**snap, **kw}, key=role or "manager") if "stall=unbriefed" in e]
         self.assertEqual(unbriefed(), [])  # the question is still open
         W.close_item(self.proj, f"agent:{WORKER}-2", "settled")
         W.open_item(self.proj, "answer", "other", "another ask")  # what else waits on the owner does not hold it
         [ev] = unbriefed()
         self.assertIn(f"agent={WORKER}-2 ", ev)
         self.assertIn(f"compose crew prompt --project hw --agent {WORKER}-2 " + shlex.quote("Read it's brief."), ev)
-        for sources in ([], [ORCH]):  # the team lead's watch and the manager's
-            self.assertEqual(fc.fc_watch.watch_filter([ev], "hw", sources), [ev])
+        self.assertEqual(fc.fc_watch.watch_filter([ev], "hw", []), [ev])
         self.assertEqual(unbriefed(), [])
+        self.assertEqual(unbriefed(""), [])  # it reports to the team lead: the manager is not told to send the same brief
+        [ev] = unbriefed("", closed=[ORCH])  # the team lead is gone
+        self.assertEqual(fc.fc_watch.watch_filter([ev], "hw", [ORCH]), [ev])
 
     def test_a_line_that_scrolls_away_ends_the_spell_and_a_later_spell_fires_again(self):
         self.pane = "usage limit reached\n"

@@ -441,6 +441,8 @@ class Conditions(unittest.TestCase):
         with self.host(hw_003="blocked"):
             [item] = fc_waiting.sync(self.proj, ["event agent=hw-003 status=blocked"])
         self.assertEqual({k: item.get(k) for k in fc_waiting.STOP_KEYS}, {"ask": "trust", "program": "claude", "folder": "/Users/me/shop", "pane": "p1"})
+        with self.host(hw_003="blocked"), mock.patch("fc_fleet.agent", return_value=None):  # the host failed to answer once
+            self.assertEqual(fc_waiting.sync(self.proj, ["event agent=hw-003 status=blocked"])[0].get("pane"), "p1")
         with self.host(hw_003="idle"):
             screen.return_value = IMPORTS  # answered, and the next question stands in its place: another item
             [item] = fc_waiting.sync(self.proj)

@@ -1,5 +1,5 @@
-import json, re, shlex, subprocess, time
-import fc_core, fc_herdr, fc_fleet, fc_waiting
+import json, os, re, shlex, subprocess, time
+import fc_core, fc_herdr, fc_fleet, fc_waiting, fc_crew
 
 
 # A banner a coding agent leaves while it waits out a limit or retries a refused call: "Retrying in 4s ... 401", "usage limit reached",
@@ -64,12 +64,22 @@ def waits(proj, name, rep, moved):
     of the newest sign of life): it waits on the owner, so silence is expected until something changes."""
     return rep["state"] == "blocked" and fc_waiting.holds(proj, name, rep["at"]) and moved <= fc_core.report_time(rep["at"])
 
+def answered(proj, snap, seen):
+    """Sync the waiting list once when the host's word on an agent with an open question became anything but blocked since this watcher's
+    last look (`seen`), or is the first it sees: the person's answer is no event, and an item left open holds the `unbriefed` stall back."""
+    moved = {f"agent:{n}" for n, st in snap["agents"].items() if st != "blocked" and (seen.get(n) or [None])[0] != st}
+    if moved and any(i["key"] in moved for i in fc_waiting.open_items(proj)):
+        fc_waiting.sync(proj)
+
 def unbriefed(proj, snap):
-    """[(key, what)] for each idle teammate whose start was held at a question (the report's `asked` is the prompt it never got) that is answered: its item is closed."""
+    """[(key, what)] for each idle teammate whose start was held at a question (the report's `asked` is the prompt it never got) that is answered: its item is closed.
+    One watch tells it, so one session sends the brief: the team lead's for a teammate that reports to it, else (or once that lead is gone) the manager's."""
     out, asking = [], {i["key"] for i in fc_waiting.open_items(proj)}
+    me, lead = os.environ.get("COMPOSE_ROLE") or "manager", fc_herdr.agent_name(proj.name, "orchestrator")
+    leads = fc_crew.crew_reporting_to(proj, "orchestrator") if lead not in snap.get("closed", ()) and (fc_crew.crew_dir(proj) / f"{lead}.json").exists() else ()
     for n, reports in snap.get("crew", {}).items():
         r = reports[-1] if reports else {}
-        if not r.get("asked") or n in snap.get("closed", ()) or (key := fc_waiting._agent_key(proj, n)) in asking:
+        if not r.get("asked") or me != ("orchestrator" if n in leads else "manager") or n in snap.get("closed", ()) or (key := fc_waiting._agent_key(proj, n)) in asking:
             continue
         agent = key[len("agent:"):]
         if snap["agents"].get(agent) in ("idle", "done"):

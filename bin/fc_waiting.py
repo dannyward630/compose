@@ -94,7 +94,9 @@ def open_item(proj, kind, key, line, recommendation="", ids=(), issue=None, stop
         return item
 
 def open_stop(proj, agent, words, pane, screen):
-    """The item of an agent that stopped at a question: `words` is what its pane says, `screen` what fc_screens makes of it (None: not one it knows)."""
+    """The item of an agent that stopped at a question: `words` is what its pane says, `screen` what fc_screens makes of it (None: not one it knows).
+    With no `pane` (the host did not say) an open item keeps its own."""
+    pane = pane or next((i.get("pane") for i in open_items(proj) if i["key"] == f"agent:{agent}"), None)
     return open_item(proj, "attend", f"agent:{agent}", f"{agent} waits at a prompt" + (f": {words}" if words and words != "unknown" else ""),
                      stop={**(screen or {"ask": "unknown"}), "pane": pane})
 

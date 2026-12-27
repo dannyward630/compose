@@ -215,6 +215,7 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
     lead = orch in snap.get("crew", {}) or orch in snap["agents"]  # a project started without a team lead (a designer started directly) never has one
     who = f" agent={orch}" if lead else ""
     status = snap["agents"].get(orch, "gone")
+    fc_stall.answered(proj, snap, seen)  # before `seen` takes this look
     fc_stall.observe(seen, orch, status, now_s)
     ev = []
     hm = lambda t: time.strftime("%H:%M:%S", time.localtime(t))
