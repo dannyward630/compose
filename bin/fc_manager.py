@@ -4,7 +4,7 @@ fc_herdr keeps the record of one project (results/manager.json); a session is on
 old session held in the repo, and tells it, instead of leaving two half managers."""
 import json, os, sys
 from pathlib import Path
-import fc_core, fc_harness, fc_herdr, fc_fleet, fc_factorystate, fc_compactlog
+import fc_core, fc_harness, fc_herdr, fc_fleet, fc_factorystate, fc_compactlog, fc_hooks
 
 TOLD = ("compose: the engineering manager session in {where} {new} took over {what} at {at}. You no longer manage {them}: the hook "
         "parks no watch for {them} any more. Start no teammate there again, and drop any question you "
@@ -66,16 +66,20 @@ def take_factory(repo, old):
 HOOKS = ("guard", "skillcheck", "reenter", "rewake", "compactor")  # what hooks run, and what those start: they run in any agent's session, asked for or not
 
 def note_conversation(cmd, repo):
-    """Bring the conversation in the record of every project this pane manages up to date: after a `/clear` the manager's next compose
-    command, whichever it is, names its new one. Never from a hook, a teammate, or another herdr session's pane of the same id, and
-    never a reason for the command to fail."""
+    """Bring the conversation in the record of every project this pane manages up to date: after a `/clear` and `/compose`, the manager's
+    next compose command, whichever it is, names its new one. Only a conversation that loaded the compose skill (fc_hooks.loaded_skill)
+    is taken for the manager here: another agent in its pane may look with compose. One whose program keeps no such record (pi, Grok) is
+    named by a claim alone. Never from a hook, a teammate, or another herdr session's pane of the same id, and never a reason for the command to fail."""
     if cmd in HOOKS or os.environ.get("COMPOSE_ROLE") or not fc_herdr.herdr_env():
         return
     try:
-        mine = fc_harness.conversations().values()
-        held = {p: fc_fleet.manager_record(p) for p in held_by(repo, fc_core.session_id())}
-        old = {p: rec for p, rec in held.items() if rec.get("herdr") == fc_herdr.herdr_name() and (rec.get("conversation") or {}).get("value") not in mine}
-        if old and (said := fc_herdr.herdr_conversation()):
+        mine = [{"agent": k, "value": v} for k, v in fc_harness.conversations().items() if fc_hooks.loaded_skill(v)]
+        if not mine:
+            return
+        held = {p: fc_fleet.manager_record(p) for _, p in fc_core.all_projects(Path(repo), {}).values()}  # a damaged project stops no other's
+        old = {p: rec for p, rec in held.items() if isinstance(rec, dict) and rec.get("session") == fc_core.session_id()
+               and rec.get("herdr") == fc_herdr.herdr_name() and rec.get("conversation") not in mine}
+        if old and (said := fc_herdr.herdr_conversation()) and said["conversation"] in mine:
             for p, rec in old.items():
                 fc_herdr.herdr_manager_write(p, {**rec, **said}, backfill=True)
     except (Exception, SystemExit):

@@ -305,6 +305,11 @@ def skill_notice(session):
         return None
     return f"compose's skill changed since you read it: {', '.join(changed)}. Re-read only those files before acting; nothing else changed."
 
+def loaded_skill(session):
+    """Whether this conversation loaded the compose skill: it has a record of the skill it saw."""
+    session = re.sub(r"[^\w-]", "", session or "")
+    return bool(session) and (SKILL_SEEN / f"{session}.json").exists()
+
 AWAY_SECONDS = 1800  # the product owner's prompt after this long a silence, or after a compaction, opens with what happened meanwhile
 
 def _stamp(at):
@@ -370,8 +375,9 @@ def _notes(*makers):
 
 def wake_notes(session, repo):
     """What a parked watch's wake tells the session (a wake is a prompt the UserPromptSubmit hook never sees): the skill notice and the
-    waiting note, the empty ones left out; never raises, and a note that fails leaves the other."""
-    return _notes(lambda: skill_notice(session), lambda: waiting_note({"cwd": str(repo)}))
+    waiting note, the empty ones left out; never raises, and a note that fails leaves the other. The Stop hook parks a watch for any agent in
+    the manager's pane, so one that never loaded the skill gets no record of it here (loaded_skill)."""
+    return _notes(lambda: skill_notice(session) if os.environ.get("COMPOSE_ROLE") or loaded_skill(session) else None, lambda: waiting_note({"cwd": str(repo)}))
 
 def cmd_skillcheck(a):
     """Claude Code UserPromptSubmit and PostToolUse(Skill) hook: a session with a role, or one that loaded the compose skill
@@ -390,7 +396,7 @@ def cmd_skillcheck(a):
         if re.match(rf"/compose(:|\s|$)|(?:{sigils or '(?!)'})compose(-|\s|$)", loads):
             _notes(lambda: skill_notice(session))  # the version it loads now is the one it read
             notes = _notes(lambda: waiting_note(ev)) if prompted else []  # what waits on the product owner opens a new session's first message
-        elif os.environ.get("COMPOSE_ROLE") or (SKILL_SEEN / f"{session}.json").exists():
+        elif os.environ.get("COMPOSE_ROLE") or loaded_skill(session):
             notes = _notes(lambda: skill_notice(session), lambda: return_note(ev), lambda: waiting_note(ev)) if prompted else []
         if notes:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(notes)}}))

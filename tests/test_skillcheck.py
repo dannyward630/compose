@@ -204,6 +204,15 @@ class SkillCheck(unittest.TestCase):
         self.assertIsNone(fc.fc_hooks.skill_notice(""))
         self.assertFalse(self.state.exists() and any(self.state.iterdir()))
 
+    def test_a_wake_records_the_skill_only_for_a_session_that_loaded_it(self):  # the record says who may be the manager
+        with mock.patch.dict(os.environ):
+            os.environ.pop("COMPOSE_ROLE", None)
+            fc.fc_hooks.wake_notes("s1", ".")
+            self.assertFalse(fc.fc_hooks.loaded_skill("s1"))
+            self.prompt(text="/compose", role=None)
+            (self.skill / "SKILL.md").write_text("v2\n")
+            self.assertIn("SKILL.md", fc.fc_hooks.wake_notes("s1", ".")[0])
+
     def crew_start(self, proj, model):
         def herdr(*args, **kw):
             if args[:2] == ("agent", "list"):

@@ -49,8 +49,8 @@ class Seat(unittest.TestCase):
             (p / "results").mkdir(parents=True)
             self.projs[name] = (self.repo, p)
         self.herdr = FakeHerdr([OLD, NEW])
-        for target, name, new in ((fc.fc_core, "all_projects", lambda repo: self.projs), (fc.fc_herdr, "herdr_env", lambda: True),
-                                  (fc.fc_herdr, "herdr", lambda *a: self.herdr(*a))):
+        for target, name, new in ((fc.fc_core, "all_projects", lambda repo, damaged=None: self.projs), (fc.fc_herdr, "herdr_env", lambda: True),
+                                  (fc.fc_herdr, "herdr", lambda *a, **kw: self.herdr(*a))):
             pa = mock.patch.object(target, name, new); pa.start(); self.addCleanup(pa.stop)
 
     def proj(self, name):
@@ -79,12 +79,15 @@ class Seat(unittest.TestCase):
 
 class Conversation(Seat):
     """The record names the manager's conversation, so that another agent in its pane is not taken for it."""
-    def after(self, cmd, **env):
-        """The conversation each project's record names once the pane's agent, now in conversation `new`, has run `cmd`."""
+    def after(self, cmd, loaded="new", **env):
+        """The conversation each project's record names once the pane's agent, now in conversation `new`, has run `cmd`; `loaded` is the one that loaded the compose skill."""
+        seen = self.repo / "skill-seen"
+        seen.mkdir(exist_ok=True)
+        (seen / f"{loaded}.json").write_text("{}")
         for name, (pane, herdr) in {"chat-ui": (OLD, "personal"), "billing": (OLD, "work"), "docs": (NEW, "personal")}.items():
             (self.proj(name) / "results" / "manager.json").write_text(json.dumps({"session": pane, "since": "10:00", "herdr": herdr, "conversation": {"agent": "claude", "value": "old"}}))
         self.herdr = lambda *a: {"agent": {"agent_session": {"agent": "claude", "kind": "id", "value": "new"}}}
-        with self.as_session(OLD, **{"HERDR_SESSION": "personal", "CLAUDE_CODE_SESSION_ID": "new", **env}):
+        with mock.patch.object(fc.fc_hooks, "SKILL_SEEN", seen), self.as_session(OLD, **{"HERDR_SESSION": "personal", "CLAUDE_CODE_SESSION_ID": "new", **env}):
             fc.fc_manager.note_conversation(cmd, self.repo)
         return [fc.fc_herdr.herdr_manager_record(self.proj(n))["conversation"]["value"] for n in ("chat-ui", "billing", "docs")]
 
@@ -95,6 +98,16 @@ class Conversation(Seat):
         for cmd, env in (("guard", {}), ("status", {"COMPOSE_ROLE": "crew"}), ("status", {"CLAUDE_CODE_SESSION_ID": "nested"})):
             with self.subTest(cmd=cmd, env=env):
                 self.assertEqual(self.after(cmd, **env), ["old"] * 3)
+
+    def test_an_agent_that_never_loaded_the_skill_is_not_the_manager_for_looking(self):
+        self.assertEqual(self.after("status", loaded="old"), ["old"] * 3)
+
+    def test_one_damaged_project_stops_no_others_renewal(self):
+        damaged = self.repo / ".compose" / "a-damaged"
+        (damaged / "results").mkdir(parents=True)
+        (damaged / "results" / "manager.json").write_text("[]")
+        self.projs = {"a-damaged": (self.repo, damaged), **self.projs}
+        self.assertEqual(self.after("status")[0], "new")
 
     def test_every_command_a_hook_runs_is_known_as_one(self):
         hooks = json.loads((Path(__file__).resolve().parents[1] / "hooks" / "hooks.json").read_text())["hooks"]
