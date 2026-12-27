@@ -155,7 +155,7 @@ These are the folders a Codex session with the safety check may write, and why:
 |---|---|---|
 | its own folder, `/tmp` and `$TMPDIR` | everyone but the test reader | Codex's `workspace-write` always gives them |
 | the git dirs of its folder | everyone but the test reader | a commit in a worktree writes in the main checkout's `.git` |
-| the project's results folder | teammates and the team lead | briefs, reports and the board are there; left out when a link leads it outside its checkout |
+| the project's results folder | teammates and the team lead | briefs, reports and the board are there; when a link leads it outside its repo, the teammate does not start |
 | the `--work-repo` worktree and its git dirs | a teammate with a work repo | its work is there |
 | `~/.compose` | the team lead | every compose command it runs writes locks, `load.json`, `shed.json`, `history.jsonl`, pins and other state straight into it |
 | the treehouse pool | the team lead | compose makes and frees worktrees there |

@@ -158,5 +158,7 @@ def cmd_access(a):
             print(f"trusted: {_resolve(a.value)[1]}")
         else:
             print(f"no longer trusted by compose: {untrust(a.value)}")
+        if a.action in ("show", "set") and fc_accessfile.level() != fc_accessfile.read()["level"]:
+            print(f"HOME ({Path.home()}) is not your account's own home folder, so `full` does not count here when teammates start.", file=sys.stderr)
     except (ValueError, OSError) as e:
         sys.exit(str(e))

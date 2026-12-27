@@ -34,8 +34,13 @@ def _git_dirs(f):
 CODEX_FENCE = ("-c", "sandbox_workspace_write.network_access=true", "-c", "sandbox_workspace_write.writable_roots=[]")
 
 def _own_results(results):
-    """`results`, which is <checkout>/.compose/<project>/results, or None when a link leads it out of that checkout: an agent could have planted the link."""
-    return results if Path(results).parents[2].resolve() in Path(results).resolve().parents else None
+    """`results`, which is <checkout>/.compose/<project>/results, or None when a link leads it out of that checkout's repository: an agent could
+    have planted the link. compose itself links a stack slot's to the project worktree's, in the same repository."""
+    top = Path(results).parents[2]
+    if top.resolve() in Path(results).resolve().parents:
+        return results
+    own, real = fc_core.checkout(top), fc_core.checkout(results)
+    return results if own and real and own.common == real.common else None
 
 def _codex_argv(cid, effort, prompt, skill, cwd, results, work=None, more=(), access=None):
     argv = ["-c", "check_for_update_on_startup=false"]
@@ -285,9 +290,14 @@ def probe_result(model, p):
 def crew_argv(model, effort, prompt, skill, cwd, results, work=None, more=(), access=None):
     return HARNESSES[harness_of(model)]["argv"](model_id(model), effort, prompt, skill, cwd, results, work, more, access)
 
-def start_refusal(key, cwd, access=None):
-    """Why a teammate must not start in `cwd`, or None: Codex's sandbox always lets it write there, so unlike an added folder it cannot be left out."""
-    if key == "codex" and access != "full" and fc_accessfile.opens(cwd):
+def start_refusal(key, cwd, access=None, results=None):
+    """Why a teammate must not start in `cwd`, or None: Codex's sandbox always lets it write there, so unlike an added folder it cannot be left out,
+    and one whose `results` folder is left out could never report."""
+    if key != "codex" or access == "full":
+        return None
+    if results is not None and (_own_results(results) is None or fc_accessfile.opens(results)):
+        return f"Codex could not write its reports: {results} leads to {Path(results).resolve()}, which is not in this repo or opens the record of how agents may work"
+    if fc_accessfile.opens(cwd):
         return f"Codex could write the record of how agents may work ({fc_accessfile.access_file()}) from {cwd}: start it in a repo's own folder"
     return None
 

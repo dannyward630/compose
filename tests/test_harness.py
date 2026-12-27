@@ -640,13 +640,21 @@ class CodexLead(unittest.TestCase):
             self.assertEqual([opens(d) for d in (own.parent, own, away, account, away / "in")], [True] * 5)  # own.parent holds the link itself
             self.assertFalse(opens(tempfile.mkdtemp()))
 
-    def test_a_results_folder_a_link_leads_out_of_its_checkout_is_left_out(self):
-        top = Path(tempfile.mkdtemp()); proj = top / ".compose" / "shop"; proj.mkdir(parents=True); (top / "kept").mkdir()
-        for to, given in ((tempfile.mkdtemp(), False), (top / "kept", True)):
-            (proj / "results").symlink_to(to)
-            argv = fc_harness.crew_argv("codex:x", None, "p", "/s", top, proj / "results")
-            self.assertEqual("--add-dir" in argv, given)
-            (proj / "results").unlink()
+    def test_a_results_folder_a_link_leads_out_of_its_repo_is_left_out_and_stops_the_start(self):
+        tmp = Path(tempfile.mkdtemp()).resolve(); repos = fake_checkouts(tmp, "slot", "other"); top, main = tmp / "slot", tmp / "slot-main"
+        repos[main] = fc_core.Checkout((main, main / ".git", main / ".git"))  # the slot's own repo: compose links a stack slot's results there itself
+        results = top / ".compose" / "shop" / "results"; results.parent.mkdir(parents=True)
+        within = lambda path: next((c for t, c in repos.items() if t in (Path(path).resolve(), *Path(path).resolve().parents)), None)
+        with mock.patch.object(fc_core, "checkout", within), mock.patch.object(fc_harness, "_git_dirs", return_value=[]):
+            for to, given in ((top / "kept", True), (main / "kept", True), (tmp / "other" / "kept", False), (tmp / "plain", False), (fc.fc_config.CONFIG_PATH.parent, False)):
+                to.mkdir(exist_ok=True); results.symlink_to(to)
+                with self.subTest(to=to):
+                    self.assertEqual("--add-dir" in fc_harness.crew_argv("codex:x", None, "p", "/s", top, results), given)
+                    why = fc_harness.start_refusal("codex", top, None, results)
+                    self.assertIsNone(why) if given else self.assertIn(f"could not write its reports: {results} leads", why)
+                    self.assertIsNone(fc_harness.start_refusal("codex", top, "full", results))
+                results.unlink()
+        with mock.patch.object(fc_harness, "_own_results", return_value=None), self.assertRaisesRegex(SystemExit, "could not write its reports"): CodexStart.start(self)
 
 
 class GrokRow(unittest.TestCase):

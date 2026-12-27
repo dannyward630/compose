@@ -40,7 +40,7 @@ class Access(unittest.TestCase):
 
     def test_one_file_of_this_mac_holds_the_level_and_the_folders_whatever_config_is_in_use(self):
         for platform, place in (("darwin", "Library/Application Support/Compose"), ("linux", ".local/share/compose")):
-            with self.subTest(platform), mock.patch.object(sys, "platform", platform), mock.patch("sys.stdout"):
+            with self.subTest(platform), mock.patch.object(sys, "platform", platform), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
                 self.run_cmd("set", "checked")
                 self.run_cmd("trust", str(self.shop))
                 self.run_cmd("set", "full")  # keeps the folders, as trust kept the level
@@ -49,6 +49,13 @@ class Access(unittest.TestCase):
                 held = json.loads((self.home / place / "access.json").read_text())
                 self.assertEqual((held["level"], list(held["folders"])), ("full", [str(self.shop)]))
                 self.assertFalse((self.home / ".compose").exists())
+
+    def test_under_a_home_that_is_not_the_accounts_set_and_show_say_that_full_does_not_count(self):
+        for account, level, said in ((self.shop, "full", True), (self.home, "full", False), (self.shop, "checked", False)):
+            for action, value in (("set", level), ("show", None)):
+                with self.subTest(account=account, action=action, level=level), mock.patch.object(fc_access.fc_accessfile, "account_home", return_value=account), \
+                        mock.patch("sys.stdout"), mock.patch("sys.stderr", io.StringIO()) as err: self.run_cmd(action, value)
+                self.assertEqual("does not count" in err.getvalue(), said)
 
     def test_an_old_record_beside_the_config_counts_for_nothing_and_set_removes_it(self):  # an agent can write that folder
         old = fc_config.CONFIG_PATH.with_name("trusted.json")
