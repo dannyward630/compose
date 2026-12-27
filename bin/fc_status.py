@@ -1,6 +1,6 @@
 import json, os, sys, time
 from pathlib import Path
-import fc_ac, fc_cost, fc_core, fc_load, fc_proof, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews, fc_wake, fc_repos, fc_where
+import fc_ac, fc_claude, fc_cost, fc_core, fc_load, fc_proof, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews, fc_wake, fc_repos, fc_where
 
 
 def project_head(repo, proj):
@@ -317,6 +317,8 @@ def render_status(repo, projects):
         out.append(f"project {proj.name}   trunk {trunk}{on}   {len(rows)} tasks: {summary}{rtxt}{vtxt}{b['stack']}{htxt}{fc_change.change_line(proj)}")
         if line := fc_manager.project_line(proj, agents):
             out.append(line)
+        if fc_claude.claude_trusted(Path(repo).resolve()) is False:  # no line means trusted, or no Claude Code here to ask
+            out.append(f"  trust  {fc_claude.untrusted(repo)}")
         out.extend(in_flight(repo, proj))
         out.extend("  " + l for l in fc_reviews.escalated(proj))
         ready = proj / "results" / "ready.json"

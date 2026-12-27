@@ -137,5 +137,8 @@ def claude_trusted(path):
     return any((projects.get(str(p)) or {}).get("hasTrustDialogAccepted") for p in folders)
 
 def untrusted(path):
-    return (f"Claude Code has never trusted {path}, so a session there would wait at its trust prompt. Run `claude` in "
-            f"{path} once and accept the prompt (the product owner decides that), then start this teammate again.")
+    """The refusal in words a person can act on. It names the one folder whose yes covers every worktree: the repo's main checkout."""
+    folder = fc_core.main_checkout(path)
+    return (f"Claude Code has never trusted {folder}, so a teammate there would wait at its trust question. The product owner answers it, once: "
+            f"run `claude` in {folder}, say yes to the question, and close it. That covers every worktree of the folder. "
+            "Then start this teammate again: compose checks anew each time.")

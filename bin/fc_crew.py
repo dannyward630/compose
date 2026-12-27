@@ -169,8 +169,7 @@ def crew_workdir(cwd, wt, name, leased=False):
     if not theirs or leased:
         return Path(cwd), None
     if fc_claude.claude_trusted(theirs.parent) is False:
-        sys.exit(fc_claude.untrusted(theirs.parent) + f" Or pass --work-repo {theirs.parent} instead of --cwd: the session then "
-                 f"starts in the project worktree and works on its own worktree of {theirs.parent} from there.")
+        sys.exit(fc_claude.untrusted(theirs.parent))
     return fc_worktree.repo_worktree(cwd, name)
 
 def cmd_crew(a):

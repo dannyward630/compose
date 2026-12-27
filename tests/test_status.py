@@ -216,6 +216,16 @@ class InFlight(unittest.TestCase):
         (self.proj / "results" / "fixing.json").write_text(json.dumps({"pid": 2 ** 22 + 12345, "round": 3}))
         self.assertNotIn("fix round", self.block()[0])
 
+    def test_a_trust_line_names_the_main_checkout_until_claude_code_trusts_it(self):
+        main = Path(tempfile.mkdtemp()).resolve()
+        found, claude = fc.fc_core.Checkout((self.repo.resolve(), main / ".git", main / ".git")), Path.home() / ".claude.json"
+        lines = lambda: [l for l in fc.fc_status.render_status(self.repo, [self.proj]).split("\n") if l.startswith("  trust")]
+        with mock.patch.object(fc.fc_core, "checkout", lambda path: found):
+            claude.write_text(json.dumps({"projects": {str(main.parent): {"hasTrustDialogAccepted": True}}}))
+            self.assertIn(f"run `claude` in {main},", "".join(lines()))
+            claude.write_text(json.dumps({"projects": {str(main): {"hasTrustDialogAccepted": True}}}))
+            self.assertEqual(lines(), [])
+
 
 class StatusLoadLine(unittest.TestCase):
     def status(self, *flags):
