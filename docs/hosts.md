@@ -122,7 +122,7 @@ A `go` item's options are `Go` and `Not yet`, and a `confirm` item's is `Confirm
 The other projects are not read, so a panel that shows a few managers polls it cheaply in a repo with many projects.
 A project with no manager record never matches.
 `--repo` repeats too, so one call reads every repository a panel shows, and each may be any folder in a checkout or a worktree, such as an agent's working folder.
-A folder in no repository adds nothing, and `--project` is refused with several.
+A folder in no repository adds nothing, one that is gone or that git cannot place is left out as below, and `--project` is refused with several.
 A project or a repository that cannot be read, or one of several repositories that takes over 10 seconds, is left out and hides no other.
 With `--json`, `left_out` beside `projects` lists each, for one repository too unless `--project` names one of its projects: `asked`, a `--repo` it was asked through (one entry for each), `project`, its name or `null` for the whole repository, and `why`.
 A panel should keep what it showed of those until a read answers them again.

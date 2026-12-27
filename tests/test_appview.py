@@ -664,9 +664,7 @@ class SeveralRepos(unittest.TestCase):
             top = next((r for r in self.REPOS if str(path).startswith(r)), None)
             return top and fc_core.Checkout((Path(top), Path(top) / ".git", Path(top) / ".git"))
 
-        def projects(repo, left_out=None):
-            if str(repo) == "/gone":
-                raise FileNotFoundError(repo)
+        def projects(repo, left_out=None, check=False):
             top = next((r for r in self.REPOS if str(repo).startswith(r)), None)
             if top in damaged:
                 raise RuntimeError("git died\n  twice")
@@ -695,15 +693,24 @@ class SeveralRepos(unittest.TestCase):
                          [("cart", "/shop", []), ("pay", "/shop", []), ("cart", "/blog", []), ("posts", "/blog", [])])
 
     def test_a_folder_that_is_no_repo_or_cannot_be_read_is_skipped_among_several(self):
-        self.assertEqual(self.fleet("--repo", "/notes", "--repo", "/gone", "--repo", "/locked", "--repo", "/blog"), [("cart", "/blog", []), ("posts", "/blog", [])])
-        self.assertEqual(self.left_out, [("/locked", None, "PermissionError: /locked")])  # it may hold projects; the others hold none
-        self.assertEqual((self.fleet("--repo", "/notes", "--repo", "/gone"), self.left_out), ([], []))
+        with tempfile.TemporaryDirectory() as notes:  # in no repository, so it holds no project; each of the others may hold some
+            self.assertEqual(self.fleet("--repo", notes, "--repo", "/gone", "--repo", "/locked", "--repo", "/blog"), [("cart", "/blog", []), ("posts", "/blog", [])])
+            self.assertEqual(self.left_out, [("/gone", None, "FileNotFoundError: no folder /gone"), ("/locked", None, "PermissionError: /locked")])
+            self.assertEqual((self.fleet("--repo", notes), self.left_out), ([], []))
+            (Path(notes) / ".git").mkdir()  # git fails, which reads like no repository
+            self.assertEqual((self.fleet("--repo", notes), [x[:2] for x in self.left_out]), ([], [(notes, None)]))
+
+    def test_a_git_that_fails_after_the_checkout_was_found_leaves_the_repo_out(self):
+        failed = SimpleNamespace(returncode=69, stdout="", stderr="no licence")
+        with tempfile.TemporaryDirectory() as repo, mock.patch.object(fc_core, "checkout", return_value=fc_core.Checkout((Path(repo),) * 3)), \
+                mock.patch.object(fc_core.subprocess, "run", return_value=failed):
+            found, left_out = fc_fleetview.several(SimpleNamespace(repos=[repo]))
+        self.assertEqual((found, [(x["asked"], x["project"]) for x in left_out]), ([], [(repo, None)]))
 
     def test_one_repo_alone_leaves_out_what_cannot_be_read_and_takes_its_time(self):
         self.assertEqual(self.fleet("--repo", "/shop/web"), [("cart", "/shop/web", []), ("pay", "/shop/web", [])])
         self.assertEqual(self.left_out, [])
-        self.assertEqual(self.fleet("--repo", "/notes"), [])
-        self.assertEqual(self.fleet(), [])  # "." is no repo here
+        self.assertEqual((self.fleet("--repo", "/gone"), [x[:2] for x in self.left_out]), ([], [("/gone", None)]))
         with mock.patch.object(fc_fleetview, "budget", side_effect=AssertionError("timed")):
             self.assertEqual(self.fleet("--repo", "/shop", broken=["pay"]), [("cart", "/shop", [])])
         self.assertEqual(self.left_out, [("/shop", "pay", "ValueError: damaged")])

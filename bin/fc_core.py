@@ -139,10 +139,11 @@ def same_repo(a, b):
     """Whether the folders `a` and `b` belong to one repository (the same main checkout): a project's slug is unique in its repo only."""
     return main_checkout(a) == main_checkout(b)
 
-def worktree_branches(repo):
-    """Every checkout of this repository (main plus linked worktrees), as [(path, branch)] in the order git lists them, main checkout first, branch empty when detached."""
+def worktree_branches(repo, check=False):
+    """Every checkout of this repository (main plus linked worktrees), as [(path, branch)] in the order git lists them, main checkout first, branch empty when detached.
+    When git fails, `repo` alone, or with `check` it raises."""
     out = []
-    for line in sh(["git", "worktree", "list", "--porcelain"], repo, check=False).stdout.splitlines():
+    for line in sh(["git", "worktree", "list", "--porcelain"], repo, check=check).stdout.splitlines():
         if line.startswith("worktree "):
             out.append((Path(line[len("worktree "):]), ""))
         elif line.startswith("branch "):
@@ -218,12 +219,13 @@ def commit_rule(conv):
             "tests are test, dependencies and config are chore or build, docs are docs, the rest feat or fix. ")
 
 
-def all_projects(repo, damaged=None):
+def all_projects(repo, damaged=None, check=False):
     """{project name: (worktree path, project dir)} over every worktree. A project lives in its own worktree
     (`compose-<name>` on the project's branch, `compose/<name>` unless `init --branch` chose one), created by `init`; older projects may sit in the main checkout.
-    A project whose verify.json cannot be read raises, or with `damaged`, a dict, is left out and put there as {name: the error}."""
+    A project whose verify.json cannot be read raises, or with `damaged`, a dict, is left out and put there as {name: the error}.
+    With `check` a git that fails raises, so that no project never stands for one that could not be read."""
     found = {}
-    for wt, on_branch in worktree_branches(repo):
+    for wt, on_branch in worktree_branches(repo, check=True) if check else worktree_branches(repo):
         root = wt / ".compose"
         if not root.exists():
             continue

@@ -304,15 +304,19 @@ def views(a, projects, asked, left_out=None):
 
 def several(a):
     """(projects, left_out) of every --repo, in the order given, a repository named by several folders once. A folder in no repository
-    adds nothing. What cannot be read, or a repository that takes too long, is in `left_out` and hides nothing else. A repository asked about
+    adds nothing; one that is gone, or that git cannot place, is in `left_out`. What cannot be read, or a repository that takes too long, is in `left_out` and hides nothing else. A repository asked about
     alone may take its time: it holds up no other."""
     limit = budget if len(a.repos) > 1 else contextlib.nullcontext
     by_repo, out, left_out = {}, [], []
     for r in a.repos:
         try:
             with limit():
-                c = fc_core.checkout(r)
-        except (OSError, TookTooLong) as e:  # a folder this process may not look into
+                c, at = fc_core.checkout(r), Path(r).resolve()
+                if not c and not at.is_dir():
+                    raise FileNotFoundError(f"no folder {r}")
+                if not c and any((d / ".git").exists() for d in (at, *at.parents)):
+                    raise OSError("git did not say which repository this is")
+        except (OSError, TookTooLong) as e:  # or a folder this process may not look into
             left_out += left([r], None, e)
             continue
         if c:
@@ -321,7 +325,7 @@ def several(a):
         damaged, missed = {}, []
         try:
             with limit():
-                found = views(a, fc_core.all_projects(Path(asked[0]).resolve(), damaged), asked, missed)
+                found = views(a, fc_core.all_projects(Path(asked[0]).resolve(), damaged, check=True), asked, missed)
         except (Exception, SystemExit, TookTooLong) as e:
             left_out += left(asked, None, e)
             continue
