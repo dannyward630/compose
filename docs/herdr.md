@@ -130,6 +130,8 @@ It also records the session that started it (`started_by`, its herdr pane).
 With two engineering manager sessions on one project, each session's watch wakes on no line of a teammate another live session started, unless `--from` names it.
 A teammate whose starting session has ended is adopted by any engineering manager's watch.
 One engineering manager session drives a project (`results/manager.json`, the herdr pane that first ran `crew start`, `crew stop`, or a continuous `watch`).
+The record also names that session's conversation, which the manager's next compose command brings up to date after a `/clear`.
+No hook writes it, since a hook runs in whichever agent sits in the pane.
 The same from another session while that pane still holds a live agent refuses, naming the pane; `watch --now` and `status --digest` stay read-only and `--takeover` moves the claim and the owner's teammates to the new session.
 An owner whose pane is gone is replaced silently, and outside herdr nothing is claimed.
 A session is one engineering manager, so `--takeover` from a live session moves everything that session ran in the repository: every other project it held and the factory's seat (`manager_pane` in `factory.json`) come with it.

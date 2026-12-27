@@ -77,6 +77,32 @@ class Seat(unittest.TestCase):
             state["manager_pane"] = pane
 
 
+class Conversation(Seat):
+    """The record names the manager's conversation, so that another agent in its pane is not taken for it."""
+    def after(self, cmd, **env):
+        """The conversation each project's record names once the pane's agent, now in conversation `new`, has run `cmd`."""
+        for name, (pane, herdr) in {"chat-ui": (OLD, "personal"), "billing": (OLD, "work"), "docs": (NEW, "personal")}.items():
+            (self.proj(name) / "results" / "manager.json").write_text(json.dumps({"session": pane, "since": "10:00", "herdr": herdr, "conversation": {"agent": "claude", "value": "old"}}))
+        self.herdr = lambda *a: {"agent": {"agent_session": {"agent": "claude", "kind": "id", "value": "new"}}}
+        with self.as_session(OLD, **{"HERDR_SESSION": "personal", "CLAUDE_CODE_SESSION_ID": "new", **env}):
+            fc.fc_manager.note_conversation(cmd, self.repo)
+        return [fc.fc_herdr.herdr_manager_record(self.proj(n))["conversation"]["value"] for n in ("chat-ui", "billing", "docs")]
+
+    def test_the_managers_next_command_after_a_clear_renews_its_own_projects_alone(self):
+        self.assertEqual(self.after("status"), ["new", "old", "old"])  # the second is another herdr session's, the third another pane's
+
+    def test_a_hook_a_teammate_and_a_nested_agent_renew_nothing(self):
+        for cmd, env in (("guard", {}), ("status", {"COMPOSE_ROLE": "crew"}), ("status", {"CLAUDE_CODE_SESSION_ID": "nested"})):
+            with self.subTest(cmd=cmd, env=env):
+                self.assertEqual(self.after(cmd, **env), ["old"] * 3)
+
+    def test_every_command_a_hook_runs_is_known_as_one(self):
+        hooks = json.loads((Path(__file__).resolve().parents[1] / "hooks" / "hooks.json").read_text())["hooks"]
+        run = {h["command"].split()[-1] for groups in hooks.values() for g in groups for h in g["hooks"]}
+        run |= {cmd for row in fc.fc_manager.fc_harness.HARNESSES.values() for *_, cmd in row.get("hooks", ())}
+        self.assertLessEqual(run, set(fc.fc_manager.HOOKS))
+
+
 class Takeover(Seat):
     def test_a_takeover_tells_the_old_session_naming_the_new_pane_and_what_moved(self):
         self.claim(OLD, "chat-ui")

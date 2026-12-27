@@ -547,20 +547,20 @@ def manager_live(pane):
         return b.live(pane)
     return fc_herdr.herdr_manager_live(pane)
 
-def manager_claim(proj, takeover=False):
+def manager_claim(proj, takeover=False, hook=False):
     """One engineering manager session drives a project. The first `crew start`, `crew stop`, or continuous `watch` of a session with no
     crew role claims it; the same from another session while the owner's pane still holds a live agent refuses, naming it, unless
     `takeover`, which moves the claim and the owner's teammates (`started_by`) here. An owner whose pane is gone is replaced silently.
     Outside a host sessions cannot be told apart, so nothing is claimed. Returns None when nothing was claimed (not a manager session,
     or already the owner), else {"from": the live pane the claim was taken from, else None}; manager.json keeps that as `from`, so
-    the session that lost the project can be told (fc_manager)."""
+    the session that lost the project can be told (fc_manager). A `hook` runs in any agent's session, so it names no conversation."""
     mine, proj = fc_core.session_id(), Path(proj)
     if os.environ.get("COMPOSE_ROLE") or not mine or not inside():
         return None
-    rec = manager_record(proj)
+    rec, said = manager_record(proj), {} if hook else fc_herdr.herdr_conversation()
     owner = rec.get("session")
     if owner == mine:
-        fc_herdr.herdr_manager_write(proj, rec, backfill=True)  # a record made before it named the herdr session gets the name
+        fc_herdr.herdr_manager_write(proj, {**rec, **said}, backfill=True)  # a record made before it named the herdr session gets the name
         return None
     taken = None
     if owner and manager_live(owner):
@@ -577,7 +577,7 @@ def manager_claim(proj, takeover=False):
             if isinstance(c, dict) and c.get("started_by") == owner:
                 fc_core.atomic_write(f, json.dumps({**c, "started_by": mine}, indent=2))
     now = time.strftime("%Y-%m-%d %H:%M:%S")
-    fc_herdr.herdr_manager_write(proj, {"session": mine, "since": now, **({"from": {"session": taken, "since": rec.get("since")}} if taken else {})})
+    fc_herdr.herdr_manager_write(proj, {"session": mine, "since": now, **said, **({"from": {"session": taken, "since": rec.get("since")}} if taken else {})})
     return {"from": taken}
 
 # ---------- bare `compose` ----------

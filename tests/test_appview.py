@@ -602,6 +602,13 @@ class ManagersHerdrSession(unittest.TestCase):
                     mock.patch.object(fc_fleetview, "seat_live", return_value=True):
                 self.assertEqual(fc_fleetview.manager(Path("/repo/.compose/shop")), {"session": "w1:p1", "host": "herdr", "live": True, "since": "10:00", "herdr": want})
 
+    def test_the_manager_names_its_conversation_only_when_the_record_holds_a_whole_one(self):
+        whole = {"agent": "claude", "value": "a-1"}
+        for held, want in ((whole, whole), (None, None), ("a-1", None), ({"agent": "claude"}, None), ({"agent": "claude", "value": 7}, None)):
+            with self.subTest(held), mock.patch.object(fc_fleetview.fc_fleet, "manager_record", return_value={"session": "w1:p1", "conversation": held}), \
+                    mock.patch.object(fc_fleetview, "seat_live", return_value=True):
+                self.assertEqual(fc_fleetview.manager(Path("/repo/.compose/shop")).get("conversation"), want)
+
 
 class ManagerFilter(unittest.TestCase):
     """`compose fleet --manager <session>` prints that session's projects and reads nothing more of the others."""

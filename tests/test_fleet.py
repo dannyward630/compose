@@ -230,6 +230,25 @@ class TheManagersHerdrSession(unittest.TestCase):
         self.assertEqual(self.claim(self.HERDR, takeover=True, live=True), {"from": "w1:p2"})
         self.assertEqual((self.record()["from"], self.record()["herdr"]), ({"session": "w1:p2", "since": "10:00"}, "personal"))
 
+    def test_a_claim_names_the_conversation_herdr_gives_only_when_it_is_the_callers_own(self):
+        claude, pi = {"agent": "claude", "value": "a-1"}, {"agent": "pi", "value": "/x/1.jsonl"}
+        for held, ids, want in ((claude, {"CLAUDE_CODE_SESSION_ID": "a-1"}, claude),
+                                (claude, {"CLAUDE_CODE_SESSION_ID": "a-1", "CODEX_THREAD_ID": "c-1"}, claude),
+                                (claude, {"CLAUDE_CODE_SESSION_ID": "nested"}, None), (claude, {"CODEX_THREAD_ID": "a-1"}, None), (claude, {}, None),
+                                (pi, {}, pi), (pi, {"CLAUDE_CODE_SESSION_ID": "a-1"}, None), (None, {"CLAUDE_CODE_SESSION_ID": "a-1"}, None)):
+            with self.subTest(held=held, ids=ids), mock.patch.object(fc_herdr, "herdr", return_value={"agent": {"agent_session": held and {**held, "kind": "id"}}}):
+                self.file.unlink(missing_ok=True)
+                self.claim({**self.HERDR, **ids})
+                self.assertEqual(self.record().get("conversation"), want)
+
+    def test_the_hooks_watch_names_no_conversation_and_keeps_the_managers(self):
+        env = {**self.HERDR, "CLAUDE_CODE_SESSION_ID": "other"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc_herdr, "herdr", return_value={"agent": {"agent_session": {"agent": "claude", "value": "other"}}}):
+            for had in ({}, {"conversation": {"agent": "claude", "value": "a-1"}}):
+                self.file.write_text(json.dumps({"session": "w1:p1", "since": "10:00", "herdr": "personal", **had}))
+                fc_fleet.manager_claim(self.proj, hook=True)
+                self.assertEqual(self.record().get("conversation"), had.get("conversation"))
+
 
 class InHerdr(unittest.TestCase):
     """The herdr path is fc_herdr's own CLI calls, so a test that stands in for `herdr` sees what it always saw."""

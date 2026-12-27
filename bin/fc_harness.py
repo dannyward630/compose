@@ -251,6 +251,12 @@ def detected(env=None):
     env = os.environ if env is None else env
     return next((k for k in rows() if HARNESSES[k].get("session_env") and env.get(HARNESSES[k]["session_env"])), None)
 
+def conversations():
+    """{program: id} of the conversations this process runs under, Claude Code's and each harness's, by the variable each program sets
+    for the commands it runs. A program started from another one's shell inherits that one's too."""
+    names = {"claude": "CLAUDE_CODE_SESSION_ID", **{k: v["session_env"] for k, v in HARNESSES.items() if v.get("session_env")}}
+    return {k: os.environ[v] for k, v in names.items() if os.environ.get(v)}
+
 def env(model):
     """What the harness of a model id needs set in its environment ({} for a row without `env` and for no row)."""
     return dict(HARNESSES.get(harness_of(model), {}).get("env", {}))

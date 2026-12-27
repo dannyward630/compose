@@ -449,7 +449,7 @@ def cmd_watch(a, rewake=False):
         watch_save(proj, key, base=cur)  # the reconcile is the acknowledgement: the next watch reports only what changes after it
         return
     if not os.environ.get("COMPOSE_ROLE"):
-        fc_manager.claim(proj, getattr(a, "takeover", False), getattr(a, "repo", None))  # one engineering manager session per project
+        fc_manager.claim(proj, getattr(a, "takeover", False), getattr(a, "repo", None), hook=rewake)  # one engineering manager session per project
     lock = watch_lock(proj, key)  # a second hook leaves it to the parked one; a second watch is refused, never parked behind it
     if not lock:
         if rewake:

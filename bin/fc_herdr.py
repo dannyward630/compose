@@ -261,13 +261,27 @@ def herdr_manager_record(proj):
     except (OSError, json.JSONDecodeError):
         return {}
 
+def herdr_name():
+    """The herdr session this pane is in; herdr's unnamed one is `default`, as `herdr session list` calls it."""
+    return os.environ.get("HERDR_SESSION") or "default"
+
+def herdr_conversation():
+    """{"conversation": {"agent", "value"}}, the conversation herdr says this pane holds (its `agent_session`), and {} when that is not
+    known to be the one this process runs under: a nested agent, or a process older than the last `/clear`, never speaks for the pane's.
+    A program that sets no variable of its own (pi) is taken at herdr's word while no other program's is set."""
+    held = ((herdr("agent", "get", os.environ.get("HERDR_PANE_ID", "")) or {}).get("agent") or {}).get("agent_session") or {}
+    agent, value, mine = held.get("agent"), held.get("value"), fc_harness.conversations()
+    known = agent in ("claude", *(k for k, v in fc_harness.HARNESSES.items() if v.get("session_env")))
+    if not agent or not value or (mine.get(agent) != value if known else mine):
+        return {}
+    return {"conversation": {"agent": agent, "value": value}}
+
 def herdr_manager_write(proj, rec, backfill=False):
     """Write `rec` to results/manager.json, and nothing when the file already says it. In herdr it also names the herdr session this pane
     is in (`herdr`): every herdr session numbers its panes from w1:p1, so the pane id alone can name another session's agent.
-    herdr's unnamed session is `default`, as `herdr session list` calls it. A `backfill` only adds that name to the record its owner
-    read, so it writes nothing once a takeover has moved the project."""
+    A `backfill` only adds that name, and the conversation, to the record its owner read, so it writes nothing once a takeover has moved the project."""
     if herdr_env():
-        rec = {**rec, "herdr": os.environ.get("HERDR_SESSION") or "default"}
+        rec = {**rec, "herdr": herdr_name()}
     disk = herdr_manager_record(proj)
     if backfill and disk.get("session") != rec["session"]:
         return

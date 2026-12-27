@@ -585,6 +585,7 @@ def main():
             fc_hooks.restore_crew_env(fc_core.project_dir(argparse.Namespace(repo=a.repo, project=getattr(a, "project", None))))
         except SystemExit:  # no such project, or none named: this is no teammate's command
             pass
+        fc_manager.note_conversation(a.cmd, a.repo)
     try:
         a.fn(a)
     except KeyboardInterrupt:

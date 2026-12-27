@@ -123,14 +123,16 @@ def seat_live(host, session):
 def manager(proj):
     """The project's engineering manager, where the product owner answers what waits on them: the session its record names, the host
     that session sits in, whether it still runs there, and the herdr session its pane is in (`herdr`, None when the record does not
-    say). None when no session has driven the project."""
+    say), with its `conversation` when the record names one. None when no session has driven the project."""
     rec = fc_fleet.manager_record(proj)
     if not (session := rec.get("session")):
         return None
     host = fc_host.kind_of(session)
-    name = rec.get("herdr")
+    name, held = rec.get("herdr"), rec.get("conversation")
+    held = {k: held.get(k) for k in ("agent", "value")} if isinstance(held, dict) else {}
     return {"session": session, "host": host, "live": bool(seat_live(host, session)), "since": rec.get("since") or "",
-            "herdr": name if name and isinstance(name, str) else None}
+            "herdr": name if name and isinstance(name, str) else None,
+            **({"conversation": held} if held and all(v and isinstance(v, str) for v in held.values()) else {})}
 
 def show_manager(proj):
     """Take the person to the project's engineering manager in whichever host it sits, and bring that host's window forward (macOS):
