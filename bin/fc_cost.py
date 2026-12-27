@@ -1,20 +1,61 @@
-import json
+import json, re
 from pathlib import Path
 
 import fc_config, fc_core, fc_sessions
 
 FIELDS = ("turns", "input", "cache_created", "cache_read", "output")
+UNIT = 4e-6  # dollars of one fresh input token of Claude Opus: what `used` counts in
+FAMILY = re.compile(r"(?:claude:)?claude-(opus|sonnet|haiku|fable)((?:-\d{1,3}(?!\d))*)")  # the version stops before a date
 
 
 def ref_dollars(model, input, cache_created, cache_read, output):
     """The list price of one call in dollars: (input, output) or (input, output, cache write, cache read) per million
     tokens, a two-number price charging cache tokens at its input price; None when the model has no price."""
-    price = fc_config.PRICES.get(model) or fc_config.PRICES.get("claude:" + model)
-    if price is None:
-        return None
+    price = _price(model)
+    return None if price is None else _dollars(price, input, cache_created, cache_read, output)
+
+
+def _price(model):
+    return fc_config.PRICES.get(model) or fc_config.PRICES.get("claude:" + model)
+
+
+def _dollars(price, input, cache_created, cache_read, output):
     if len(price) == 2:
         return ((input + cache_created + cache_read) * price[0] + output * price[1]) / 1e6
     return (input * price[0] + output * price[1] + cache_created * price[2] + cache_read * price[3]) / 1e6
+
+
+def weight(model):
+    """The price that weighs a model's tokens: its own, else its family's newest; None for no Claude family."""
+    price = _price(model) or _price(re.sub(r"(-\d{8})?(\[.*\])?$", "", model))
+    family = FAMILY.match(model)
+    if price or not family:
+        return price
+    priced = [(tuple(map(int, m[2].split("-")[1:])), key) for key in fc_config.PRICES
+              for m in [FAMILY.match(key)] if m and m[1] == family[1]]
+    return _price(max(priced)[1].replace("claude:", "", 1)) if priced else None
+
+
+def used_on(path, day):
+    """The weighed tokens of a session and its subagents on one day; None when a model has no weight."""
+    dollars = 0.0
+    for n, log in enumerate(fc_sessions.with_subagents(path)):
+        try:
+            models = fc_sessions.by_model(log, day)
+        except FileNotFoundError:  # gone: it counts as nothing
+            continue
+        except (OSError, ValueError, TypeError, AttributeError):  # a damaged subagent log costs only itself
+            if n:
+                continue
+            raise
+        for model, sums in models.items():
+            if not any(sums.values()):  # `<synthetic>`: nothing used, nothing to weigh
+                continue
+            price = weight(model)
+            if price is None:
+                return None
+            dollars += _dollars(price, **sums)
+    return round(dollars / UNIT)
 
 
 def rows(proj: Path, runs=(), day=None) -> list[dict]:

@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, hashlib, importlib.machinery, importlib.util, io, json, os, sys, tempfile, time, unittest
+import contextlib, hashlib, importlib.machinery, importlib.util, io, json, os, shutil, sys, tempfile, time, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -135,7 +135,7 @@ class SessionDiskCache(unittest.TestCase):
         want, opens, _ = self.read()
         self.assertEqual(opens, 1)
         saved = json.loads(self.saved.read_text())
-        self.assertEqual(sorted(saved), ["model", "offset", "quarters", "result", "seen", "stat", "sums", "turns"])
+        self.assertEqual(sorted(saved), ["by_quarter", "model", "offset", "result", "seen", "stat", "sums", "turns"])
         self.assertEqual((saved["seen"], saved["offset"], saved["result"]), (["m1", "m2"], self.log.stat().st_size, want))
         self.assertEqual([x.name for x in self.saved.parent.iterdir()], [self.saved.name])
         before = self.saved.read_bytes()
@@ -216,10 +216,10 @@ class SessionDiskCache(unittest.TestCase):
         with mock.patch("builtins.open", side_effect=AssertionError("opened")), mock.patch("io.open", side_effect=AssertionError("opened")):
             self.assertEqual(fc_sessions.usage_on(self.log, "2026-10-17"), dict.fromkeys(one, 0))
 
-    def test_a_cache_from_before_quarters_is_read_afresh_only_when_the_log_grew_today(self):
+    def test_a_cache_from_before_days_held_the_model_is_read_afresh_only_when_the_log_grew_today(self):
         self.two()  # both messages are of START's day; the log's mtime is long before it
         want = self.read()[0]
-        old = dict({k: v for k, v in json.loads(self.saved.read_text()).items() if k != "quarters"}, days={})
+        old = dict({k: v for k, v in json.loads(self.saved.read_text()).items() if k != "by_quarter"}, quarters={})
         self.saved.write_text(json.dumps(old))
         self.assertEqual(self.read(), (want, 0, 0))
         fc_sessions._cache.clear()
@@ -230,6 +230,56 @@ class SessionDiskCache(unittest.TestCase):
         with self.log.open("a") as f:
             f.write(json.dumps(asst("m3", input_tokens=5)) + "\n")
         self.assertEqual((self.read()[2], fc_sessions.usage_on(self.log, "2026-10-17")["input"]), (3, 9))  # grown: all of it, not the tail
+
+
+class UsedOnADay(unittest.TestCase):
+    """Tokens weighed by price, in fresh Claude Opus input tokens, of a session and the subagents it started."""
+    DAY = "2026-10-17"
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        p = mock.patch("pathlib.Path.home", return_value=self.home)
+        p.start()
+        self.addCleanup(p.stop)
+        self.log = self.home / "s.jsonl"
+
+    def used(self, *lines):
+        write(self.log, lines)
+        fc_sessions._cache.clear()
+        shutil.rmtree(self.home / ".compose", ignore_errors=True)  # a log here is rewritten, not appended to
+        return fc_cost.used_on(self.log, self.DAY)
+
+    def test_each_kind_of_token_and_model_weighs_its_price(self):
+        four = dict.fromkeys(("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"), 1000)
+        self.assertEqual(self.used(asst("m1", "claude-opus-5-5", **four)), 7300)
+        self.assertEqual(self.used(asst("m1", "claude-opus-5-5", input_tokens=100), asst("m2", input_tokens=100),
+                                   asst("m3", "<synthetic>", input_tokens=0)), 150)
+        self.assertIsNone(self.used(asst("m1", input_tokens=100), asst("m2", "gpt-6-astra", input_tokens=1)))
+
+    def test_a_model_with_no_price_weighs_as_the_newest_of_its_family_and_has_no_dollars(self):
+        new = "claude-opus-5-11-20261201[1m]"
+        self.assertEqual(self.used(asst("m1", new, output_tokens=100)), 500)
+        self.assertIsNone(fc_cost.ref_dollars(new, 0, 0, 0, 100))
+        with mock.patch.dict(fc_cost.fc_config.PRICES, {"claude-opus-5-10": (8, 40), "claude:claude-opus-5-9": (400, 2000)}):
+            self.assertEqual(self.used(asst("m1", new, cache_read_input_tokens=100)), 200)  # 10 beats 9; two numbers: cache at input price
+            self.assertEqual(self.used(asst("m1", "claude-opus-5-5[1m]", output_tokens=100)), 500)  # its own, not the newest
+        self.assertIsNone(fc_cost.weight("claude-newthing-1"))
+
+    def test_the_subagents_of_today_count_and_a_bad_one_costs_only_itself(self):
+        sub = self.home / "s" / "subagents"
+        yesterday = time.mktime(time.strptime(START, "%Y-%m-%d %H:%M:%S")) - 86400
+        write(sub / "agent-a.jsonl", [asst("a", "claude-opus-5-5", input_tokens=10)])
+        write(sub / "workflows" / "wf" / "agent-b.jsonl", ['["assistant"]', asst("b", "claude-opus-5-5", input_tokens=20)])
+        write(sub / "agent-old.jsonl", [asst("o", "claude-opus-5-5", input_tokens=40)], yesterday)
+        write(sub / "workflows" / "wf" / "journal.jsonl", [asst("j", "claude-opus-5-5", input_tokens=80)])
+        write(sub / "agent-a.meta.json", ["{}"])
+        (sub / "agent-gone.jsonl").symlink_to(sub / "nowhere")
+        real, opened = open, []
+        with mock.patch("builtins.open", lambda f, *a, **k: (opened.append(Path(f).name), real(f, *a, **k))[1]):
+            self.assertEqual(self.used(asst("m1", "claude-opus-5-5", input_tokens=1)), 11)  # agent-b is damaged
+        self.assertNotIn("agent-old.jsonl", opened)
+        write(sub / "workflows" / "wf" / "agent-b.jsonl", [asst("b", "claude-opus-5-5", input_tokens=20)])
+        self.assertEqual(self.used(asst("m1", "claude-opus-5-5", input_tokens=1)), 31)
 
 
 def project():

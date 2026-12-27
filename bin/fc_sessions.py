@@ -33,22 +33,40 @@ def usage(path):
 
 def usage_on(path, day):
     """The tokens of the messages of one local day, "YYYY-MM-DD"; a log not written since that day began is not opened."""
+    out = dict.fromkeys(KEYS.values(), 0)
+    for sums in by_model(path, day).values():
+        for k in out:
+            out[k] += sums[k]
+    return out
+
+
+def by_model(path, day):
+    """`usage_on` split by model: {model: tokens}."""
     p = Path(path).resolve()
     st = os.stat(p)
     first = date.fromisoformat(day)
     start, end = (time.mktime(d.timetuple()) for d in (first, first + timedelta(1)))  # midnight to midnight in the zone of now
-    out = dict.fromkeys(KEYS.values(), 0)
+    out = {}
     if st.st_mtime >= start:
-        for quarter, sums in _read(p, st, by_day=True)["quarters"].items():
+        for quarter, models in _read(p, st, by_day=True)["by_quarter"].items():
             if start <= int(quarter) * 900 < end:
-                for k in out:
-                    out[k] += sums[k]
+                for model, sums in models.items():
+                    total = out.setdefault(model, dict.fromkeys(KEYS.values(), 0))
+                    for k in total:
+                        total[k] += sums[k]
     return out
 
 
+def with_subagents(path):
+    """The log, then the logs of the subagents it started (a workflow's lie deeper)."""
+    path = Path(path)
+    found = os.walk(path.with_suffix("") / "subagents")
+    return [path, *sorted(Path(d) / f for d, _, files in found for f in files if f.startswith("agent-") and f.endswith(".jsonl"))]
+
+
 def _read(p, st, by_day=False):
-    """What has been read of the log, up to date. `quarters` sums tokens by UTC quarter hour (epoch seconds // 900), so a day
-    can be added up in any zone. A cache without it serves only an unchanged log when no day is asked for: continued from its
+    """What has been read of the log, up to date. `by_quarter` sums tokens by UTC quarter hour (epoch seconds // 900) and
+    model, so a day can be added up in any zone. A cache without it serves only an unchanged log when no day is asked for: continued from its
     offset, it would hold the new lines alone."""
     saved = Path.home() / ".compose" / "usage" / (hashlib.sha1(str(p).encode()).hexdigest() + ".json")
     c = _cache.get(str(p))
@@ -56,25 +74,27 @@ def _read(p, st, by_day=False):
         try:
             kept = json.loads(saved.read_text())
             c = {k: kept[k] for k in ("offset", "seen", "model", "turns", "sums", "result", "stat")}
-            if "quarters" in kept:
-                c["quarters"] = kept["quarters"]
+            if "by_quarter" in kept:
+                c["by_quarter"] = kept["by_quarter"]
             c["seen"] = set(c["seen"])
             c["stat"] = tuple(c["stat"])
         except (OSError, ValueError, KeyError, TypeError):  # missing, torn, short or the wrong shape: read the log afresh
             c = None
-    if c and "quarters" not in c and (by_day or c["stat"] != (st.st_mtime, st.st_size)):
+    if c and "by_quarter" not in c and (by_day or c["stat"] != (st.st_mtime, st.st_size)):
         c = None
     if c and c["stat"] == (st.st_mtime, st.st_size):
         _cache[str(p)] = c
         return c
     if not c or st.st_size < c["offset"]:
-        c = {"offset": 0, "seen": set(), "model": None, "turns": 0, "sums": dict.fromkeys(KEYS.values(), 0), "quarters": {}}
+        c = {"offset": 0, "seen": set(), "model": None, "turns": 0, "sums": dict.fromkeys(KEYS.values(), 0), "by_quarter": {}}
     with open(p, "rb") as f:
         f.seek(c["offset"])
         for line in f:
             if not line.endswith(b"\n"):
                 break
             c["offset"] += len(line)
+            if b'"assistant"' not in line:  # parsing is what a first read costs
+                continue
             try:
                 obj = json.loads(line)
             except ValueError:
@@ -90,7 +110,8 @@ def _read(p, st, by_day=False):
             if c["model"] is None:
                 c["model"] = msg.get("model")
             try:
-                quarter = c["quarters"].setdefault(str(int(_when(obj["timestamp"]).timestamp()) // 900), dict.fromkeys(KEYS.values(), 0))
+                models = c["by_quarter"].setdefault(str(int(_when(obj["timestamp"]).timestamp()) // 900), {})
+                quarter = models.setdefault(str(msg.get("model")), dict.fromkeys(KEYS.values(), 0))
             except (KeyError, TypeError, ValueError):  # no readable time: in the totals, on no day
                 quarter = None
             for src, dst in KEYS.items():
@@ -105,7 +126,7 @@ def _read(p, st, by_day=False):
     try:
         saved.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps({"offset": c["offset"], "seen": sorted(c["seen"], key=lambda i: (i is None, i or "")), "model": c["model"],
-                                   "turns": c["turns"], "sums": c["sums"], "result": c["result"], "stat": c["stat"], "quarters": c["quarters"]}))
+                                   "turns": c["turns"], "sums": c["sums"], "result": c["result"], "stat": c["stat"], "by_quarter": c["by_quarter"]}))
         os.replace(tmp, saved)
     except OSError:  # the cache is only a shortcut: a save that fails costs the next process one full read
         pass
