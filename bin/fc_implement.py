@@ -41,7 +41,7 @@ def herdr_pi(cwd, model, prompt, session, task, timeout=None, effort=None):
             env["COMPOSE_READGUARD"] = fc_readguard.command(guard)
         sdir = Path(cwd).parent / (Path(cwd).name + ".pi-sessions")
         sdir.mkdir(exist_ok=True)
-        args = ["--tui-mode", "regular", "--no-extensions", *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []),
+        args = ["--tui-mode", "regular", "--no-extensions", "--no-approve", *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []),
                 *(["-e", str(fc_readguard.PI_EXT)] if guard.exists() else []), *fc_providers.pi_args(model),
                 "--no-skills", "--no-prompt-templates", "--thinking", effort or "low", "--session-id", str(uuid.uuid4()), "--session-dir", str(sdir), "--model", model]
         made = fc_fleet.start_implementer(proj, task["space"], cwd, env, name, title, args, model,

@@ -125,6 +125,7 @@ The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a cre
 - Codex's one-shot fence is a departure from MH-9's words the product owner confirmed (NEB-1533, 2026-10-22): the test reader's turn gets `-s read-only`, and every other one-shot turn gets `-s workspace-write` with the network on and `--add-dir` for the git dirs only.
 
 - A Grok teammate runs with `--permission-mode bypassPermissions` and no sandbox: it never waits on an approval, it uses the network, and it may write anywhere your user can, as a pi teammate may.
+- A pi teammate or implementer in a pane starts with `--no-approve`, so pi never asks to trust the folder: the repo's `.pi` files and `.agents/skills` are ignored, and `AGENTS.md` and `CLAUDE.md` still load.
 - The test reader's turn on a `grok` id denies each tool that writes, with `--deny`.
 - A Grok session compose starts has none of compose's hooks: `guard`, `skillcheck` and `reenter` do not run in it, as in pi.
 - In the sessions it starts, compose sets a variable meant to turn off Grok's reading of Claude Code's hooks.

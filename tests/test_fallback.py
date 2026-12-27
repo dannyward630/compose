@@ -937,6 +937,7 @@ class HerdrPiKey(unittest.TestCase):
 
     def keyless(self, argv):
         self.assertEqual(argv[argv.index("--model") + 1], "openrouter/x/y")
+        self.assertIn("--no-approve", argv)  # or pi asks about the repo's own .pi files in a pane nobody watches
         self.assertFalse([x for x in argv if x == "--api-key" or "sk-" in str(x)], argv)
 
     def test_argv_has_no_key_with_or_without_a_workspace_key(self):

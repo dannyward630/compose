@@ -284,7 +284,7 @@ def cmd_crew(a):
         kind, program, argv = h["kind"], h["exe"], fc_harness.crew_argv(model, effort, TRUST_PROMPT + fc_fleet.teammate_rule(), CLI_REPO / "SKILL.md", cwd, crew_dir(proj).parent, work,
                                                                       more=(fc_config.CONFIG_PATH.parent, *pool) if a.role == "orchestrator" else ())
     elif model.startswith("pi:"):  # the same teammate in pi: its skills dir is this repo, its thinking level is the entry's effort
-        kind, program, argv = "pi", "pi", ["--tui-mode", "regular", "--no-extensions",
+        kind, program, argv = "pi", "pi", ["--tui-mode", "regular", "--no-extensions", "--no-approve",
               *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []), *fc_providers.pi_args(fc_models.pi_id(model)), "--skill", str(CLI_REPO / "SKILL.md"), "--no-prompt-templates",
               *(["--thinking", effort] if effort else []), "--model", fc_models.pi_id(model), "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule()]
     else:
