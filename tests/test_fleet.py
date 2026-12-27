@@ -241,6 +241,18 @@ class TheManagersHerdrSession(unittest.TestCase):
                 self.claim({**self.HERDR, **ids})
                 self.assertEqual(self.record().get("conversation"), want)
 
+    def test_a_claim_goes_through_without_a_conversation_when_herdr_hangs_or_answers_oddly(self):
+        def hang(*a, timeout, **kw):
+            self.assertLessEqual(timeout, 5)
+            raise fc_herdr.subprocess.TimeoutExpired("herdr", timeout)
+        run = mock.patch.object(fc_herdr.subprocess, "run", hang)
+        odd = [mock.patch.object(fc_herdr, "herdr", return_value=r) for r in (None, [], {"agent": "x"}, {"agent": {"agent_session": "a-1"}}, {"agent": {"agent_session": {"agent": ["claude"], "value": 1}}})]
+        for n, answer in enumerate((run, *odd)):
+            with self.subTest(n), answer:
+                self.file.unlink(missing_ok=True)
+                self.assertEqual(self.claim({**self.HERDR, "CLAUDE_CODE_SESSION_ID": "a-1"}), {"from": None})
+                self.assertNotIn("conversation", self.record())
+
     def test_the_hooks_watch_names_no_conversation_and_keeps_the_managers(self):
         env = {**self.HERDR, "CLAUDE_CODE_SESSION_ID": "other"}
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc_herdr, "herdr", return_value={"agent": {"agent_session": {"agent": "claude", "value": "other"}}}):

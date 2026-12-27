@@ -269,10 +269,13 @@ def herdr_conversation():
     """{"conversation": {"agent", "value"}}, the conversation herdr says this pane holds (its `agent_session`), and {} when that is not
     known to be the one this process runs under: a nested agent, or a process older than the last `/clear`, never speaks for the pane's.
     A program that sets no variable of its own (pi) is taken at herdr's word while no other program's is set."""
-    held = ((herdr("agent", "get", os.environ.get("HERDR_PANE_ID", "")) or {}).get("agent") or {}).get("agent_session") or {}
-    agent, value, mine = held.get("agent"), held.get("value"), fc_harness.conversations()
+    try:
+        held = herdr("agent", "get", os.environ.get("HERDR_PANE_ID", ""), timeout=5)["agent"]["agent_session"]  # no command waits long, or fails, for this
+        agent, value, mine = held["agent"], held["value"], fc_harness.conversations()
+    except (AttributeError, KeyError, TypeError, ValueError):  # no answer, or one of another shape
+        return {}
     known = agent in ("claude", *(k for k, v in fc_harness.HARNESSES.items() if v.get("session_env")))
-    if not agent or not value or (mine.get(agent) != value if known else mine):
+    if not all(v and isinstance(v, str) for v in (agent, value)) or (mine.get(agent) != value if known else mine):
         return {}
     return {"conversation": {"agent": agent, "value": value}}
 
