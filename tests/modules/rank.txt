@@ -1,6 +1,7 @@
 fc_testrule
 fc_core
 fc_toolsdir
+fc_accessfile
 fc_harness
 fc_host
 fc_hc

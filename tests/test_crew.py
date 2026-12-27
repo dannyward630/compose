@@ -1059,6 +1059,7 @@ framelink-figma: npx -y figma-developer-mcp --stdio - ✔ Connected
 """
 CONNECTOR = NEEDS.replace("plugin:figma:figma: https://mcp.figma.com/mcp (HTTP) - ! Needs authentication", "claude.ai Figma: https://mcp.figma.com/mcp - ✔ Connected")
 NO_PLUGIN = "\n".join(l for l in NEEDS.splitlines() if "plugin:figma" not in l)
+RECORD = "Edit(~/Library/Application Support/Compose/**)" if sys.platform == "darwin" else "Edit(~/.local/share/compose/**)"
 
 
 class RestrictedStart(unittest.TestCase):
@@ -1097,7 +1098,7 @@ class RestrictedStart(unittest.TestCase):
         (what the typed command carries instead, so it stays under a starting shell's 1024 bytes of tty line: #461)."""
         i = args.index("--settings")
         settings = json.loads(Path(args[i + 1]).read_text())
-        deny = settings.pop("permissions", {}).get("deny")
+        deny = [p for p in settings.pop("permissions", {}).get("deny", []) if p != RECORD]  # that one is a rule of the settings themselves, for no flag
         return [*args[:i + 1], json.dumps(settings), *(["--disallowedTools", *deny] if deny else []), *args[i + 2:]]
 
     def patterns(self, args):
@@ -1149,7 +1150,7 @@ class RestrictedStart(unittest.TestCase):
         settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())  # what the session reads: the patterns must not replace the refusal
         self.assertIs(settings["enableAllProjectMcpServers"], True)
         self.assertIs(settings["permissions"]["denyInsteadOfPrompting"], True)
-        self.assertIn("mcp__graft__*", settings["permissions"]["deny"])
+        self.assertLess({"mcp__graft__*", RECORD}, set(settings["permissions"]["deny"]))  # nor the access record's own rule
 
     def test_full_access_starts_a_claude_teammate_past_every_check_and_checked_or_no_choice_as_before(self):
         got = {}
@@ -1206,7 +1207,7 @@ class RestrictedStart(unittest.TestCase):
                 self.assertLess(len(shlex.join(["claude", *args]).encode()), fc.fc_herdr.TYPED_LINE_MAX)
                 self.assertNotIn("--disallowedTools", args)
                 settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
-                self.assertEqual(set(settings["permissions"]["deny"]), {f"mcp__server_{i}__*" for i in range(60)})
+                self.assertEqual(set(settings["permissions"]["deny"]), {RECORD, *(f"mcp__server_{i}__*" for i in range(60))})
                 self.assertEqual(settings["env"]["ENABLE_TOOL_SEARCH"], "true")  # the rest of the inline settings moved with them
                 self.assertIn("enabledPlugins", settings)
                 self.assertEqual(args[-3:], ["--allowedTools", "Bash(npx -y lavish-axi:*)", "Bash(compose frame0:*)"])  # it swallows what follows, so it stays last

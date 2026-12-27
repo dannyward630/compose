@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import fc_core
+import fc_accessfile, fc_core
 
 
 def _codex_probe(cid):
@@ -41,7 +41,7 @@ def _codex_argv(cid, effort, prompt, skill, cwd, results, work=None, more=(), ac
              "-c", "developer_instructions=" + json.dumps(prompt + "\n\nThe compose skill is the file " + str(skill) + ".")]
     seen = set()
     for d in [results, *_git_dirs(cwd)] + ([work, *_git_dirs(work)] if work is not None else []) + list(more):
-        if d is None or (r := str(Path(d).resolve())) in seen:
+        if d is None or (r := str(Path(d).resolve())) in seen or fc_accessfile.opens(d):
             continue
         seen.add(r)
         argv += ["--add-dir", str(d)]
@@ -81,7 +81,7 @@ def _codex_once(cid, cwd, prompt, read_only=False, effort=None):
         argv += ["-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
         seen = set()
         for d in _git_dirs(cwd):
-            if str(d) not in seen:
+            if str(d) not in seen and not fc_accessfile.opens(d):
                 seen.add(str(d))
                 argv += ["--add-dir", str(d)]
     return argv + [prompt]
@@ -277,6 +277,12 @@ def probe_result(model, p):
 
 def crew_argv(model, effort, prompt, skill, cwd, results, work=None, more=(), access=None):
     return HARNESSES[harness_of(model)]["argv"](model_id(model), effort, prompt, skill, cwd, results, work, more, access)
+
+def start_refusal(key, cwd, access=None):
+    """Why a teammate must not start in `cwd`, or None: Codex's sandbox always lets it write there, so unlike an added folder it cannot be left out."""
+    if key == "codex" and access != "full" and fc_accessfile.opens(cwd):
+        return f"Codex could write the record of how agents may work ({fc_accessfile.access_file()}) from {cwd}: start it in a repo's own folder"
+    return None
 
 def once_command(model, cwd, prompt, read_only=False, effort=None):
     return HARNESSES[harness_of(model)]["once"](model_id(model), cwd, prompt, read_only, effort)

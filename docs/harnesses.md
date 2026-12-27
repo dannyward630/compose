@@ -114,7 +114,7 @@ The block, its keys and what a bad entry does are in [config.md](config.md), so 
 A harness session runs tools on this machine, so this section is the page's safety half: what a session may do, and what compose never does.
 The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a crew session, and `_codex_once` and `_grok_once` for a one-shot turn.
 
-- How teammates run follows `access` in the config, one choice per Mac: `full`, `checked`, or none while the person has picked nothing.
+- How teammates run follows the level in the [access record](config.md#the-access-record), one choice per Mac: `full`, `checked`, or none while the person has picked nothing.
 - With `full`, a Claude teammate runs with `--permission-mode bypassPermissions` and Claude Code's warning about that mode skipped, so no safety check looks at what it does; `permissions.deny` still keeps its role's MCP servers out.
 - With `checked` or none, a Claude teammate runs in Claude Code's auto mode, whose safety check refuses what looks dangerous.
 - After 3 refusals in a row or 20 in all, Claude Code used to go back to asking, and the teammate stopped there.
@@ -124,17 +124,45 @@ The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a cre
 
 - With `full`, a Codex teammate or team lead runs with `--dangerously-bypass-approvals-and-sandbox` in place of `-s workspace-write -a never` and the network setting: no sandbox and no approval prompt, with the cwd still trusted and the same `--add-dir` folders.
 - With `checked` or none, a Codex teammate or a Codex team lead runs in MH-9's fence: `-s workspace-write -a never`, the network on, and the cwd trusted.
-- `--add-dir` gives the Codex session the results folder and the checkout's git dirs, and the team lead also gets compose's config folder and the treehouse pool.
 - A fenced Codex session may therefore write inside its cwd and every folder the fence adds, and it may use the network; with `-a never` it never waits on an approval prompt.
 - Codex's one-shot fence is a departure from MH-9's words the product owner confirmed (NEB-1533, 2026-10-22): the test reader's turn gets `-s read-only`, and every other one-shot turn gets `-s workspace-write` with the network on and `--add-dir` for the git dirs only.
 
 - A Grok teammate runs with `--permission-mode bypassPermissions` and no sandbox: it never waits on an approval, it uses the network, and it may write anywhere your user can, as a pi teammate may.
-- Neither Grok nor pi has a safety check, so `access` changes nothing for them.
+- Neither Grok nor pi has a safety check, so the level changes nothing for them.
 - A pi teammate or implementer in a pane starts with `--no-approve`, so pi never asks to trust the folder: the repo's `.pi` files and `.agents/skills` are ignored, and `AGENTS.md` and `CLAUDE.md` still load.
 - The test reader's turn on a `grok` id denies each tool that writes, with `--deny`.
 - A Grok session compose starts has none of compose's hooks: `guard`, `skillcheck` and `reenter` do not run in it, as in pi.
 - In the sessions it starts, compose sets a variable meant to turn off Grok's reading of Claude Code's hooks.
 - In a Grok session you started yourself, compose's own Stop hook returns at once if Grok gives the hook its session id, which has not been seen here.
+
+### What keeps an agent from the access record
+
+- Codex with the safety check: its sandbox.
+  No folder compose adds to it is, holds or lies in the record's folder; one that would is left out.
+  A teammate whose own folder would open the record, such as the home folder, does not start.
+- Claude Code with the safety check: a deny rule on the record's folder for its own editing tools and the shell writes it recognises, and the safety check for every other command.
+- pi and Grok: nothing, since they have no check and always run with full access.
+- An agent with full access can do anything.
+- A one-shot Claude Code turn (an implementer or a fix round) may run any shell command and has no such rule, and one through OpenCode or pi has none either.
+
+These are the folders a Codex session with the safety check may write, and why:
+
+| Folder | Who gets it | Why |
+|---|---|---|
+| its own folder, `/tmp` and `$TMPDIR` | everyone but the test reader | Codex's `workspace-write` always gives them |
+| the git dirs of its folder | everyone but the test reader | a commit in a worktree writes in the main checkout's `.git` |
+| the project's results folder | teammates and the team lead | briefs, reports and the board are there |
+| the `--work-repo` worktree and its git dirs | a teammate with a work repo | its work is there |
+| `~/.compose` | the team lead | every compose command it runs writes locks, `load.json`, `shed.json`, `history.jsonl`, pins and other state straight into it |
+| the treehouse pool | the team lead | compose makes and frees worktrees there |
+
+What still could change the record, or start an agent past its level:
+
+- An agent that has herdr run a command in a pane of its own, which is outside its sandbox.
+- compose's other files in `~/.compose`, some of which run outside the sandbox: `env` in `config.json` can name another `PATH` or `CODEX_HOME`, for example.
+- A hook or a setting written into a checkout's git dirs, which the next git command outside the sandbox runs.
+
+### Hooks, panes and signing in
 
 - For Codex, `compose setup` writes compose's hooks into the harness home's `hooks.json` and their trust records into its `config.toml`, merged into whatever is already there, never replaced.
 - Each trust record is keyed by the resolved `hooks.json` path, so a symlinked `CODEX_HOME` still matches.

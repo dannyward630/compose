@@ -15,7 +15,7 @@ This page lists every key, what it means, what it takes, and what happens when i
 - A missing file is an empty config, and every key below then has its default.
 
 `compose workspace` edits the `workspace` and `workspaces` keys and the keys in `auth.json`.
-`compose access set` edits `access`, `full` or `checked`, how agents work on this Mac, read from the top level only, never from a workspace; with no `access`, teammates start as with `checked`.
+How agents work on this Mac (`compose access`) is not in this file: see [The access record](#the-access-record).
 Everything else you edit by hand.
 
 ## A full example
@@ -108,7 +108,7 @@ A level that leaves a key out leaves the level below in force, and `null` (or `"
 | `prices` | a map of model id to 2 or 4 numbers | the built-in list | Dollars per million tokens, see [Model tiers](#model-tiers-prices-and-the-frontier-budget). |
 | `harnesses` | a map of harness name to settings | none | Per-harness overrides for a teammate session, see [Harnesses](#harnesses). |
 | `providers` | a map of name to server | none | Local OpenAI-compatible servers, see [Providers](#providers). |
-| `env` | a map of name to value | none | Environment variables set for the CLI and everything it starts. |
+| `env` | a map of name to value | none | Environment variables set for the CLI and everything it starts. `HOME` is refused, and so is a `TMPDIR` that opens [the access record](#the-access-record). |
 | `parallel` | a whole number of 1 or more | `run` and `resume` use 3, `testcrews` starts all at once | How many agents start at once. |
 | `claude_parallel` | a whole number of 1 or more | `3` | The cap on Claude Code sessions among those agents. |
 | `fix_stuck_minutes` | a number of 0 or more | `20` | How long after a verify's first fix round began its fixers count as stuck, so the last resort takes the rounds left. A project's `verify.json` `fix_stuck_minutes` beats it. |
@@ -482,10 +482,21 @@ All of these live in `~/.compose/` (the folder of `config.json`).
 | `config.json` | This page. | Yes. |
 | `auth.json` | Every key, at mode 600 in a directory of mode 700: `{"workspaces": {"<name>": {"openrouter": ..., "linear": ..., "provider:<name>": ...}}}`. | Through `compose workspace key`, never by hand. |
 | `.env` | `TEXT_MODEL*` settings for the fast model (the review when `models.review` is unset) and jev's text helper, and `JEV_MODEL` for Jev (`jev-latest` by default). The process environment wins over it. | Yes, for those settings. |
-| `trusted.json` | The folders you trust: `{"folders": {"<path>": {"at": ..., "wrote": true}}}`; `wrote` says compose wrote Claude Code's entry. | Through `compose access`, never by hand. |
 | `model-probe.json` | The day's cached crew model probes, and the ten-minute pass of the Figma sign-in check a design role's start makes. | No. `compose models --probe` clears it. |
 | `pi-providers.js` | The pi extension generated from `providers`. | No. It is rewritten when `providers` changes. |
 | `<name>.key` | A 0600 key file for OpenCode: `openrouter.key`, or `<provider>.key` for a keyed local provider. | No. `compose` writes it. |
+
+## The access record
+
+How agents work on this Mac, and the folders you trust, are in one file outside `~/.compose/`: `~/Library/Application Support/Compose/access.json` on a Mac, else `~/.local/share/compose/access.json`.
+It is kept there because agents have to write in `~/.compose/`, and an agent must not raise its own level.
+It hangs on the home folder alone, so `COMPOSE_CONFIG` does not move it.
+It holds `{"level": "full" | "checked" | null, "folders": {"<path>": {"at": ..., "wrote": true}}}`; `null` is no choice yet, and teammates then start as with `checked`.
+`wrote` says compose wrote Claude Code's entry.
+Change it through `compose access`, never by hand.
+An `access` key in `config.json` and a `trusted.json` beside it are from an older compose and count for nothing, since an agent could have written them.
+`compose access show` names them on stderr, and `compose access set` removes them.
+What keeps each program from the record is in [harnesses.md](harnesses.md#what-keeps-an-agent-from-the-access-record).
 
 ## When the config is wrong
 
@@ -493,7 +504,8 @@ A bad entry stops the command with one line that names the entry.
 
 | Line | Fix |
 |---|---|
-| `access must be "full" or "checked", not <value>` | Run `compose access set full` or `checked`, or remove the key. |
+| `<path>/access.json is not what compose wrote there: fix it or delete it.` | Delete it, then run `compose access set full` or `checked` and trust your folders again. |
+| `env may not set HOME, or TMPDIR to a folder that opens <path>/access.json` | Remove that name from `env`: it would point agents at another access record, or let them write this one. |
 | `active workspace '<name>' is not under "workspaces"` | Add the workspace, or set `workspace` to one that exists. |
 | `provider names are lowercase letters, digits, - and _: '<name>'` | Rename the provider. |
 | `providers.<name> is reserved: openrouter models already route there` | Pick another name. |

@@ -1,6 +1,6 @@
 import json, os, shlex, tempfile, time
 from pathlib import Path
-import fc_mcp, fc_core, fc_config, fc_where, fc_proc, fc_readguard, fc_figmaauth
+import fc_mcp, fc_accessfile, fc_core, fc_config, fc_where, fc_proc, fc_readguard, fc_figmaauth
 
 
 def is_claude(model):
@@ -39,9 +39,10 @@ def crew_settings(role, cwd):
         pass
     keep = fc_mcp.keeps_skills(role)
     env = {"ENABLE_TOOL_SEARCH": "true", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": lead_window() if role == "orchestrator" else AUTOCOMPACT_WINDOW}
+    record = fc_accessfile.access_file().parent.relative_to(Path.home())  # an Edit rule covers every tool of Claude Code's own that edits a file
     deny = fc_figmaauth.check(role, cwd)[0]  # a Figma writer whose plugin server lost its sign-in goes on the claude.ai connector (#493)
     return json.dumps({"attribution": {"commit": "", "pr": ""}, "env": env,
-                       "permissions": {"denyInsteadOfPrompting": True}, "enableAllProjectMcpServers": True,  # nobody watches the pane: refuse, never ask
+                       "permissions": {"denyInsteadOfPrompting": True, "deny": [f"Edit(~/{record}/**)"]}, "enableAllProjectMcpServers": True,  # nobody watches the pane: refuse, never ask
                        **({"skipDangerousModePermissionPrompt": True} if fc_config.ACCESS == "full" else {}),  # its warning would park the session
                        "enabledPlugins": {k: False for k in enabled if not k.startswith("compose@") and not (keep and k.startswith("figma@"))},
                        **({"deniedMcpServers": [{"serverName": s} for s in deny]} if deny else {})})
@@ -55,7 +56,7 @@ def start_refusal(role, cwd, added=None):
 def spill_settings(argv, path):
     """`argv` of a Claude teammate with its `--settings` JSON and its `--disallowedTools` patterns moved into the file `path`, so the
     command typed into the pane stays short. Both grow with the machine (one pattern per installed MCP server, one entry per plugin),
-    and a typed line past fc_herdr.TYPED_LINE_MAX (1024 bytes in the tty) is cut by a shell that is still starting. The patterns become `permissions.deny`,
+    and a typed line past fc_herdr.TYPED_LINE_MAX (1024 bytes in the tty) is cut by a shell that is still starting. The patterns join `permissions.deny`,
     which Claude Code applies as it does the flag (the same tools stay out of the session)."""
     argv = list(argv)
     i = argv.index("--settings")
@@ -63,7 +64,7 @@ def spill_settings(argv, path):
     if "--disallowedTools" in argv:
         j = argv.index("--disallowedTools")
         end = next((k for k in range(j + 1, len(argv)) if argv[k].startswith("--")), len(argv))
-        settings["permissions"] = {**settings.get("permissions", {}), "deny": argv[j + 1:end]}
+        settings.setdefault("permissions", {}).setdefault("deny", []).extend(argv[j + 1:end])
         del argv[j:end]
         i = argv.index("--settings")
     fc_core.atomic_write(path, json.dumps(settings, indent=2))

@@ -1,33 +1,19 @@
-"""`compose access`: how agents work on this Mac (the config's `access`) and the folders the person trusts (trusted.json beside it)."""
+"""`compose access`: how agents work on this Mac and the folders the person trusts, both in one record (fc_accessfile)."""
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import contextlib, fcntl, json, os, sys, time
 from pathlib import Path
-import fc_core, fc_config, fc_claude
+import fc_accessfile, fc_core, fc_config, fc_claude
 
 
-def _records_path():
-    return fc_config.CONFIG_PATH.parent / "trusted.json"
-
-def _records():
-    """{folder: {"at": ..., "wrote": ...}}; `wrote` says compose wrote Claude Code's entry, so only then is it taken back."""
-    path = _records_path()
-    if not path.exists():
-        return {}
+def _old():
+    """(the config when it has an old `access` key, else None; the old trusted.json when there is one, else None). Neither is ever read
+    for what it says: an agent can write that folder, so it could have planted them."""
     try:
-        records = json.loads(path.read_text())["folders"]
-        if all(isinstance(r, dict) and {"at", "wrote"} <= r.keys() for r in records.values()):
-            return records
-    except (ValueError, KeyError, TypeError, AttributeError):
-        pass
-    raise ValueError(f"{path} is not what compose wrote there: fix it or delete it.")
-
-def _config():
-    try:
-        if isinstance(cfg := fc_config.read_config(), dict):
-            return cfg
-    except ValueError:
-        pass
-    raise ValueError(f"{fc_config.CONFIG_PATH} is not a JSON object: fix it, then try again.")
+        cfg = fc_config.read_config()
+    except (OSError, ValueError):
+        cfg = None
+    trusted = fc_config.CONFIG_PATH.with_name("trusted.json")
+    return cfg if isinstance(cfg, dict) and "access" in cfg else None, trusted if trusted.exists() else None
 
 def _claude_file(folder):
     """Whether there is a ~/.claude.json, refusing one compose cannot write `folder`'s trust into: it is named, never called busy."""
@@ -42,14 +28,15 @@ def _claude_file(folder):
         raise ValueError(f"{path} is not what Claude Code writes there: fix it, then try again.")
     return True
 
-def _save(records):
-    fc_core.atomic_write(_records_path(), json.dumps({"folders": records}, indent=2) + "\n", keep_secrets=True)  # a path is kept exactly
+def _save(record):
+    fc_core.atomic_write(fc_accessfile.access_file(), json.dumps(record, indent=2) + "\n", keep_secrets=True)  # a path is kept exactly
 
 @contextlib.contextmanager
 def _locked():
     """Held over a read and the write after it, so two commands at once lose no record."""
-    _records_path().parent.mkdir(parents=True, exist_ok=True)
-    with open(_records_path().with_name("trusted.json.lock"), "a") as f:
+    path = fc_accessfile.access_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name("access.json.lock"), "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
@@ -94,9 +81,16 @@ def _problem(asked, main):
 
 def set_level(level):
     _persons_own()
-    if level not in fc_config.ACCESS_LEVELS:
+    if level not in fc_accessfile.LEVELS:
         raise ValueError(f'access is "full" or "checked", not {level!r}.')
-    fc_config.write_config({**_config(), "access": level})
+    with _locked():
+        _save({**fc_accessfile.read(), "level": level})
+    cfg, trusted = _old()
+    with contextlib.suppress(OSError):  # the choice is made: an old record that stays counts for nothing, and `show` still names it
+        if cfg:
+            fc_config.write_config({k: v for k, v in cfg.items() if k != "access"})
+        if trusted:
+            trusted.unlink()
 
 def trust(folder):
     _persons_own()
@@ -104,14 +98,15 @@ def trust(folder):
     if problem := _problem(asked, main):
         raise ValueError(problem)
     with _locked():
-        records = _records()  # before Claude Code's file is written: an unreadable record must not leave a trust nobody can take back
+        record = fc_accessfile.read()  # before Claude Code's file is written: an unreadable record must not leave a trust nobody can take back
+        records = record["folders"]
         wrote = records.get(str(main), {}).get("wrote", False)
         added = _claude_file(main) and not fc_claude.claude_trusted(main)
         if added and not fc_claude.keep_trust(main):
             raise ValueError(f"Claude Code's settings were busy, so {main} was not trusted. Try again.")
         records[str(main)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "wrote": wrote or added}
         try:
-            _save(records)
+            _save(record)
         except OSError as e:
             if added and not fc_claude.keep_trust(main, yes=False):  # a trust with no record could never be taken back
                 raise ValueError(f"compose could not record {main} ({e}) or take the trust back, so it is still trusted in {Path.home() / '.claude.json'}.")
@@ -121,7 +116,8 @@ def untrust(folder):
     _persons_own()
     asked, main = _resolve(folder)
     with _locked():
-        records = _records()
+        record = fc_accessfile.read()
+        records = record["folders"]
         # the path as given first: a recorded folder may since be gone, renamed in case, or part of another repo
         given = str(Path(folder).expanduser().absolute())  # not abspath: it drops `link/..` without following the link
         key = next((k for k in (given, str(asked), str(main)) if k in records), None)
@@ -130,12 +126,12 @@ def untrust(folder):
         if records[key]["wrote"] and _claude_file(key) and not fc_claude.keep_trust(key, yes=False):
             raise ValueError(f"Claude Code's settings were busy, so {key} is still trusted. Try again.")
         del records[key]
-        _save(records)
+        _save(record)
     return key
 
 def show(folder=None):
-    chosen = fc_config.access_level(_config())
-    records = _records()
+    record = fc_accessfile.read()
+    chosen, records = record["level"], record["folders"]
     out = {"level": chosen or fc_config.ACCESS_DEFAULT, "chosen": chosen is not None,
            "folders": [{"path": p, "at": r["at"]} for p, r in records.items()]}
     if folder is not None:
@@ -149,7 +145,11 @@ def cmd_access(a):
         sys.exit("usage: compose access show [--json] [--folder <path>] | set full|checked | trust <folder> | untrust <folder>")
     try:
         if a.action == "show":
-            print(json.dumps(show(a.folder)))
+            out = show(a.folder)
+            cfg, trusted = _old()
+            if old := [*([f"`access` in {fc_config.CONFIG_PATH}"] if cfg else []), *([str(trusted)] if trusted else [])]:
+                print(f"An old record, {' and '.join(old)}, counts for nothing: agents can write there. `compose access set` removes it.", file=sys.stderr)
+            print(json.dumps(out))
         elif a.action == "set":
             set_level(a.value)
             print(f"access is {a.value}")

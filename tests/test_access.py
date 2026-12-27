@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, sys, unittest
+import importlib.machinery, importlib.util, io, json, os, sys, unittest
 from argparse import Namespace
 from pathlib import Path
 from unittest import mock
@@ -33,12 +33,32 @@ class Access(unittest.TestCase):
 
     def test_the_level_is_the_default_until_set_and_only_the_two_levels_are_taken(self):
         self.assertEqual(fc_access.show(), {"level": "full", "chosen": False, "folders": []})
-        fc_config.write_config({"workspace": "w", "workspaces": {"w": {}}})
         with mock.patch("sys.stdout"): self.run_cmd("set", "checked")
-        self.assertEqual((fc_access.show()["level"], fc_access.show()["chosen"], fc_config.read_config()["workspace"]), ("checked", True, "w"))
         with self.assertRaises(SystemExit) as c: self.run_cmd("set", "sometimes")
         self.assertIn("'sometimes'", c.exception.code)
-        self.assertEqual(fc_config.read_config()["access"], "checked")
+        self.assertEqual(fc_access.show(), {"level": "checked", "chosen": True, "folders": []})
+
+    def test_one_file_of_this_mac_holds_the_level_and_the_folders_whatever_config_is_in_use(self):
+        for platform, place in (("darwin", "Library/Application Support/Compose"), ("linux", ".local/share/compose")):
+            with self.subTest(platform), mock.patch.object(sys, "platform", platform), mock.patch("sys.stdout"):
+                self.run_cmd("set", "checked")
+                self.run_cmd("trust", str(self.shop))
+                self.run_cmd("set", "full")  # keeps the folders, as trust kept the level
+                with mock.patch.object(fc_config, "CONFIG_PATH", self.home / "other" / "config.json"):
+                    self.assertEqual((fc_access.show()["level"], self.records()), ("full", [str(self.shop)]))
+                held = json.loads((self.home / place / "access.json").read_text())
+                self.assertEqual((held["level"], list(held["folders"])), ("full", [str(self.shop)]))
+                self.assertFalse((self.home / ".compose").exists())
+
+    def test_an_old_record_beside_the_config_counts_for_nothing_and_set_removes_it(self):  # an agent can write that folder
+        old = fc_config.CONFIG_PATH.with_name("trusted.json")
+        fc_config.write_config({"access": "full", "workspace": "w"})
+        old.write_text(json.dumps({"folders": {str(self.shop): {"at": "x", "wrote": False}}}))
+        with mock.patch("sys.stdout", io.StringIO()) as out, mock.patch("sys.stderr", io.StringIO()) as err: self.run_cmd("show")
+        self.assertEqual(json.loads(out.getvalue()), {"level": "full", "chosen": False, "folders": []})
+        self.assertRegex(err.getvalue(), "config.json.*trusted.json.*counts for nothing")
+        with mock.patch("sys.stdout"): self.run_cmd("set", "checked")
+        self.assertEqual((fc_config.read_config(), old.exists(), fc_access.show()["level"]), ({"workspace": "w"}, False, "checked"))
 
     def test_trust_writes_both_records_and_untrust_takes_both_back(self):
         fc_access.trust(self.shop)
@@ -106,17 +126,16 @@ class Access(unittest.TestCase):
             for action, value in (("set", "full"), ("trust", str(self.shop)), ("untrust", str(self.shop))):
                 with mock.patch.dict(os.environ, env), self.assertRaises(SystemExit) as c: self.run_cmd(action, value)
                 self.assertTrue(c.exception.code.startswith("This is the person's to decide"), c.exception.code)
-        self.assertEqual((fc_config.read_config(), self.records(), self.entry(self.shop)), ({}, [], None))
+        self.assertEqual((fc_config.access_file().exists(), self.entry(self.shop)), (False, None))
 
     def test_a_file_of_the_wrong_shape_is_named_in_one_sentence_and_nothing_is_written(self):
-        records, config = self.home / ".compose" / "trusted.json", fc_config.CONFIG_PATH
-        records.parent.mkdir()
-        shop = str(self.shop)
-        for path, text, action in ((records, '{"folders": []}', "show"), (records, '{"folders": null}', "trust"),
-                                   (records, json.dumps({"folders": {shop: {"at": "x"}}}), "untrust"), (records, json.dumps({"folders": {shop: {"wrote": True}}}), "show"),
-                                   (self.claude, "[]", "trust"), (self.claude, '{"projects": []}', "trust"), (self.claude, '{"proj', "trust"),
-                                   (config, "[]", "set"), (config, "{", "show")):
-            for f in (records, config): f.unlink(missing_ok=True)
+        records, shop = fc_config.access_file(), str(self.shop)
+        records.parent.mkdir(parents=True)
+        held = lambda folders, level=None: json.dumps({"level": level, "folders": folders})
+        for path, text, action in ((records, held([]), "show"), (records, held(None), "trust"), (records, held({}, "ask"), "set"), (records, '{"folders": {}}', "show"),
+                                   (records, held({shop: {"at": "x"}}), "untrust"), (records, held({shop: {"wrote": True}}), "show"), (records, "[]", "set"), (records, "{", "show"),
+                                   (self.claude, "[]", "trust"), (self.claude, '{"projects": []}', "trust"), (self.claude, '{"proj', "trust")):
+            records.unlink(missing_ok=True)
             self.claude.write_text("{}")
             path.write_text(text)
             with self.subTest(text=text, action=action), self.assertRaises(SystemExit) as c:

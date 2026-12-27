@@ -61,13 +61,20 @@ class AccessConfig(unittest.TestCase):
     def apply(self, cfg):
         with mock.patch.object(fc_config, "read_config", return_value=cfg): fc_config.apply_config(move=False)
 
-    def test_access_is_the_top_levels_alone_and_one_of_two(self):
-        self.apply({"access": "checked", "workspace": "w", "workspaces": {"w": {"access": "full"}}})
-        self.assertEqual(fc_config.ACCESS, "checked")
-        self.apply({"workspace": "w", "workspaces": {"w": {"access": "checked"}}})
+    def test_access_comes_from_the_record_and_never_from_the_config(self):
+        path = fc_config.access_file(); path.parent.mkdir(parents=True)
+        self.apply({"access": "full", "workspace": "w", "workspaces": {"w": {"access": "full"}}})
         self.assertIsNone(fc_config.ACCESS)
-        with self.assertRaises(SystemExit) as c: self.apply({"access": "ask"})
-        self.assertEqual(c.exception.code, f'{fc_config.CONFIG_PATH}: access must be "full" or "checked", not \'ask\'')
+        path.write_text('{"level": "checked", "folders": {}}')
+        self.apply({"access": "full"})
+        self.assertEqual(fc_config.ACCESS, "checked")
+        path.write_text('{"level": "ask", "folders": {}}')
+        with self.assertRaises(SystemExit) as c: self.apply({})
+        self.assertEqual(c.exception.code, f"{path} is not what compose wrote there: fix it or delete it.")
+
+    def test_the_configs_env_cannot_point_what_compose_starts_at_another_record_or_open_its_folder(self):
+        for env in ({"HOME": "/tmp/planted"}, {"TMPDIR": str(fc_config.access_file().parent)}):
+            with self.subTest(env), mock.patch.dict(os.environ), self.assertRaisesRegex(SystemExit, "env may not set"): self.apply({"env": env})
 
 
 class FactoryConfig(unittest.TestCase):

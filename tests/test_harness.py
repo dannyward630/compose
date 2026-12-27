@@ -616,6 +616,21 @@ class CodexLead(unittest.TestCase):
             check("orchestrator", "codex:x", fc.fc_config.CONFIG_PATH.parent, pool=False)  # no treehouse, no slot pool
             for role in ("planner", "tester"): check(role, "codex:x")
 
+    def test_no_folder_a_codex_agent_may_write_is_holds_or_lies_in_the_access_records(self):
+        adds = lambda argv: [os.path.realpath(v) for f, v in zip(argv, argv[1:]) if f == "--add-dir"]
+        record = fc.fc_config.access_file().parent; (record / "in").mkdir(parents=True)
+        real, planted = os.path.realpath, Path(tempfile.mkdtemp()) / "pool"; planted.symlink_to(record)
+        bad = [record, record / "in", record.parent, Path.home(), planted, *([Path(str(record).upper())] if sys.platform == "darwin" else [])]
+        with mock.patch.object(fc.fc_worktree, "common_dir", return_value=Path("/r/.git")), mock.patch.object(fc.fc_worktree, "use_treehouse", return_value=True), \
+                mock.patch.object(fc_harness, "_git_dirs", return_value=["/r/.git", *bad]):
+            for role, more in (("tester", []), ("orchestrator", [real(fc.fc_config.CONFIG_PATH.parent), real("/r/.treehouse")])):
+                start, _, _, proj, _ = CodexStart.start(self, role=role)
+                self.assertEqual(adds(start), [real(fc.fc_crew.crew_dir(proj).parent), real("/r/.git"), *more], role)
+            self.assertEqual(adds(fc_harness.once_command("codex:x", "/r", "do it")), [real("/r/.git")])
+        for access, why in ((None, "could write"), ("checked", "could write"), ("full", None)):  # its own folder cannot be left out: it does not start
+            self.assertRegex(fc_harness.start_refusal("codex", Path.home(), access) or "None", why or "None")
+        self.assertIsNone(fc_harness.start_refusal("codex", proj, None))
+
 
 class GrokRow(unittest.TestCase):
     RESULT = {"type": "result", "subtype": "success", "is_error": False, "result": "ok",
