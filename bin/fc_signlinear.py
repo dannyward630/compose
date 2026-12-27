@@ -1,5 +1,6 @@
 """Linear by a browser sign-in: signing in and out, and the Authorization value every Linear call sends."""
-import fc_auth, fc_signin
+import sys
+import fc_auth, fc_core, fc_signin
 
 
 class SignInNeeded(RuntimeError):
@@ -11,7 +12,7 @@ def connect(path, workspace):
     raise fc_signin.NotConnected("Linear cannot be connected in the browser yet.")
 
 def disconnect(path, workspace):
-    """Forget `workspace`'s browser sign-in and print one line. fc_signin.NotConnected, with nothing changed, when it has none."""
+    """End `workspace`'s own browser sign-in, or remove its pasted key (fc_signin.remove_key), and print one line. fc_signin.NotConnected, with nothing changed, when it has neither."""
     raise fc_signin.NotConnected("Linear cannot be connected in the browser yet.")
 
 def header(path, workspace, refused=None):
@@ -20,3 +21,21 @@ def header(path, workspace, refused=None):
     if held and held[0] == "key":
         return held[2]
     raise fc_signin.NotConnected("Linear cannot be connected in the browser yet.")
+
+def command(action, path, workspace, linear, provider=None):
+    """`compose workspace connect|disconnect`. What went wrong is one plain sentence on stderr, with exit 1."""
+    if provider:
+        sys.exit("A provider's key is only set or replaced: pbpaste | compose workspace key <name> --provider <provider>")
+    if action == "connect" and not linear:
+        sys.exit(f"OpenRouter takes a key: copy it at openrouter.ai/keys, then run: pbpaste | compose workspace key {workspace}")
+    try:
+        with fc_auth.change(path):  # a file that cannot be read or written is found now, not after the person approved in the browser
+            pass
+        if linear:
+            (connect if action == "connect" else disconnect)(path, workspace)
+        else:
+            fc_signin.remove_key(path, workspace, "openrouter", "OpenRouter")
+    except (fc_signin.NotConnected, fc_auth.Busy) as e:
+        sys.exit(str(e))
+    except (OSError, ValueError):
+        sys.exit(f"Compose could not read or change its saved keys: check that {fc_core.tilde(path)} is yours to write and not damaged.")

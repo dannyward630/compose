@@ -505,10 +505,10 @@ def main():
             s.add_argument("--body", help="file: the file holding the raw report")
             s.add_argument("--entry", help="the `at` of the tool-bugs.jsonl entry the posted URL is recorded on")
         if name == "workspace":
-            s.add_argument("name", nargs="?", help="workspace to make active, or add | key | remove | connect | disconnect (connect signs in to OpenRouter, or with --linear to Linear, in the browser)")
+            s.add_argument("name", nargs="?", help="workspace to make active, or add | key | remove | connect | disconnect (connect --linear signs in to Linear in the browser; disconnect ends that, or removes a stored key)")
             s.add_argument("target", nargs="?", help="the workspace add, key, remove, connect, or disconnect acts on")
             g = s.add_mutually_exclusive_group()
-            g.add_argument("--linear", action="store_true", help="key: store the workspace's Linear API key (stdin) instead of OpenRouter's; connect, disconnect: Linear instead of OpenRouter")
+            g.add_argument("--linear", action="store_true", help="key: store the workspace's Linear API key (stdin) instead of OpenRouter's; connect, disconnect: Linear's sign-in or key; disconnect without it removes OpenRouter's key")
             g.add_argument("--provider", metavar="NAME", help="key: store the key (stdin) of a provider declared in the config")
         if name == "browser":
             s.add_argument("machine", nargs="?", help="list | off | a machine to set up and make the browser host (a tailnet name, a host name, or user@host)")

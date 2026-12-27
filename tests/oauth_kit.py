@@ -1,5 +1,4 @@
-"""Stand-ins for a browser sign-in, for tests: Kit answers for Linear and OpenRouter on 127.0.0.1, at the paths the real services
-use, and Browser is what fc_signin.open_page is replaced with. `use(test, fc_signin, does)` sets both up for one test."""
+"""Stand-ins for a browser sign-in, for tests: Kit answers for Linear on 127.0.0.1, and Browser is what fc_signin.open_page is replaced with. `use(test, fc_signin, does)` sets both up for one test."""
 import base64, hashlib, http.client, http.server, json, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request
 from unittest import mock
 
@@ -35,19 +34,18 @@ class Kit:
         digest = base64.urlsafe_b64encode(hashlib.sha256((verifier or "").encode()).digest()).rstrip(b"=").decode()
         return page if page and secrets.compare_digest(digest, page["code_challenge"]) else None
 
-    def page(self, name, q):
+    def page(self, q):
         """Where the service's page sends the browser once the person answered (`person`: yes or no), or None for a page asked wrongly."""
-        linear = name == "authorize"
-        back = q.get("redirect_uri" if linear else "callback_url", "")
-        if q.get("code_challenge_method") != "S256" or not q.get("code_challenge") or not q.get("state") or linear and (
-                q.get("response_type") != "code" or back not in self.clients.get(q.get("client_id"), ())):
+        back = q.get("redirect_uri", "")
+        if (q.get("code_challenge_method"), q.get("response_type")) != ("S256", "code") or not q.get("code_challenge") or not q.get("state") \
+                or back not in self.clients.get(q.get("client_id"), ()):
             return None
-        if q.get("person") == "no":  # OpenRouter's no carries no state
-            answer = {"error": "access_denied", **({"state": q["state"]} if linear else {})}
+        if q.get("person") == "no":
+            answer = {"error": "access_denied", "state": q["state"]}
         else:
             code = secrets.token_hex(16)
-            self.codes[code] = {**q, "back": back}
-            answer = {"code": code, "state": q["state"], **({"iss": self.metadata["issuer"]} if linear else {})}
+            self.codes[code] = q
+            answer = {"code": code, "state": q["state"], "iss": self.metadata["issuer"]}
         return back + "?" + urllib.parse.urlencode(answer)
 
     def answer(self, name, sent, auth):
@@ -57,7 +55,7 @@ class Kit:
             return 201, {**sent, "client_id": client}
         if name == "token":
             page = self.spend(sent, sent.get("code_verifier"))
-            ok = page and (page["client_id"], page["back"]) == (sent.get("client_id"), sent.get("redirect_uri"))
+            ok = page and (page["client_id"], page["redirect_uri"]) == (sent.get("client_id"), sent.get("redirect_uri"))
             return self.tokens() if ok else (400, {"error": "invalid_grant"})
         if name == "refresh":
             if self.refresh_answer:
@@ -69,9 +67,6 @@ class Kit:
         if name == "revoke":
             self.live.discard("Bearer " + sent.get("token", "")); self.refreshes.discard(sent.get("token"))
             return 200, {}
-        if name == "keys":
-            ok = sent.get("code_challenge_method") == "S256" and self.spend(sent, sent.get("code_verifier"))
-            return (200, {"key": "sk-or-" + secrets.token_hex(16), "user_id": "u"}) if ok else (403, {"error": {"code": 403}})
         if name == "graphql":
             if self.refuse_viewer or auth not in self.live:
                 return 401, {"errors": [{"message": "no", "extensions": {"code": "AUTHENTICATION_ERROR"}}]}
@@ -100,10 +95,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path, _, query = self.path.partition("?")
         q, kit = dict(urllib.parse.parse_qsl(query)), self.kit
-        name = {"/authorize": "authorize", "/auth": "auth"}.get(path, "metadata")
+        name = "authorize" if path == "/authorize" else "metadata"
         with kit.lock:
             kit.seen.append((name, q))
-            to = kit.page(name, q) if name != "metadata" else None
+            to = kit.page(q) if name != "metadata" else None
         if to:
             return self.reply(302, {}, [("Location", to)])
         out = {"/.well-known/oauth-protected-resource/mcp": {"resource": kit.url + "/mcp", "authorization_servers": [kit.url]},
@@ -113,7 +108,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         raw, kit = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode(), self.kit
         sent = json.loads(raw) if self.headers.get_content_type() == "application/json" else dict(urllib.parse.parse_qsl(raw))
-        name = {"/api/v1/auth/keys": "keys"}.get(self.path, self.path.strip("/"))
+        name = self.path.strip("/")
         name = "refresh" if name == "token" and sent.get("grant_type") == "refresh_token" else name
         with kit.lock:
             kit.seen.append((name, sent))
@@ -129,7 +124,7 @@ class Browser:
 
     def __call__(self, url):
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
-        self.back = urllib.parse.urlsplit(q.get("redirect_uri") or q["callback_url"])
+        self.back = urllib.parse.urlsplit(q["redirect_uri"])
         self.thread = threading.Thread(target=self.visit, args=(url, q["state"]), daemon=True)
         self.thread.start()
 
@@ -139,7 +134,7 @@ class Browser:
         with socket.create_connection((self.back.hostname, self.back.port)):  # browsers open idle connections first
             if self.does == "strays":
                 good = f"code=x&state={state}"
-                for method, target, host in (("GET", "/callback?code=x&state=wrong", None), ("GET", "/callback?code=x", None), ("GET", "/callback?error=no&state=", None),
+                for method, target, host in (("GET", "/callback?code=x&state=wrong", None), ("GET", "/callback?code=x", None), ("GET", "/callback?error=no", None),
                                              ("GET", "/callback?" + good, "evil.example"), ("GET", "/other?" + good, None), ("POST", "/callback?" + good, None)):
                     self.ask(method, target, host)
             opener = urllib.request.build_opener(_Stop)

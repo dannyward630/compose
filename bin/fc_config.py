@@ -1,7 +1,7 @@
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import json, os, re, sys
 from pathlib import Path
-import fc_accessfile, fc_auth, fc_core, fc_harness, fc_signin, fc_signlinear, fc_signrouter
+import fc_accessfile, fc_auth, fc_core, fc_harness, fc_signlinear
 
 
 # ---------- global config and workspaces ----------
@@ -515,6 +515,7 @@ def read_key(name, kind="OpenRouter"):
     import getpass
     return getpass.getpass(f"{kind} API key for {name} (empty to set later): ").strip()
 
+@fc_auth.busy_exits()
 def cmd_workspace(a):
     """`workspace` lists, `workspace <name>` switches, `workspace add|key|remove|connect|disconnect <name>` manages. `default` always exists:
     it is the config's top level, with no overrides."""
@@ -528,15 +529,15 @@ def cmd_workspace(a):
     if name and name != "default" and action != "add" and name not in spaces:
         sys.exit(f"no workspace {name!r}; have: {', '.join(['default', *spaces])}. Create it: compose workspace add {name}")
     if action in ("connect", "disconnect"):  # never writes config.json: minutes pass at the browser, and `cfg` would undo another command's change
-        if getattr(a, "provider", None):
-            sys.exit("only OpenRouter and Linear are connected in the browser; a provider takes a key: compose workspace key")
-        return fc_signin.command(getattr(fc_signlinear if getattr(a, "linear", False) else fc_signrouter, action), AUTH_PATH, name)
+        return fc_signlinear.command(action, AUTH_PATH, name, getattr(a, "linear", False), getattr(a, "provider", None))
     if action == "add":
         if name == "default" or name in WORKSPACE_ACTIONS or name in spaces:
             sys.exit(f"workspace {name!r} already exists" if name in spaces or name == "default" else f"{name!r} is a reserved word")
         key = read_key(name)
         spaces[name] = {}
-        fc_auth.set_key(AUTH_PATH, name, "openrouter", key)  # empty fails loudly on use instead of billing another account
+        with fc_auth.change(AUTH_PATH) as auth:
+            auth.get("oauth", {}).pop(name, None)  # an older compose removes a workspace without it
+            fc_auth.put_key(auth, name, "openrouter", key)  # empty fails loudly on use instead of billing another account
         print(f"added {name}" + ("" if key else f"; no key yet: pbpaste | compose workspace key {name}"))
     elif action == "key" and getattr(a, "provider", None):
         prov = a.provider

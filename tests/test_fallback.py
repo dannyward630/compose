@@ -656,18 +656,34 @@ class Workspaces(unittest.TestCase):
         ws("personal")  # no auth.json entry of its own
         self.same((fc.fc_config.apply_config(), *self.keys()), ("personal", "sk-or-test-d0d0", "lin-test-def", "sk-or-test-d0d0", "sk-or-test-d0d0"))
 
-    def test_connect_leaves_the_config_alone_and_remove_forgets_the_sign_in(self):
-        fc_signlinear, before = fc.fc_config.fc_signlinear, self.path.read_bytes()
-        with mock.patch.object(fc_signlinear, "connect") as connect:
+    def test_connect_ends_in_one_sentence_and_leaves_the_config_alone(self):
+        signin, before = fc.fc_config.fc_signlinear, self.path.read_bytes()
+        with mock.patch.object(signin, "connect") as connect:
             self.assertEqual(ws("connect", "personal", linear=True), "")  # no listing after the service's own line
             connect.assert_called_once_with(self.auth, "personal")
-            connect.side_effect = fc.fc_config.fc_signin.NotConnected("One sentence.")
-            with self.assertRaisesRegex(SystemExit, "^One sentence.$"):
+            for error, said in ((signin.fc_signin.NotConnected("One sentence."), "^One sentence.$"), (PermissionError(13, "raw"), "^Compose could not read or change its saved keys: [^\\[]*$")):
+                connect.side_effect = error
+                with self.assertRaisesRegex(SystemExit, said):
+                    ws("connect", "personal", linear=True)
+            connect.reset_mock()
+            with self.assertRaisesRegex(SystemExit, "OpenRouter takes a key.*workspace key personal$"):
+                ws("connect", "personal")
+            self.auth.write_text("{damaged")
+            with self.assertRaisesRegex(SystemExit, "not damaged"):
                 ws("connect", "personal", linear=True)
+            connect.assert_not_called()  # found before any page opens
         self.assertEqual(self.path.read_bytes(), before)
-        self.auth.write_text(json.dumps({"oauth": {"personal": {"linear": {"access": "t"}}, "work": {}}}))
+
+    def test_adding_and_removing_a_workspace_forget_its_sign_in_and_a_held_lock_is_one_sentence(self):
+        self.auth.write_text(json.dumps({"oauth": {"client-x": {"linear": {"access": "t"}}, "personal": {"linear": {"access": "t"}}, "work": {}}}))
+        ws("add", "client-x", stdin="sk-or-test-c1c1")
         ws("remove", "personal")
-        self.assertEqual(json.loads(self.auth.read_text()), {"oauth": {"work": {}}})
+        self.assertEqual(json.loads(self.auth.read_text())["oauth"], {"work": {}})
+        fc_auth = fc.fc_config.fc_auth
+        with mock.patch.object(fc_auth, "change", side_effect=fc_auth.Busy("Busy.")):
+            for args in (("add", "y"), ("key", "work"), ("remove", "work"), ("disconnect", "work")):
+                with self.subTest(args=args), self.assertRaisesRegex(SystemExit, "^Busy.$"):
+                    ws(*args, stdin="sk-or-test-1111")
 
     def test_old_keys_move_first_one_stderr_line_each_and_stdout_stays_clean(self):
         fc_auth = fc.fc_config.fc_auth  # the module apply_config calls, also after another test file reloaded bin/

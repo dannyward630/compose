@@ -57,10 +57,10 @@ class AuthStore(unittest.TestCase):
             "typesafe": "ts-test"})
 
     def test_a_key_replaces_the_sign_in_of_its_slot_alone(self):
-        fc_auth.write_auth(self.path, {"oauth": {"default": {"linear": {"access": "t"}, "openrouter": {"key_sha256": "h"}}, "acme": {"linear": {"access": "u"}}}})
+        fc_auth.write_auth(self.path, {"oauth": {"default": {"linear": {"access": "t"}}, "acme": {"linear": {"access": "u"}}}})
         fc_auth.set_key(self.path, "default", "linear", "lin-test")
         self.assertEqual(json.loads(self.path.read_text()), {"workspaces": {"default": {"linear": "lin-test"}},
-                                                             "oauth": {"default": {"openrouter": {"key_sha256": "h"}}, "acme": {"linear": {"access": "u"}}}})
+                                                             "oauth": {"default": {}, "acme": {"linear": {"access": "u"}}}})
 
     def test_changes_at_once_lose_no_write(self):
         def work(n):
@@ -79,18 +79,23 @@ class AuthStore(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 fc_auth.set_key(self.path, "default", "linear", "lin-test")
         self.assertFalse(self.path.exists())
+        self.assertEqual((mode(self.path.with_name("auth.json.lock")), mode(self.path.parent)), (0o600, 0o700))
+
+    def test_the_same_key_again_tightens_a_loosened_file(self):
+        fc_auth.set_key(self.path, "default", "linear", "lin-test")
+        os.chmod(self.path, 0o644)
+        fc_auth.set_key(self.path, "default", "linear", "lin-test")
+        self.assertEqual(mode(self.path), 0o600)
 
     def test_held_takes_the_workspace_s_own_first_and_a_key_before_a_sign_in(self):
-        lost, link, key = {"client_id": "c", "lost_at": 5}, {"access": "t"}, {"linear": "lin-d", "openrouter": "sk-d"}
+        lost, link, key = {"client_id": "c", "lost_at": 5}, {"access": "t"}, {"linear": "lin-d"}
         for spaces, oauth, kind, want in (
                 ({"default": key}, {}, "linear", ("key", "default", "lin-d")),
                 ({"default": key}, {"acme": {"linear": lost}}, "linear", ("link", "acme", lost)),  # never the default's Linear instead
                 ({"default": key}, {"acme": {"linear": {"client_id": "c"}}}, "linear", ("key", "default", "lin-d")),
                 ({"acme": {"linear": "lin-a"}}, {"acme": {"linear": link}}, "linear", ("key", "acme", "lin-a")),
                 ({}, {"default": {"linear": link}}, "linear", ("link", "default", link)),
-                ({"default": key}, {"default": {"openrouter": {"key_sha256": fc_auth.key_sha256("sk-d")}}}, "openrouter", ("link", "default", "sk-d")),
-                ({"default": key}, {"default": {"openrouter": {"key_sha256": "older"}}}, "openrouter", ("key", "default", "sk-d")),
-                ({}, {"acme": {"openrouter": {"key_sha256": "older"}}}, "openrouter", None)):
+                ({}, {"acme": {"linear": {"client_id": "c"}}}, "linear", None)):
             with self.subTest(kind=kind, want=want):
                 self.assertEqual(fc_auth.held({"workspaces": spaces, "oauth": oauth}, "acme", kind), want)
 
@@ -199,6 +204,15 @@ class KeyClash(unittest.TestCase):
         self.assertEqual(self.move({"linear_api_key": "lin-old"}, "", auth), [])
         self.assertEqual(json.loads(self.auth.read_text()), auth)
         self.assertEqual(fc_auth.old_keys(self.cfg, self.env), [("linear_api_key", self.cfg)])
+
+    def test_a_sign_in_saved_just_before_the_lock_is_kept(self):
+        auth, change = {"oauth": {"default": {"linear": {"access": "t"}}}}, fc_auth.change
+        def after_another(path):
+            fc_auth.write_auth(path, auth)
+            return change(path)
+        with mock.patch.object(fc_auth, "change", after_another):
+            self.assertEqual(self.move({"linear_api_key": "lin-old"}, ""), [])
+        self.assertEqual((json.loads(self.auth.read_text()), json.loads(self.cfg.read_text())), (auth, {"linear_api_key": "lin-old"}))
 
     def test_equal_keys_in_both_places_are_both_removed(self):
         lines = self.move({"openrouter_api_key": "sk-or-same"}, "TEXT_MODEL_API_KEY=sk-or-same\nTAIL=1\n")

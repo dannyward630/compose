@@ -15,6 +15,9 @@ compose workspace personal                # switch; run and verify print `worksp
 pbpaste | compose workspace add client-x  # create one with the key on the clipboard
 pbpaste | compose workspace key client-x  # set or rotate its key; add --linear for its Linear key
 pbpaste | compose workspace key client-x --provider lmstudio  # the key of a local provider, see Local models
+compose workspace connect client-x --linear     # sign in to Linear in the browser, instead of a key
+compose workspace disconnect client-x --linear  # end that sign-in, or remove the Linear key
+compose workspace disconnect client-x           # remove its OpenRouter key
 compose workspace remove client-x         # delete; removing the active one switches to default
 ```
 
@@ -25,6 +28,8 @@ Type `! pbpaste | compose workspace key <name>` instead.
 - Keys come from piped stdin or a hidden prompt, and never from an argument.
   They are stored in `~/.compose/auth.json`, not in the config.
 - A workspace added without a key stops every command while it is active, so nothing bills another account.
+- `disconnect` acts only on what the named workspace itself holds.
+  Without a key of its own, the workspace uses `default`'s from then on, and the command says so.
 - Names are letters, digits, `-`, and `_`.
   The names `add`, `key`, `remove`, `connect`, `disconnect`, and `default` are reserved.
 

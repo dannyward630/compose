@@ -1,8 +1,9 @@
 """Signing in to a service in the person's browser: the page is opened, its answer comes back to a listener on this Mac (PKCE, state),
 and the caller's `finish` exchanges and stores it. Nothing of a request or a reply is logged or put in an error, beyond an HTTP
 status and an `error` word."""
-import base64, hashlib, http.client, http.server, ipaddress, json, re, secrets, socket, subprocess, sys, threading
+import base64, hashlib, http.client, http.server, ipaddress, json, re, secrets, socket, subprocess, threading
 import urllib.error, urllib.parse, urllib.request
+import fc_auth
 
 PORT = 28417  # OpenBot's: a service that registers the return address finds the same one next time
 BODY_LIMIT = 1024 * 1024
@@ -13,12 +14,18 @@ class NotConnected(RuntimeError):
     """The sign-in did not happen; the text is one plain sentence, fit to show a person."""
 
 
-def command(do, path, workspace):
-    """Run a service's connect or disconnect as a command: what went wrong is the last line on stderr, with exit 1."""
-    try:
-        do(path, workspace)
-    except (NotConnected, OSError) as e:
-        sys.exit(str(e))
+def remove_key(path, workspace, kind, service):
+    """Remove the pasted key `workspace` itself holds from the auth.json at `path`, and print one line. NotConnected, with nothing
+    changed, when it holds none."""
+    with fc_auth.change(path) as auth:
+        own = auth.get("workspaces", {}).get(workspace, {})
+        if not own.get(kind):
+            if own.get(kind) is None and fc_auth.held(auth, workspace, kind):  # an empty key of its own keeps the default's out
+                raise NotConnected(f"Workspace {workspace} has no {service} key of its own and uses the default workspace's, so nothing was changed.")
+            raise NotConnected(f"Workspace {workspace} has no {service} key, so nothing was changed.")
+        del own[kind]
+        left = fc_auth.held(auth, workspace, kind)
+    print(f"Removed the {service} key of workspace {workspace}." + (f" It uses the default workspace's {service} connection from now on." if left and left[1] != workspace else ""))
 
 def plain(text):
     """A name from a reply as it may be printed: no control or invisible characters, 80 characters at most."""
@@ -51,7 +58,7 @@ class _Turn:
         """Whether `query` is the answer waited for; only the first one is."""
         state = query.get("state")
         mine = state is not None and secrets.compare_digest(state.encode(), self.state.encode())
-        if not (mine and (query.get("code") or query.get("error")) or state is None and query.get("error")):  # OpenRouter's no has no state
+        if not (mine and (query.get("code") or query.get("error"))):
             return False
         with self.lock:
             if self.query is not None:
@@ -62,6 +69,8 @@ class _Turn:
 
 
 class _Page(http.server.BaseHTTPRequestHandler):
+    timeout = 10  # seconds a connection may say nothing; the wait for `finish` is no read, so it is not cut off
+
     def log_message(self, *args):
         pass  # a request holds the code
 
@@ -101,35 +110,26 @@ class _Listener(http.server.ThreadingHTTPServer):
         pass  # a browser that hung up; the default prints a traceback
 
 
-class _Listener6(_Listener):
-    address_family = socket.AF_INET6
-
-
 def _listen(turn):
-    """The listeners of one port: 127.0.0.1, and ::1 when it can be had, since a browser may try it first for `localhost`."""
+    """The listener at PORT, else at a free port, already answering."""
     try:
-        servers = [_Listener(("127.0.0.1", PORT), _Page)]
+        server = _Listener(("127.0.0.1", PORT), _Page)
     except OSError:
-        servers = [_Listener(("127.0.0.1", 0), _Page)]
-    try:
-        servers.append(_Listener6(("::1", servers[0].server_address[1]), _Page))
-    except OSError:
-        pass
-    for s in servers:
-        s.turn = turn
-        threading.Thread(target=s.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
-    return servers
+        server = _Listener(("127.0.0.1", 0), _Page)
+    server.turn = turn
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+    return server
 
-def sign_in(service, address, finish, host="127.0.0.1", seconds=600):
+def sign_in(service, address, finish, seconds=600):
     """What `finish(code, verifier, redirect_uri, query)` returns, called here once the person said yes at the page that
     `address(redirect_uri, state, challenge)` names. `finish` exchanges and stores; the browser's page waits for it and says how it
     went. `query` is the whole answer, as a dict. NotConnected when it was not allowed or not answered in time."""
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     turn = _Turn(state)
-    servers = _listen(turn)
+    server = _listen(turn)
     try:
-        redirect_uri = f"http://{host}:{servers[0].server_address[1]}/callback"
+        redirect_uri = f"http://127.0.0.1:{server.server_address[1]}/callback"
         open_page(address(redirect_uri, state, challenge))
         if not turn.came.wait(seconds):
             raise NotConnected(f"Nobody finished the sign-in to {service} in time, so nothing was changed.")
@@ -143,9 +143,8 @@ def sign_in(service, address, finish, host="127.0.0.1", seconds=600):
         turn.ended.set()
         if turn.query is not None:
             turn.answered.wait(1)  # the process may end right after this: the browser gets its page first
-        for s in servers:
-            s.shutdown()
-            s.server_close()
+        server.shutdown()
+        server.server_close()
 
 
 # ---------- requests to a service ----------
@@ -160,9 +159,13 @@ def _allowed(url):
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         return False
-    if "https" in urllib.request.getproxies() and not urllib.request.proxy_bypass(parts.netloc):
-        return True  # the proxy looks the name up, this Mac may not be able to
-    found = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
+    proxied = "https" in urllib.request.getproxies() and not urllib.request.proxy_bypass(parts.netloc)
+    try:
+        # shortcut: the connection looks the name up again, so an answer that changes in between is not seen; connect to the address checked here when that matters
+        found = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST if proxied else 0)
+    except socket.gaierror:  # behind a proxy: a name, not an address, and the proxy's to look up, since this Mac may not be able to
+        name = parts.hostname.rstrip(".")
+        return proxied and name != "localhost" and not name.endswith(".localhost")
     return bool(found) and all(ipaddress.ip_address(f[4][0]).is_global for f in found)
 
 def _ask(url, data, headers, seconds):
@@ -181,7 +184,7 @@ def _ask(url, data, headers, seconds):
         return None, {}
     try:
         out = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested without end
         out = None
     return status, out if isinstance(out, dict) else {}
 
