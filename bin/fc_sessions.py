@@ -142,20 +142,20 @@ def _first_user(path):
     if str(path) in _firsts:
         return _firsts[str(path)]
     try:
-        with open(path) as f:
+        with open(path, errors="replace") as f:  # a bad byte costs its line, not the log
             for line in f:
                 try:
                     obj = json.loads(line)
                 except ValueError:
                     continue
-                if obj.get("type") == "user":
+                if isinstance(obj, dict) and obj.get("type") == "user":
                     msg = obj.get("message")
                     content = msg.get("content") if isinstance(msg, dict) else None
                     if isinstance(content, list):  # its text alone: a pasted image is not kept for the life of the process
                         content = " ".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
                     first = _firsts[str(path)] = (obj.get("timestamp"), content if isinstance(content, str) else "")
                     return first
-    except (OSError, UnicodeError, AttributeError):  # a damaged log names no brief, and costs no other teammate theirs
+    except OSError:
         pass
     return None
 

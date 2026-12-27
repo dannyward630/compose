@@ -92,7 +92,7 @@ def _piece(slug, proj, lines, day):
         began = row["started_at"][:10] == day
         if row["used"] is not None:
             add_used(kind(row), row["used"])
-        elif began or row["logged"]:  # started today with no log, or a log that cannot be counted
+        if row["used"] is None and row["logged"] or began and row["input"] is None:  # a log that cannot be counted, or none of today's own
             used["uncounted"] += 1
         for spend, tokens in ((total, row), (today, row["day"])):
             dollars = None if not tokens or tokens["input"] is None else fc_cost.priced({**row, **tokens})

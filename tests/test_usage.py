@@ -134,10 +134,11 @@ class Usage(unittest.TestCase):
         self.lines = [line("a", "run-start"), line("a", "task", cost=4e-6, reference_cost=8e-6), line("a", "run-end", cost=8e-6, reference_cost=8e-6),
                       line("a", "verify-end", reference_cost=2e-5), line("a", "task", BEFORE, cost=1)]
         self.mates["a"] = [mate("orchestrator", BEFORE, tokens(9), used=100, model="unpriced"), mate("builder", NOON, None),
-                           mate("tests-1", BEFORE, None), mate("planner", BEFORE, tokens(9)), mate("designer", NOON, tokens(9), used=0)]
+                           mate("tests-1", BEFORE, None), mate("planner", BEFORE, tokens(9)), mate("designer", NOON, tokens(9), used=0),
+                           mate("fix-2", NOON, None, used=7)]  # its own log is gone, an earlier one of its name is not
         a = self.work()["a"]
-        self.assertEqual(a["used"], {"today": 109, "uncounted": 2, "kinds": [
-            {"kind": "lead", "used": 100}, {"kind": "build", "used": 4}, {"kind": "verify", "used": 5}]})
+        self.assertEqual(a["used"], {"today": 116, "uncounted": 3, "kinds": [
+            {"kind": "lead", "used": 100}, {"kind": "build", "used": 11}, {"kind": "verify", "used": 5}]})
         self.lines, self.mates["a"] = [], [mate("builder", NOON, None)]
         self.assertEqual(self.work()["a"]["used"], {"today": 0, "uncounted": 1, "kinds": []})
 
@@ -170,10 +171,13 @@ class Usage(unittest.TestCase):
         self.project("p")
         self.crew("lead", ("claude-opus-9-9", {"input_tokens": 10}))
         self.crew("old", ("claude-opus-9-9", {"input_tokens": "many"}), started=BEFORE)
-        (fc_cost.fc_sessions.log_dir("/w") / "junk.jsonl").write_bytes(b"\xff\n")  # not text at all
+        self.crew("bent", ("claude-opus-9-9", {"input_tokens": 5}))
+        bent = fc_cost.fc_sessions.log_dir("/w") / "bent-0.jsonl"
+        first, rest = bent.read_bytes().split(b"\n", 1)
+        bent.write_bytes(b"\n".join((b"[1]", first, b"\xff", rest)))  # a line that is no object, then one that is no text
         with mock.patch.object(fc_cost, "rows", ROWS):
             used = self.work()["p"]["used"]
-        self.assertEqual((used["today"], used["uncounted"]), (10, 1))
+        self.assertEqual((used["today"], used["uncounted"]), (15, 1))
         self.assertRaises(TypeError, ROWS, self.repo / "p")  # without a day nothing changes
 
     def test_a_manager_is_counted_by_the_id_of_its_claude_conversation(self):
