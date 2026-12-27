@@ -41,9 +41,11 @@ def crew_settings(role, cwd):
                        "enabledPlugins": {k: False for k in enabled if not k.startswith("compose@") and not (keep and k.startswith("figma@"))},
                        **({"deniedMcpServers": [{"serverName": s} for s in deny]} if deny else {})})
 
-def start_refusal(role, cwd):
-    """Why a Claude teammate in `cwd` must not start, or None: its folder is not trusted, or it is a Figma writer with no Figma write tool to get (#493)."""
-    return untrusted(cwd) if claude_trusted(cwd) is False else fc_figmaauth.check(role, cwd)[1]
+def start_refusal(role, cwd, added=None):
+    """Why a Claude teammate in `cwd` must not start, or None: its folder or `added` (the repo it gets by --add-dir, which Claude Code
+    asks about too) is not trusted, or it is a Figma writer with no Figma write tool to get (#493)."""
+    folder = next((p for p in (cwd, added) if p and claude_trusted(p) is False), None)
+    return untrusted(folder) if folder else fc_figmaauth.check(role, cwd)[1]
 
 def spill_settings(argv, path):
     """`argv` of a Claude teammate with its `--settings` JSON and its `--disallowedTools` patterns moved into the file `path`, so the

@@ -727,8 +727,8 @@ class ToolBug(unittest.TestCase):
         self.assertEqual(len(fc.fc_watch.watch_filter(ev, "shop", ["shop-orchestrator"])), 1)  # the engineering manager wakes on a teammate's tool-bug too
         self.assertEqual(len(fc.fc_watch.watch_filter(ev, "shop", [])), 1)  # and the team lead sees it
 
-    def start_on_repo(self, repo, cwd=None):
-        """crew start --repo with herdr faked; (herdr calls, the exit message or None). Claude Code trusts only the project worktree."""
+    def start_on_repo(self, repo, cwd=None, trusted=()):
+        """crew start --repo with herdr faked; (herdr calls, the exit message or None). Claude Code trusts the project worktree and `trusted`."""
         calls = []
         def herdr(*args, **kw):
             calls.append(args)
@@ -742,20 +742,19 @@ class ToolBug(unittest.TestCase):
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
                 mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), \
                 mock.patch.object(fc.fc_crew.fc_crewpick, "crew_pick_full", return_value=("claude", None, "test", [])), \
-                mock.patch.object(fc.fc_claude, "claude_trusted", lambda p: Path(p).resolve() == wt), mock.patch("builtins.print"):
+                mock.patch.object(fc.fc_claude, "claude_trusted", lambda p: Path(p).resolve() in (wt, *trusted)), mock.patch("builtins.print"):
             try:
                 fc.fc_crew.cmd_crew(a)
             except SystemExit as e:
                 return calls, str(e.code)
         return calls, None
 
-    def test_repo_starts_the_session_in_the_trusted_project_worktree_and_reaches_an_untrusted_repo_by_add_dir(self):
-        """A session started in a folder Claude Code never trusted waits at the trust prompt (the CLI's own checkout,
-        ~/.compose/src, usually is one), so --work-repo puts only the work there: the toolsmith's worktree of that repo."""
+    def test_repo_starts_the_session_in_the_project_worktree_and_reaches_the_repo_by_add_dir(self):
+        """--work-repo puts only the work in the repo: the toolsmith's worktree of it."""
         repo = Path(tempfile.mkdtemp()).resolve()
         work = repo / ".claude" / "worktrees" / "shop-toolsmith-1"
         with mock.patch.object(fc.fc_worktree, "common_dir", return_value=repo / ".git"), mock.patch.object(fc.fc_worktree, "repo_worktree", return_value=(work, "shop-toolsmith-1")):
-            calls, failed = self.start_on_repo(repo)
+            calls, failed = self.start_on_repo(repo, trusted=(repo,))
         self.assertIsNone(failed)
         wt, rec = fc.fc_herdr.project_worktree(self.proj), fc.fc_crew.crew_record(self.proj, "shop-toolsmith")
         tab = next(c for c in calls if c[:2] == ("tab", "create"))
@@ -768,6 +767,14 @@ class ToolBug(unittest.TestCase):
         self.assertIn(f"Your session runs in the project worktree {wt}", brief)
         self.assertIn(f"own worktree {work} of {repo}, on branch {rec['branch']}", brief)
         self.assertIn(f"git -C {work}", brief)
+
+    def test_an_untrusted_work_repo_is_refused_before_anything_is_made(self):  # Claude Code asks its trust question for an --add-dir folder too
+        repo = Path(tempfile.mkdtemp()).resolve()
+        with mock.patch.object(fc.fc_worktree, "common_dir", return_value=repo / ".git"), mock.patch.object(fc.fc_worktree, "repo_worktree") as made:
+            calls, failed = self.start_on_repo(repo / "src")
+        self.assertEqual(failed, fc.fc_claude.untrusted(repo))
+        made.assert_not_called()
+        self.assertNotIn(("tab", "create"), [c[:2] for c in calls])
 
     def test_a_repo_that_is_not_a_folder_exits_naming_it_instead_of_a_traceback(self):
         """#625: `crew start ... --repo ../wt` from a folder where ../wt is not there died in git's cwd with FileNotFoundError."""
