@@ -26,7 +26,7 @@ Type `! pbpaste | compose workspace key <name>` instead.
   They are stored in `~/.compose/auth.json`, not in the config.
 - A workspace added without a key stops every command while it is active, so nothing bills another account.
 - Names are letters, digits, `-`, and `_`.
-  The names `add`, `key`, `remove`, and `default` are reserved.
+  The names `add`, `key`, `remove`, `connect`, `disconnect`, and `default` are reserved.
 
 ## Keys
 

@@ -1,7 +1,7 @@
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import json, os, re, sys
 from pathlib import Path
-import fc_accessfile, fc_auth, fc_core, fc_harness
+import fc_accessfile, fc_auth, fc_core, fc_harness, fc_signin, fc_signlinear, fc_signrouter
 
 
 # ---------- global config and workspaces ----------
@@ -505,7 +505,7 @@ def provider_env(name) -> str:
     """The env var apply_config exports provider `name`'s auth.json key as."""
     return re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_API_KEY"
 
-WORKSPACE_ACTIONS = ("add", "key", "remove")
+WORKSPACE_ACTIONS = ("add", "key", "remove", "connect", "disconnect")
 
 def read_key(name, kind="OpenRouter"):
     """The key from piped stdin (`pbpaste | compose workspace key personal`) or a hidden prompt; never an argument,
@@ -516,7 +516,7 @@ def read_key(name, kind="OpenRouter"):
     return getpass.getpass(f"{kind} API key for {name} (empty to set later): ").strip()
 
 def cmd_workspace(a):
-    """`workspace` lists, `workspace <name>` switches, `workspace add|key|remove <name>` manages. `default` always exists:
+    """`workspace` lists, `workspace <name>` switches, `workspace add|key|remove|connect|disconnect <name>` manages. `default` always exists:
     it is the config's top level, with no overrides."""
     cfg = read_config()
     spaces = cfg.setdefault("workspaces", {})
@@ -527,6 +527,10 @@ def cmd_workspace(a):
         sys.exit(f"workspace names are letters, digits, - and _: {name!r}")
     if name and name != "default" and action != "add" and name not in spaces:
         sys.exit(f"no workspace {name!r}; have: {', '.join(['default', *spaces])}. Create it: compose workspace add {name}")
+    if action in ("connect", "disconnect"):  # never writes config.json: minutes pass at the browser, and `cfg` would undo another command's change
+        if getattr(a, "provider", None):
+            sys.exit("only OpenRouter and Linear are connected in the browser; a provider takes a key: compose workspace key")
+        return fc_signin.command(getattr(fc_signlinear if getattr(a, "linear", False) else fc_signrouter, action), AUTH_PATH, name)
     if action == "add":
         if name == "default" or name in WORKSPACE_ACTIONS or name in spaces:
             sys.exit(f"workspace {name!r} already exists" if name in spaces or name == "default" else f"{name!r} is a reserved word")
@@ -554,9 +558,9 @@ def cmd_workspace(a):
         if name == "default":
             sys.exit("default always exists; clear its key in the config's top level instead")
         del spaces[name]
-        auth = fc_auth.read_auth(AUTH_PATH)
-        auth.get("workspaces", {}).pop(name, None)
-        fc_auth.write_auth(AUTH_PATH, auth)
+        with fc_auth.change(AUTH_PATH) as auth:
+            for part in ("workspaces", "oauth"):
+                auth.get(part, {}).pop(name, None)
         if cfg.get("workspace") == name:
             cfg["workspace"] = "default"
             print(f"removed the active workspace {name}; now on default")

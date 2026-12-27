@@ -10,6 +10,9 @@ fc_prompt
 fc_proc
 fc_started
 fc_auth
+fc_signin
+fc_signlinear
+fc_signrouter
 fc_config
 fc_where
 fc_pace

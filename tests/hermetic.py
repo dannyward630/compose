@@ -9,7 +9,8 @@ a port the call names, from the machine's socket table (netstat), so it never wa
 the test that ran any other call, naming it. Compose has no end-to-end tests: the fake git answers only its version and fails the test
 that ran any other call, so a test mocks the function that asks git instead of building a repository.
 And no test ends a process: a signal sent from a test process, by the test or by the code it calls, is refused and fails the test (see _no_signal).
-Nor does a test process reach the network: a connection that leaves this machine is refused (see _no_network)."""
+Nor does a test process reach the network: a connection that leaves this machine is refused (see _no_network).
+Nor does it open an application or a page on the user's screen: `open` is refused (see _no_open)."""
 import atexit, hashlib, json, os, pwd, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
@@ -50,7 +51,14 @@ def _no_network(event, args):
         raise AssertionError(f"this test tried to reach the network ({host}): stand in for the call that does (tests/hermetic.py)")
 
 
+def _no_open(event, args):
+    """Refuse macOS's `open`, by any path to it: it would put a page or an application in front of the user."""
+    if event == "subprocess.Popen" and os.path.basename(os.fsdecode(args[0])) == "open":
+        raise AssertionError("this test tried to open something on the user's screen: stand in for the call that does (tests/hermetic.py)")
+
+
 sys.addaudithook(_no_network)
+sys.addaudithook(_no_open)
 
 REAL = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".compose"  # the account's home, whatever HOME says
 GUARDED = ("config.json", "auth.json", ".env", "openrouter.key")

@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import json, os, stat, sys, tempfile, unittest
+import fcntl, json, os, stat, sys, tempfile, threading, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -55,6 +55,44 @@ class AuthStore(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text()), {
             "workspaces": {"default": {"openrouter": "sk-or-new", "linear": "lin-test"}, "acme": {"openrouter": "sk-or-acme"}},
             "typesafe": "ts-test"})
+
+    def test_a_key_replaces_the_sign_in_of_its_slot_alone(self):
+        fc_auth.write_auth(self.path, {"oauth": {"default": {"linear": {"access": "t"}, "openrouter": {"key_sha256": "h"}}, "acme": {"linear": {"access": "u"}}}})
+        fc_auth.set_key(self.path, "default", "linear", "lin-test")
+        self.assertEqual(json.loads(self.path.read_text()), {"workspaces": {"default": {"linear": "lin-test"}},
+                                                             "oauth": {"default": {"openrouter": {"key_sha256": "h"}}, "acme": {"linear": {"access": "u"}}}})
+
+    def test_changes_at_once_lose_no_write(self):
+        def work(n):
+            for i in range(5): fc_auth.set_key(self.path, f"w{n}-{i}", "linear", "lin-test")
+        threads = [threading.Thread(target=work, args=(n,)) for n in range(8)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        self.assertEqual(len(json.loads(self.path.read_text())["workspaces"]), 40)
+
+    def test_a_failed_change_and_a_held_lock_write_nothing(self):
+        with self.assertRaises(KeyError), fc_auth.change(self.path) as auth:
+            auth["x"] = 1
+            raise KeyError
+        with open(self.path.with_name("auth.json.lock"), "a") as f, mock.patch.object(fc_auth, "LOCK_SECONDS", 0.1):
+            fcntl.flock(f, fcntl.LOCK_EX)
+            with self.assertRaises(TimeoutError):
+                fc_auth.set_key(self.path, "default", "linear", "lin-test")
+        self.assertFalse(self.path.exists())
+
+    def test_held_takes_the_workspace_s_own_first_and_a_key_before_a_sign_in(self):
+        lost, link, key = {"client_id": "c", "lost_at": 5}, {"access": "t"}, {"linear": "lin-d", "openrouter": "sk-d"}
+        for spaces, oauth, kind, want in (
+                ({"default": key}, {}, "linear", ("key", "default", "lin-d")),
+                ({"default": key}, {"acme": {"linear": lost}}, "linear", ("link", "acme", lost)),  # never the default's Linear instead
+                ({"default": key}, {"acme": {"linear": {"client_id": "c"}}}, "linear", ("key", "default", "lin-d")),
+                ({"acme": {"linear": "lin-a"}}, {"acme": {"linear": link}}, "linear", ("key", "acme", "lin-a")),
+                ({}, {"default": {"linear": link}}, "linear", ("link", "default", link)),
+                ({"default": key}, {"default": {"openrouter": {"key_sha256": fc_auth.key_sha256("sk-d")}}}, "openrouter", ("link", "default", "sk-d")),
+                ({"default": key}, {"default": {"openrouter": {"key_sha256": "older"}}}, "openrouter", ("key", "default", "sk-d")),
+                ({}, {"acme": {"openrouter": {"key_sha256": "older"}}}, "openrouter", None)):
+            with self.subTest(kind=kind, want=want):
+                self.assertEqual(fc_auth.held({"workspaces": spaces, "oauth": oauth}, "acme", kind), want)
 
 
 class LoadEnv(unittest.TestCase):
@@ -155,6 +193,12 @@ class KeyClash(unittest.TestCase):
         self.assertEqual(json.loads(self.cfg.read_text())["workspaces"], {"work": {"linear_api_key": "lin-other"}})
         self.assertEqual(self.env.read_text(), "TYPESAFE_API_KEY=ts-other\n")
         self.assertEqual(fc_auth.old_keys(self.cfg, self.env), [("workspaces.work.linear_api_key", self.cfg)])  # an old TypeSafe key is not moved
+
+    def test_an_old_key_does_not_replace_a_sign_in(self):
+        auth = {"oauth": {"default": {"linear": {"client_id": "c", "lost_at": 5}}}}
+        self.assertEqual(self.move({"linear_api_key": "lin-old"}, "", auth), [])
+        self.assertEqual(json.loads(self.auth.read_text()), auth)
+        self.assertEqual(fc_auth.old_keys(self.cfg, self.env), [("linear_api_key", self.cfg)])
 
     def test_equal_keys_in_both_places_are_both_removed(self):
         lines = self.move({"openrouter_api_key": "sk-or-same"}, "TEXT_MODEL_API_KEY=sk-or-same\nTAIL=1\n")

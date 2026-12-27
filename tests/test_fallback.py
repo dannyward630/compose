@@ -656,6 +656,19 @@ class Workspaces(unittest.TestCase):
         ws("personal")  # no auth.json entry of its own
         self.same((fc.fc_config.apply_config(), *self.keys()), ("personal", "sk-or-test-d0d0", "lin-test-def", "sk-or-test-d0d0", "sk-or-test-d0d0"))
 
+    def test_connect_leaves_the_config_alone_and_remove_forgets_the_sign_in(self):
+        fc_signlinear, before = fc.fc_config.fc_signlinear, self.path.read_bytes()
+        with mock.patch.object(fc_signlinear, "connect") as connect:
+            self.assertEqual(ws("connect", "personal", linear=True), "")  # no listing after the service's own line
+            connect.assert_called_once_with(self.auth, "personal")
+            connect.side_effect = fc.fc_config.fc_signin.NotConnected("One sentence.")
+            with self.assertRaisesRegex(SystemExit, "^One sentence.$"):
+                ws("connect", "personal", linear=True)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.auth.write_text(json.dumps({"oauth": {"personal": {"linear": {"access": "t"}}, "work": {}}}))
+        ws("remove", "personal")
+        self.assertEqual(json.loads(self.auth.read_text()), {"oauth": {"work": {}}})
+
     def test_old_keys_move_first_one_stderr_line_each_and_stdout_stays_clean(self):
         fc_auth = fc.fc_config.fc_auth  # the module apply_config calls, also after another test file reloaded bin/
         def move(*paths):  # the move lands the old config.json key in auth.json
