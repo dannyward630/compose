@@ -11,7 +11,7 @@ import fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_usage  # noqa: E402
 
 DAY = time.strftime("%Y-%m-%d")
 NOON, BEFORE = DAY + " 12:00:00", "2020-01-01 12:00:00"
-ALL_PROJECTS = fc_core.all_projects  # the real one, which setUp stands in for
+ALL_PROJECTS, ROWS = fc_core.all_projects, fc_cost.rows  # the real ones, which setUp stands in for
 NOTHING = {"input": 0, "cache_created": 0, "cache_read": 0, "output": 0}
 
 
@@ -19,9 +19,15 @@ def tokens(n):
     return {**NOTHING, "input": n}
 
 
-def mate(role, started, sums, today=None, model="claude-x"):
+def mate(role, started, sums, today=None, model="claude-x", used=None):
     """A teammate row of fc_cost.rows: `sums` None for one with no session log."""
-    return {"name": role, "role": role, "model": model, "started_at": started, **(sums or dict.fromkeys(NOTHING)), "day": today}
+    return {"name": role, "role": role, "model": model, "started_at": started, **(sums or dict.fromkeys(NOTHING)), "day": today, "used": used}
+
+
+def said(model, **usage):
+    """One assistant line of a session log, written now."""
+    at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    return json.dumps({"type": "assistant", "timestamp": at, "message": {"id": str(usage), "model": model, "usage": usage}}) + "\n"
 
 
 def line(project, kind, at=NOON, **fields):
@@ -123,9 +129,54 @@ class Usage(unittest.TestCase):
             with self.subTest(role):
                 self.assertEqual(fc_usage.kind({"role": role}), kind)
 
-    def run_usage(self, as_json, limits):
-        with mock.patch.object(fc_limits, "read", limits), contextlib.redirect_stdout(io.StringIO()) as out:
-            fc_usage.cmd_usage(SimpleNamespace(json=as_json))
+    def test_used_adds_a_teammate_a_task_and_a_runs_own_calls_of_today(self):
+        self.project("a")
+        self.lines = [line("a", "run-start"), line("a", "task", cost=4e-6, reference_cost=8e-6), line("a", "run-end", cost=8e-6, reference_cost=8e-6),
+                      line("a", "verify-end", reference_cost=2e-5), line("a", "task", BEFORE, cost=1)]
+        self.mates["a"] = [mate("orchestrator", BEFORE, tokens(9), used=100, model="unpriced"), mate("builder", NOON, None),
+                           mate("tests-1", BEFORE, None), mate("planner", BEFORE, tokens(9)), mate("designer", NOON, tokens(9), used=0)]
+        a = self.work()["a"]
+        self.assertEqual(a["used"], {"today": 109, "uncounted": 2, "kinds": [
+            {"kind": "lead", "used": 100}, {"kind": "build", "used": 4}, {"kind": "verify", "used": 5}]})
+        self.lines, self.mates["a"] = [], [mate("builder", NOON, None)]
+        self.assertEqual(self.work()["a"]["used"], {"today": 0, "uncounted": 1, "kinds": []})
+
+    def test_a_teammate_row_counts_its_log_only_when_a_day_is_asked(self):
+        crew = self.repo / "p" / "results" / "crew"
+        crew.mkdir(parents=True)
+        (crew / "lead.json").write_text(json.dumps({"name": "lead", "role": "orchestrator", "started_at": NOON}))
+        log = self.repo / "log.jsonl"
+        with mock.patch.object(fc_cost.fc_sessions, "find_session", lambda *a: log):
+            for model, used in (("claude-opus-9-9", 10), ("unheard-of", None)):
+                log = self.repo / (model + ".jsonl")
+                log.write_text(said(model, input_tokens=10))
+                self.assertEqual(ROWS(self.repo / "p", day=DAY)[0]["used"], used)
+                self.assertNotIn("used", ROWS(self.repo / "p")[0])
+
+    def test_a_manager_is_counted_by_the_id_of_its_claude_conversation(self):
+        logs = Path.home() / ".claude" / "projects" / "-somewhere"
+        logs.mkdir(parents=True, exist_ok=True)
+        (logs / "ab_1-2.jsonl").write_text(said("claude-opus-9-9", output_tokens=2))
+        asked = ["w1:p1=claude:ab_1-2", "a:b=claude:/x=y:z/ab_1-2.jsonl", "c=codex:ab_1-2", "d=claude:gone", "e=claude:ab_1-?", "f=claude:"]
+        got = self.run_usage(True, None, managers=[fc_usage.manager(t) for t in asked])["managers"]
+        self.assertEqual(got, [{"key": k, "used": u} for k, u in (("w1:p1", 10), ("a:b", 10), ("c", None), ("d", None), ("e", None), ("f", None))])
+        for bad in ("claude:ab", "k=ab"):
+            with self.assertRaises(fc_usage.argparse.ArgumentTypeError):
+                fc_usage.manager(bad)
+
+    def test_folders_add_their_repositories_and_each_counts_once(self):
+        other = Path(tempfile.mkdtemp()).resolve()
+        self.lines = [line("a", "task", cost=1)]
+        where = {"/in/recorded": self.repo, "/in/other": other, "/also/other": other}
+        with mock.patch.object(fc_core, "checkout", lambda f: f in where and SimpleNamespace(main=where[f]) or None), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            got = self.run_usage(True, None, repos=[*where, "/in/no/repository"])
+        self.assertEqual((len(got["work"]), err.getvalue()), (2, ""))
+        self.assertNotIn("managers", got)
+
+    def run_usage(self, as_json, limits, repos=None, managers=None):
+        with mock.patch.object(fc_limits, "read", limits or (lambda: {"subscriptions": [], "openrouter": None})), contextlib.redirect_stdout(io.StringIO()) as out:
+            fc_usage.cmd_usage(SimpleNamespace(json=as_json, repos=repos, manager=managers))
         return json.loads(out.getvalue()) if as_json else out.getvalue()
 
     def test_the_command_prints_what_it_has_when_the_other_half_fails(self):

@@ -69,9 +69,18 @@ def used_on(path, day):
     return round(dollars / UNIT)
 
 
+def countable(path, day):
+    """`used_on`, and None for any log that cannot be counted, so an odd one costs only itself."""
+    try:
+        return used_on(path, day)
+    except Exception:
+        return None
+
+
 def rows(proj: Path, runs=(), day=None) -> list[dict]:
     """The teammate sessions, then the run providers. `runs` are the project's run-end lines of the run history: when there are
-    any, the providers total every run (run-cost.json holds only the latest); else run-cost.json is read. With `day` ("YYYY-MM-DD"), each teammate also has that day's tokens."""
+    any, the providers total every run (run-cost.json holds only the latest); else run-cost.json is read. With `day` ("YYYY-MM-DD"), each teammate also has that day's tokens, and as
+    "used" what its session and subagents used then, weighed; None when that cannot be counted."""
     proj = Path(proj)
     out = []
     crew = proj / "results" / "crew"
@@ -91,6 +100,7 @@ def rows(proj: Path, runs=(), day=None) -> list[dict]:
         log = fc_sessions.find_session(c.get("cwd"), c["started_at"], brief)
         if day:
             row["day"] = fc_sessions.usage_on(log, day) if log else None
+            row["used"] = countable(log, day) if log else None
         if log:
             u = fc_sessions.usage(log)
             row.update({k: u[k] for k in FIELDS})

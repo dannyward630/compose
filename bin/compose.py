@@ -164,6 +164,8 @@ def main():
         s = sub.add_parser(name, help=help_)
         if name == "fleet":
             s.add_argument("--repo", action="append", help="a folder in the repository to read; repeat it to read several repositories in one call")
+        elif name == "usage":  # not `repo`: what has one is taken for a command of one project's session
+            s.add_argument("--repo", dest="repos", action="append", help="a folder whose repository is read along with the workspace's; repeat it for more")
         else:
             s.add_argument("--repo", default=".")
         s.add_argument("--project", required=(name == "init"))
@@ -246,6 +248,8 @@ def main():
             s.add_argument("--json", action="store_true", help="print the rows and their total as JSON")
         if name == "usage":
             s.add_argument("--json", action="store_true", help="print the subscriptions, the account and the work as JSON")
+            s.add_argument("--manager", action="append", type=fc_usage.manager, metavar="KEY=AGENT:SESSION",
+                           help="with --json, add what this conversation used today; SESSION is an id or its log's path; repeat it for more")
         if name == "fleet":
             s.add_argument("--json", action="store_true", help="print the projects as JSON")
             s.add_argument("--live", action="store_true", help="add each PR's state on GitHub (open, draft, merged, closed) and review decision")
