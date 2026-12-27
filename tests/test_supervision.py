@@ -753,6 +753,10 @@ class JevLeash(unittest.TestCase):
              mock.patch.object(self, "USAGE", {**self.USAGE, "jev_calls": 3, "jev_in": 900, "jev_out": 90, "jev_cost": 0.0004}):
             self.jev(0, "done")
         self.assertEqual(ledger.snapshot()["jev"], {"calls": 3, "tokens_in": 900, "tokens_out": 90, "cost": 0.0004, "priced": True})
+        self.assertTrue(ledger.snapshot()["openrouter"]["priced"])  # its text helper typed nothing, so no dollars are missing
+        with mock.patch.object(fc.fc_core, "LEDGER", ledger), mock.patch.object(self, "USAGE", {**self.USAGE, "text_calls": 1}):
+            self.jev(0, "done")
+        self.assertFalse(ledger.snapshot()["openrouter"]["priced"])
 
 
 class JevGaveUpStage(unittest.TestCase):

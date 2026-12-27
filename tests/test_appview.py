@@ -644,6 +644,7 @@ class InFleet(unittest.TestCase):
                 ("the task it was on when it died", [*first, *again], [task("001", 0.75, "11:20")], 4.25),
                 ("a run after one that died", [*again[:1], ("11:05", "run-start", {}), again[1], ("11:20", "run-end", {"cost": 2.5, "seconds": 890, "providers": self.OLD})], [task("001", 2.0, "11:06")], 2.5),
                 ("a pause left when its run ended", first, [task("001", 1.0, "10:01"), task("002", 0.3, "10:02")], 1.5),
+                ("a run whose start line is lost", [first[1], ("10:30", "run-end", {**first[2][2], "seconds": 1740})], [task("001", 1.0, "10:01")], 1.5),
                 ("no history", [], [task("001", 1.0, "10:01")], 1.0)):
             with self.subTest(name):
                 self.assertEqual(self.bill(*past, results=results), (want, False))

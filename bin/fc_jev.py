@@ -251,7 +251,7 @@ def jev_e2e(case, repo):
             r["stderr"] = f"JEV_GAVE_UP: jev ended {r['run'].get('status')} after {r['run'].get('steps')} steps{': ' + why if why else ''}\n" + r["stderr"]
         u = r["run"]["usage"]
         fc_core.LEDGER.add("jev", u["jev_in"], u["jev_out"], u.get("jev_cost"), calls=u["jev_calls"])  # the dollars OpenRouter reported
-        fc_core.LEDGER.add("openrouter", u["text_in"], u["text_out"], None, calls=u["text_calls"])  # jev's text helper does not return $
+        fc_core.LEDGER.add("openrouter", u["text_in"], u["text_out"], None if u["text_calls"] else 0.0, calls=u["text_calls"])  # jev's text helper does not return $; one that typed nothing cost nothing
     if a is not None:
         r["assert_exit"] = a.returncode
         r["assert_failed"] = a.returncode != 0 and bool(ASSERT_FAILED_RE.search(a.stdout))  # read before the output is cut to its last 3000 characters

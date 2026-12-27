@@ -129,8 +129,8 @@ def _spans(past):
     starts, out = [e["at"] for e in past if e["kind"] == "run-start"], []
     for e in past:
         if e["kind"] == "run-end" and "cost" in e:
-            began = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(fc_core.report_time(e["at"]) - (e.get("seconds") or 0) + 2))
-            out.append((max((s for s in starts if s <= began), default=began), e["at"], e))
+            latest, lost = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(fc_core.report_time(e["at"]) - (e.get("seconds") or 0) + d)) for d in (2, -2))
+            out.append((max((s for s in starts if s <= latest), default=lost), e["at"], e))  # with its start line lost, its first task is still inside
     return out
 
 def bill(proj, rows, past):
