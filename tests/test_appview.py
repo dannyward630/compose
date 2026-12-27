@@ -606,6 +606,27 @@ class InFleet(unittest.TestCase):
                 got = [(i["id"], i["line"], i["by"], i["options"]) for i in self.view()["waiting"]]
                 self.assertEqual(got, [("WAIT1", "Which resume?", "lead", ["The one changed last", "The first one"]), ("WAIT2", "Which resume?", "", [])])
 
+    def test_only_what_openrouter_billed_is_paid(self):
+        glm, codex = "pi:openrouter-fast/z-ai/glm-5.3-flash", "pi:openai-codex/gpt-6"
+        turn = lambda cost, **more: {"usage": {"cost": cost}, **more}
+        switched = lambda a, b: [turn(1.0, fallback={"from": a, "to": b}), turn(2.0)]
+        for want, result in (((3.0, False), {"model": glm}), ((3.0, False), {"model": "openrouter/openai/gpt-oss-120b"}), ((0, False), {"model": codex}),
+                             ((0, False), {"model": "anthropic/claude-opus-5-5"}), ((1.0, False), {"model": codex, "log": switched(glm, codex)}),
+                             ((2.0, False), {"model": glm, "log": switched(codex, glm)}), ((3.0, False), {"model": "orchestrator", "log": [turn(3.0)]}), ((0, True), {})):
+            ran = [{"kind": "task", "task": "001", "model": glm}] if result.get("model") == "orchestrator" else []  # finished by hand: only the history names the model
+            with self.subTest(result), mock.patch.object(fc_fleetview.fc_history, "read", return_value=ran):
+                (self.proj / "results" / "001.json").write_text(json.dumps(result))
+                got = fc_fleetview.cost(self.wt, self.proj, [{"id": "001", "cost": 3.0, "reference_cost": 0}])
+                self.assertEqual((got["real"], got["unpriced"]), want)
+
+    def test_a_teammates_session_is_paid_only_when_its_model_names_openrouter(self):
+        for model, want in (("openrouter/openai/gpt-oss-120b", (0.35, False)), ("other/model", (0, True)), ("claude-opus-5-5", (0, False))):
+            member = {"name": "t", "role": "tests", "model": model, "turns": 1, "input": 1_000_000, "cache_created": 0, "cache_read": 0, "output": 0}
+            with self.subTest(model), mock.patch.dict(fc_fleetview.fc_config.PRICES, {"other/model": (1, 1)}), \
+                    mock.patch.object(fc_fleetview.fc_cost, "rows", return_value=[member]):
+                got = fc_fleetview.cost(self.wt, self.proj, [])
+                self.assertEqual((got["real"], got["unpriced"]), want)
+
     def test_the_managers_commands_are_no_choice_for_a_person(self):
         fc_fleetview.fc_waiting.open_item(self.proj, "attend", "halt:t", "OpenRouter has no credit left.", "top up, then compose resume")
         fc_fleetview.fc_waiting.open_item(self.proj, "go", "go:abc", "Put it up for review?", "compose stack --submit --project shop")

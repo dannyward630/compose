@@ -190,6 +190,8 @@ class FleetView(unittest.TestCase):
         before = (self.proj / "results" / "waiting.json").read_text()
         rows = [{"id": "001", "state": "merged", "attempts": 1, "cost": 0.5, "reference_cost": 0.0}, {"id": "002", "state": "failed", "attempts": 2, "cost": 0.25, "reference_cost": 1.0}]
         crew = [{"name": "shop-planner", "role": "planner", "model": "claude-opus-5-5", "turns": 3, "input": 10, "cache_created": 0, "cache_read": 5, "output": 7, "note": ""}]
+        for r in rows:
+            (self.proj / "results" / f"{r['id']}.json").write_text(json.dumps({"model": "pi:openrouter-fast/z-ai/glm-5.3-flash"}))
         with mock.patch.object(fc_fleetview.fc_status, "board", return_value={"rows": rows}), mock.patch.object(fc_fleetview.fc_status, "in_flight", return_value=["  in flight  verify since 10:00  3m"]), \
                 mock.patch.object(fc_fleetview.fc_history, "read", return_value=[]), mock.patch.object(fc_fleetview.fc_cost, "rows", return_value=crew), \
                 mock.patch.object(fc_fleetview.fc_cost, "priced", return_value=(0.0, 2.0)):

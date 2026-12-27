@@ -14,7 +14,7 @@ verify hosts are doing (fc_machines): the only mode that logs in to another mach
 sits: the one place where the terminal host is asked."""
 import contextlib, functools, json, re, signal, subprocess, sys
 from pathlib import Path
-import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_machines, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
+import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_credit, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_machines, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
 
 ISSUE_LINE = re.compile(r"^(?:-\s*)?(?:Fixes|Closes|Resolves|Part of)\b[^A-Za-z0-9]*([A-Z][A-Z0-9]*-\d+)", re.I | re.M)
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
@@ -80,14 +80,39 @@ def gh_states(gh_repo, numbers):
     return {r["number"]: {"state": "draft" if r.get("isDraft") and r.get("state") == "OPEN" else (r.get("state") or "").lower(),
                           "review": (r.get("reviewDecision") or "").lower()} for r in found.values() if isinstance(r, dict) and r.get("number")}
 
+def paid(proj, row, ran):
+    """The dollars of a task that were billed through OpenRouter; None when its record does not say what ran it. pi and OpenCode put a
+    list price on every provider's turns, a subscription's too, so the model's id decides (fc_credit.via_openrouter), turn by turn when a
+    fallback took over. `ran` is {task: model} of the run history: a task finished by hand no longer names the model in its result."""
+    spent = row.get("cost") or 0
+    if not spent:
+        return 0
+    result = read(proj / "results" / f"{row['id']}.json", {})
+    log = result.get("log") or []
+    if not (switches := [e["fallback"] for e in log if e.get("fallback")]):
+        model = result.get("model")
+        model = ran.get(row["id"]) if model in (None, "orchestrator") else model
+        return None if not model else spent if fc_credit.via_openrouter(model) else 0
+    model, total = switches[0]["from"], 0
+    for e in log:
+        if fc_credit.via_openrouter(model):
+            total += (e.get("usage") or {}).get("cost") or 0
+        model = (e.get("fallback") or {}).get("to", model)
+    return total
+
 def cost(repo, proj, rows):
-    """What the project cost: `real` dollars paid and `list` dollars (the list price of Claude Code on the subscription, which paid
-    nothing), over the tasks' implementers and every teammate session, with a row per teammate and run provider. `unpriced` when a
-    teammate's model has no price."""
-    runs = [e for e in fc_history.read(repo, proj.name, 0) if e["kind"] == "run-end"]
-    out, real, listed, unpriced = [], sum(r.get("cost") or 0 for r in rows), sum(r.get("reference_cost") or 0 for r in rows), False
+    """What the project cost: `real` dollars, billed through OpenRouter and nothing else, and `list` dollars (the list price of Claude Code
+    on the subscription, which paid nothing), over the tasks' implementers and every teammate session, with a row per teammate and run
+    provider. `unpriced` when a teammate's model has no price, or a record does not say who billed it. The other readers of these
+    records (budgets, the night, `compose usage`) count every provider's dollars."""
+    past = fc_history.read(repo, proj.name, 0)
+    runs, ran = [e for e in past if e["kind"] == "run-end"], {e.get("task"): e.get("model") for e in past if e["kind"] == "task"}
+    tasks = [paid(proj, r, ran) for r in rows]
+    out, real, listed, unpriced = [], sum(t or 0 for t in tasks), sum(r.get("reference_cost") or 0 for r in rows), None in tasks
     for r in fc_cost.rows(proj, runs):
         p = fc_cost.priced(r)
+        if p and p[0] and not fc_credit.via_openrouter(r["model"]):  # a session's log names the model, not who billed it
+            p = None
         unpriced = unpriced or p is None
         real, listed = real + (p or (0, 0))[0], listed + (p or (0, 0))[1]
         out.append({"name": r["name"], "role": r["role"], "model": r["model"], "turns": r["turns"] or 0,
