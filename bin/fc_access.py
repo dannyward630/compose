@@ -109,9 +109,9 @@ def trust(folder):
         records[str(main)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "wrote": wrote or added}
         try:
             _save(records)
-        except OSError:
-            if added:  # a trust with no record could never be taken back
-                fc_claude.keep_trust(main, yes=False)
+        except OSError as e:
+            if added and not fc_claude.keep_trust(main, yes=False):  # a trust with no record could never be taken back
+                raise ValueError(f"compose could not record {main} ({e}) or take the trust back, so it is still trusted in {Path.home() / '.claude.json'}.")
             raise
 
 def untrust(folder):
@@ -119,13 +119,16 @@ def untrust(folder):
     asked, main = _resolve(folder)
     with _locked():
         records = _records()
-        key = str(asked) if str(asked) in records else str(main)  # a recorded folder may since have become part of another repo
-        if key not in records:
-            raise ValueError(f"compose has no record of trusting {key}.")
+        # the path as given first: a recorded folder may since be gone, renamed in case, or part of another repo
+        given = os.path.abspath(os.path.expanduser(folder))
+        key = next((k for k in (given, str(asked), str(main)) if k in records), None)
+        if key is None:
+            raise ValueError(f"compose has no record of trusting {main}.")
         if records[key]["wrote"] and _claude_file(key) and not fc_claude.keep_trust(key, yes=False):
             raise ValueError(f"Claude Code's settings were busy, so {key} is still trusted. Try again.")
         del records[key]
         _save(records)
+    return key
 
 def show(folder=None):
     chosen = fc_config.access_level(_config())
@@ -147,8 +150,10 @@ def cmd_access(a):
         elif a.action == "set":
             set_level(a.value)
             print(f"access is {a.value}")
+        elif a.action == "trust":
+            trust(a.value)
+            print(f"trusted: {_resolve(a.value)[1]}")
         else:
-            {"trust": trust, "untrust": untrust}[a.action](a.value)
-            print(f"{'trusted' if a.action == 'trust' else 'no longer trusted by compose'}: {_resolve(a.value)[1]}")
+            print(f"no longer trusted by compose: {untrust(a.value)}")
     except (ValueError, OSError) as e:
         sys.exit(str(e))

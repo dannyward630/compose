@@ -49,6 +49,14 @@ class Access(unittest.TestCase):
         self.assertEqual((self.entry(self.shop), self.records()), (False, []))
         with self.assertRaisesRegex(ValueError, "no record"): fc_access.untrust(self.shop)
 
+    def test_a_listed_folder_can_be_untrusted_after_it_is_renamed_in_case_or_gone(self):
+        for change in (lambda: self.shop.rename(self.home / "Shop"), lambda: (self.home / "Shop").rmdir()):
+            fc_access.trust(self.shop)
+            change()
+            fc_access.untrust(self.records()[0])
+            self.assertEqual((self.entry(self.shop), self.records()), (False, []))
+            self.shop = self.home / "Shop"
+
     def test_trust_claude_code_gave_itself_is_never_taken_back(self):
         self.claude.write_text(json.dumps({"projects": {str(self.shop): {"hasTrustDialogAccepted": True}}}))
         fc_access.trust(self.shop)
@@ -120,6 +128,9 @@ class Access(unittest.TestCase):
         with mock.patch.object(fc_access, "_save", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
             fc_access.trust(self.shop)
         self.assertIs(self.entry(self.shop), False)
+        with mock.patch.object(fc_access, "_save", side_effect=OSError("disk full")), mock.patch.object(fc_claude, "keep_trust", side_effect=[True, False]), \
+                self.assertRaisesRegex(ValueError, "disk full.*still trusted in .*claude.json"):
+            fc_access.trust(self.shop)
         os.chdir(self.shop); self.addCleanup(os.chdir, Path(__file__).parent)
         with self.assertRaisesRegex(ValueError, "Name a folder"): fc_access.trust("")
 
