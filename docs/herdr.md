@@ -133,6 +133,7 @@ One engineering manager session drives a project (`results/manager.json`, the he
 The record also names that session's conversation, which the manager's next compose command brings up to date after a `/clear` once the new conversation loaded the compose skill.
 A pi or Grok manager's is brought up to date only by its next `crew start`, `crew stop` or hand-run `watch`: those programs run no hook that records the skill.
 No hook writes it, since a hook runs in whichever agent sits in the pane.
+A manager with projects in several repositories is renewed in the one its command reads, and in the others by its next command there.
 The same from another session while that pane still holds a live agent refuses, naming the pane; `watch --now` and `status --digest` stay read-only and `--takeover` moves the claim and the owner's teammates to the new session.
 An owner whose pane is gone is replaced silently, and outside herdr nothing is claimed.
 A session is one engineering manager, so `--takeover` from a live session moves everything that session ran in the repository: every other project it held and the factory's seat (`manager_pane` in `factory.json`) come with it.
