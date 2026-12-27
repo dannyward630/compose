@@ -88,7 +88,8 @@ def team(proj, rows, in_flight=()):
     """Who is on the project and what each is doing: one entry per teammate not closed, plus the implementers and a running
     verify, which have no crew record and so come from the board's `rows` and from `in_flight`. A task nobody works on is not
     here. Those who need the product owner come first. A record that cannot be read is skipped. A session the shed holds stopped
-    is `paused`, not `working`."""
+    is `paused`, not `working`. One who asked or is blocked is `needs_you` when that reaches the product owner, else `stuck`: it waits
+    on the team lead."""
     out, stopped = [], fc_shed.stopped_in(proj)
     panes = {r["pane"] for r in stopped if r.get("pane")}
     # an implementer's record names no task, only its clone: <proj>/worktrees/<task id> (fc_implement.run_task)
@@ -107,7 +108,10 @@ def team(proj, rows, in_flight=()):
         if last and not isinstance(last.get("state"), str):
             last = None
         role = _role(record)
-        status = {"needs-user": "needs_you", "blocked": "needs_you", "done": "done"}.get(last.get("state"), "working") if last else "idle"
+        status = {"needs-user": "stuck", "blocked": "stuck", "done": "done"}.get(last.get("state"), "working") if last else "idle"
+        # a start held at a question is asked of the product owner by its own item, whoever the teammate reports to
+        if status == "stuck" and (fc_waiting.holds(proj, path.stem, None) if last.get("asked") else fc_waiting.reaches_owner(proj, path.stem, record)):
+            status = "needs_you"
         if status == "working" and record.get("pane") in panes:
             status = "paused"
         last = last or {}

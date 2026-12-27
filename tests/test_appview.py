@@ -138,7 +138,7 @@ class Team(unittest.TestCase):
                                         "doing": "x" * 80, "since": "2026-12-25 10:41:07", "session": "w3:p4", "tasks": []}])
 
     def test_each_report_state_and_role_has_its_word(self):
-        for name, role, state, want in [("a", "planner", "needs-user", ("planner", "needs_you")), ("b", "designer", "blocked", ("designer", "needs_you")),
+        for name, role, state, want in [("a", "planner", "needs-user", ("planner", "stuck")), ("b", "designer", "blocked", ("designer", "stuck")),
                                         ("c", "verify", "done", ("verify", "done")), ("d", "tests-001", None, ("tests", "idle")),
                                         ("e", "", "test ready", ("other", "working"))]:
             with self.subTest(name):
@@ -147,6 +147,22 @@ class Team(unittest.TestCase):
                 self.assertEqual((got["role"], got["status"]), want)
         idle = next(t for t in self.team() if t["name"] == "d")
         self.assertEqual((idle["doing"], idle["since"], idle["session"]), ("", None, None))
+
+    def test_only_a_report_that_reaches_the_product_owner_needs_them(self):
+        lead = fc_host.agent_name(self.proj.name, "orchestrator")
+        for name, more, want in ((lead, {}, "needs_you"), ("p", {"reports_to": "manager"}, "needs_you"), ("t", {"reports_to": "orchestrator"}, "stuck")):
+            for state in ("needs-user", "blocked"):
+                with self.subTest(name, state=state):
+                    self.crew(name, "tests", state, **more)
+                    self.assertEqual(next(t["status"] for t in self.team() if t["name"] == name), want)
+
+    def test_a_start_held_at_a_question_needs_the_product_owner_while_its_item_is_open(self):
+        self.crew("t", "tests", "blocked", reports_to="orchestrator")
+        (self.proj / "results" / "crew" / "t.status").write_text(json.dumps({"state": "blocked", "message": "x", "asked": "the brief"}))
+        fc_appview.fc_waiting.open_item(self.proj, "attend", "agent:t", "t waits at a prompt")
+        self.assertEqual(self.team()[0]["status"], "needs_you")
+        fc_appview.fc_waiting.close_item(self.proj, "agent:t", "settled")
+        self.assertEqual(self.team()[0]["status"], "stuck")
 
     def test_a_closed_record_is_left_out(self):
         self.crew("gone", "planner", "working", closed={"at": "2026-12-25 10:00:00", "why": "done"})
@@ -166,7 +182,7 @@ class Team(unittest.TestCase):
 
     def test_what_the_shed_stopped_reads_paused(self):
         self.crew("d", "designer", "working", pane="w1:p1")
-        self.crew("p", "planner", "needs-user", pane="w1:p2")
+        self.crew("p", "planner", "needs-user", pane="w1:p2", reports_to="manager")
         self.crew("o", "other", "working")  # no pane: a stopped implementer's record has none either
         rows = [{**row(state), "id": tid} for tid, state in (("001", "running"), ("002", "running"), ("003", "running"), ("004", "paused"))]
         stopped = [{"kind": "teammate", "pane": "w1:p1"}, {"kind": "teammate", "pane": "w1:p2"},
@@ -255,7 +271,7 @@ class Team(unittest.TestCase):
         self.crew("v", "verify", "done")
         self.crew("d", "designer", "working")
         self.crew("l", "orchestrator", "working")
-        self.crew("p", "planner", "needs-user")
+        self.crew("p", "planner", "needs-user", reports_to="manager")
         got = [(t["status"], t["role"]) for t in self.team(row("running", 1), row("failed", 1), row("paused", 1))]
         self.assertEqual(got, [("needs_you", "planner"), ("stuck", "builder"), ("working", "lead"), ("working", "designer"),
                                ("working", "builder"), ("paused", "builder"), ("done", "verify"), ("idle", "other")])

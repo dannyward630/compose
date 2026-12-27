@@ -267,6 +267,10 @@ def _issue(proj, message):
     head = fc_ask.ASK_HEAD.match(message)
     return head[2] if head else _feature(proj)
 
+def reaches_owner(proj, name, record):
+    """Whether what this teammate reports goes to the product owner: the team lead's, and that of one who reports to the manager. Everyone else asks the team lead."""
+    return name == fc_herdr.agent_name(proj.name, "orchestrator") or record.get("reports_to") == "manager"
+
 def _report(proj, name, at, state, message):
     """The condition one report makes: an answer for a needs-user, an attend for a blocked, when the team lead wrote it or its crew record says
     it reports to the manager; None otherwise, and for a closed teammate's report that names no question id (no act would close it).
@@ -274,7 +278,7 @@ def _report(proj, name, at, state, message):
     if state not in ("needs-user", "blocked"):
         return None
     record = _crew_record(proj, name) or {}
-    if name != fc_herdr.agent_name(proj.name, "orchestrator") and record.get("reports_to") != "manager":
+    if not reaches_owner(proj, name, record):
         return None
     message = str(message or "")
     ids = fc_ask.question_ids(message) if state == "needs-user" else []
