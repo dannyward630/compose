@@ -123,7 +123,7 @@ class Yolo(unittest.TestCase):
         self.assertIn("delete prod data?", waiting)
         self.assertNotIn("before yolo", waiting)
         self.assertNotIn("answered later", waiting)
-        self.assertIn("openrouter", waiting)
+        self.assertIn("OpenRouter", waiting)
         failed = sec("Tried and failed")
         self.assertIn("verify FAIL", failed)
         self.assertIn("002", failed)
@@ -151,7 +151,7 @@ class Yolo(unittest.TestCase):
             fc.fc_waiting.open_item(self.proj, "review", "review:NEB-1", "review the plan")  # WAIT4
             fc.fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:D7", long)  # WAIT5, its line cut short
         (self.proj / "results" / "resume.json").write_text(json.dumps({"halted_at": "t", "provider": "openrouter", "remaining": ["002", "003"]}))
-        self.assertEqual(self.sections(y)["Waiting on you"], ["WAIT3 answer: which db?", "WAIT6 attend: payment halt at openrouter: 2 task(s) left (top up, then compose resume)",
+        self.assertEqual(self.sections(y)["Waiting on you"], ["WAIT3 answer: which db?", "WAIT6 attend: OpenRouter has no credit left. 2 tasks wait. (top up, then compose resume)",
                                                              "WAIT2 confirm: D6: dark theme"])
 
     def test_the_morning_digest_shows_a_failed_verify_as_failed_and_not_as_waiting(self):

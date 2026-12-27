@@ -347,7 +347,7 @@ class Conditions(unittest.TestCase):
         resume.write_text(json.dumps({"halted_at": "2026-11-17 10:00:00", "provider": "openrouter", "remaining": ["003", "004"]}))
         [item] = fc_waiting.sync(self.proj)
         self.assertEqual((item["kind"], item["key"], item["line"], item["recommendation"]),
-                         ("attend", "halt:2026-11-17 10:00:00", "payment halt at openrouter: 2 task(s) left", "top up, then compose resume"))
+                         ("attend", "halt:2026-11-17 10:00:00", "OpenRouter has no credit left. 2 tasks wait.", "top up, then compose resume"))
         resume.unlink()
         self.assertEqual(fc_waiting.sync(self.proj), [])
         self.assertEqual(self.stored()[0]["closed_by"], "settled")
@@ -366,7 +366,7 @@ class Conditions(unittest.TestCase):
         self.verify(passed=True, head="abc")
         [item] = fc_waiting.sync(self.proj)
         self.assertEqual((item["kind"], item["key"], item["line"], item["recommendation"], item["stops"]),
-                         ("go", "go:abc", "the verified stack waits for your go to push it as PRs", "compose stack --submit --project hw", True))
+                         ("go", "go:abc", "The work is checked. Put it up for review?", "compose stack --submit --project hw", True))
         (self.proj / "layers.json").write_text("{}")
         os.utime(self.proj / "layers.json", (time.time() + 60, time.time() + 60))
         self.assertEqual(fc_waiting.sync(self.proj), [])

@@ -349,11 +349,12 @@ def conditions(proj):
     [{"key", "kind", "line", "recommendation", "ids"}]. Raises OSError or ValueError when a source that exists cannot be read or parsed."""
     out = _report_conditions(proj)
     if (halt := _json_file(proj / "results" / "resume.json")) is not None and not fc_tasks.pid_alive(halt.get("resuming")):  # a live resume answers it
-        left = len(halt.get("remaining") or [])
-        out.append(_cond(f"halt:{halt.get('halted_at')}", "attend", f"payment halt at {halt.get('provider')}" + (f": {left} task(s) left" if left else ""),
+        left, who = len(halt.get("remaining") or []), str(halt.get("provider") or "The model provider")
+        who = "OpenRouter" if who.startswith("openrouter") else who[:1].upper() + who[1:]
+        out.append(_cond(f"halt:{halt.get('halted_at')}", "attend", f"{who} has no credit left." + (f" {left} task{' waits' if left == 1 else 's wait'}." if left else ""),
                          "top up, then compose resume"))
     if (go := _go(proj)) and not go[1] and fc_tasks.push_stance(proj) == "ask":
-        out.append(_cond(go[0], "go", "the verified stack waits for your go to push it as PRs", f"compose stack --submit --project {proj.name}"))
+        out.append(_cond(go[0], "go", "The work is checked. Put it up for review?", f"compose stack --submit --project {proj.name}"))
     return out
 
 def resuming(proj):
