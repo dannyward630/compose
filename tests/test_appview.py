@@ -613,11 +613,58 @@ class InFleet(unittest.TestCase):
         for want, result in (((3.0, False), {"model": glm}), ((3.0, False), {"model": "openrouter/openai/gpt-oss-120b"}), ((0, False), {"model": codex}),
                              ((0, False), {"model": "anthropic/claude-opus-5-5"}), ((1.0, False), {"model": codex, "log": switched(glm, codex)}),
                              ((2.0, False), {"model": glm, "log": switched(codex, glm)}), ((3.0, False), {"model": "orchestrator", "log": [turn(3.0)]}), ((0, True), {})):
-            ran = [{"kind": "task", "task": "001", "model": glm}] if result.get("model") == "orchestrator" else []  # finished by hand: only the history names the model
+            ran = [{"at": "2026-12-01 10:00:00", "kind": "task", "task": "001", "model": glm}] if result.get("model") == "orchestrator" else []  # finished by hand: only the history names the model
             with self.subTest(result), mock.patch.object(fc_fleetview.fc_history, "read", return_value=ran):
                 (self.proj / "results" / "001.json").write_text(json.dumps(result))
                 got = fc_fleetview.cost(self.wt, self.proj, [{"id": "001", "cost": 3.0, "reference_cost": 0}])
                 self.assertEqual((got["real"], got["unpriced"]), want)
+
+    def bill(self, *past, results=()):
+        """(real, unpriced) of a project with these history lines, as (time, kind, fields), and these task results."""
+        for r in results:
+            (self.proj / "results" / f"{r['id']}.json").write_text(json.dumps(r))
+        lines = [{"at": f"2026-12-01 {at}:00", "kind": kind, **more} for at, kind, more in past]
+        with mock.patch.object(fc_fleetview.fc_history, "read", return_value=lines):
+            got = fc_fleetview.cost(self.wt, self.proj, [{"reference_cost": 0, **r} for r in results])
+        return round(got["real"], 4), got["unpriced"]
+
+    GLM, OTHER = "pi:openrouter-fast/z-ai/glm-5.3-flash", "pi:openai-codex/gpt-6"
+    OLD = {"openrouter": {"calls": 1}, "jev": {"calls": 1}, "claude-subscription": {"calls": 1}, "typesafe": {"calls": 1}}  # a line from before it held dollars
+
+    def test_the_whole_bill_is_counted_once(self):
+        task = lambda i, cost, began, **more: {"id": i, "cost": cost, "model": self.GLM, "started_at": f"2026-12-01 {began}:00", **more}
+        first = [("10:00", "run-start", {}), ("10:20", "task", {"task": "001", "cost": 1.0, "model": self.GLM}),
+                 ("10:30", "run-end", {"cost": 1.5, "seconds": 1700, "providers": self.OLD})]  # its judges and own calls cost 0.5
+        again = [("11:00", "run-start", {}), ("11:10", "task", {"task": "001", "cost": 2.0, "model": self.GLM})]  # then it died
+        verify = ("12:00", "verify-end", {"cost": 0.25, "rounds": 1, "outcome": "pass"})
+        for name, past, results, want in (
+                ("a run and its result", first, [task("001", 1.0, "10:01")], 1.5),
+                ("a verify", [*first, verify], [task("001", 1.0, "10:01")], 1.75),
+                ("a run again that died", [*first, *again], [task("001", 2.0, "11:01")], 3.5),
+                ("the task it was on when it died", [*first, *again], [task("001", 0.75, "11:20")], 4.25),
+                ("a run after one that died", [*again[:1], ("11:05", "run-start", {}), again[1], ("11:20", "run-end", {"cost": 2.5, "seconds": 890, "providers": self.OLD})], [task("001", 2.0, "11:06")], 2.5),
+                ("a pause left when its run ended", first, [task("001", 1.0, "10:01"), task("002", 0.3, "10:02")], 1.5),
+                ("no history", [], [task("001", 1.0, "10:01")], 1.0)):
+            with self.subTest(name):
+                self.assertEqual(self.bill(*past, results=results), (want, False))
+
+    def test_a_line_counts_only_what_openrouter_billed_and_says_when_that_is_not_known(self):
+        new = {"openrouter": {"cost": 1.0}, "jev": {"cost": 0.5}, "openai-codex": {"cost": 4.0}, "claude-subscription": {"cost": 0.0}}
+        end = lambda kind, cost, **more: ("10:30", kind, {"cost": cost, "seconds": 60, **more})
+        for name, line, want in (
+                ("dollars by provider", end("run-end", 5.5, providers=new), (1.5, False)),
+                ("a call without a price", end("run-end", 1.0, providers={"openrouter": {"cost": 1.0, "priced": False}}), (1.0, True)),
+                ("one sum over another provider", end("run-end", 5.5, providers={**self.OLD, "openai-codex": {"calls": 1}}), (0, True)),
+                ("a verify that may have run a fixer", end("verify-end", 0.7, rounds=1, outcome="fail"), (0, True)),
+                ("a new verify", end("verify-end", 5.5, rounds=3, outcome="fail", providers=new), (1.5, False))):
+            with self.subTest(name):
+                self.assertEqual(self.bill(line), want)
+        (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": False, "rounds": [], "cost": {**new, "total": 0.7}}))  # its own result still says who
+        self.assertEqual(self.bill(end("verify-end", 0.7, rounds=1, outcome="fail")), (1.5, False))
+
+    def test_a_fallback_between_models_openrouter_bills_loses_no_turn_the_log_misses(self):
+        log = [{"usage": {"cost": 1.0}, "fallback": {"from": self.GLM, "to": "openrouter/openai/gpt-oss-120b"}}, {"usage": {"cost": 1.5}}, {"rate_limited": True}]
+        self.assertEqual(self.bill(results=[{"id": "001", "cost": 3.0, "model": "openrouter/openai/gpt-oss-120b", "log": log}]), (3.0, False))
 
     def test_a_teammates_session_is_paid_only_when_its_model_names_openrouter(self):
         for model, want in (("openrouter/openai/gpt-oss-120b", (0.35, False)), ("other/model", (0, True)), ("claude-opus-5-5", (0, False))):
