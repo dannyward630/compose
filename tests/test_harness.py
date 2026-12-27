@@ -443,7 +443,7 @@ class CodexArgv(unittest.TestCase):
         trust = "projects={%s={trust_level=\"trusted\"}}" % json.dumps(os.path.realpath(self.cwd))
         text = json.dumps("p\n\nThe compose skill is the file /s/SKILL.md.")
         self.assertEqual(self.argv(), ["-c", "check_for_update_on_startup=false", "-m", "gpt-6.1-sol", "-c", 'model_reasoning_effort="high"', "-s", "workspace-write", "-a", "never",
-                                       "-c", "sandbox_workspace_write.network_access=true", "-c", trust, "-c", "developer_instructions=" + text,
+                                       "-c", "sandbox_workspace_write.network_access=true", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", trust, "-c", "developer_instructions=" + text,
                                        "--add-dir", str(self.results), "--add-dir", self.dirs[0], "--add-dir", self.dirs[1]])
 
     def test_work_goes_last_and_repeats_or_missing_repos_are_left_out(self):
@@ -502,7 +502,7 @@ class CodexStart(unittest.TestCase):
                 start, _, rec, proj, _ = self.start()
             argv, full = [str(x) for x in start[10:]], level == "full"
             self.assertEqual("--dangerously-bypass-approvals-and-sandbox" in argv, full, level)
-            for fence in ("-s", "-a", "sandbox_workspace_write.network_access=true"):
+            for fence in ("-s", "-a", "sandbox_workspace_write.network_access=true", "sandbox_workspace_write.writable_roots=[]"):
                 self.assertEqual(fence in argv, not full, (level, fence))
             self.assertIn("check_for_update_on_startup=false", argv)
             self.assertIn("projects=", " ".join(argv))
@@ -630,6 +630,23 @@ class CodexLead(unittest.TestCase):
         for access, why in ((None, "could write"), ("checked", "could write"), ("full", None)):  # its own folder cannot be left out: it does not start
             self.assertRegex(fc_harness.start_refusal("codex", Path.home(), access) or "None", why or "None")
         self.assertIsNone(fc_harness.start_refusal("codex", proj, None))
+
+    def test_the_accounts_own_record_and_a_link_on_the_way_to_a_record_count_too(self):
+        account, away = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        opens = fc_harness.fc_accessfile.opens
+        with mock.patch.object(fc_harness.fc_accessfile, "account_home", return_value=account):
+            own = fc_harness.fc_accessfile.access_file(account).parent
+            own.parent.mkdir(parents=True); own.symlink_to(away)
+            self.assertEqual([opens(d) for d in (own.parent, own, away, account, away / "in")], [True] * 5)  # own.parent holds the link itself
+            self.assertFalse(opens(tempfile.mkdtemp()))
+
+    def test_a_results_folder_a_link_leads_out_of_its_checkout_is_left_out(self):
+        top = Path(tempfile.mkdtemp()); proj = top / ".compose" / "shop"; proj.mkdir(parents=True); (top / "kept").mkdir()
+        for to, given in ((tempfile.mkdtemp(), False), (top / "kept", True)):
+            (proj / "results").symlink_to(to)
+            argv = fc_harness.crew_argv("codex:x", None, "p", "/s", top, proj / "results")
+            self.assertEqual("--add-dir" in argv, given)
+            (proj / "results").unlink()
 
 
 class GrokRow(unittest.TestCase):
@@ -1107,6 +1124,7 @@ class CodexOnce(unittest.TestCase):
         for argv in (self.argv(), self.argv(read_only=True)):
             self.assertLess(argv.index("-a"), argv.index("exec"))
             for a in argv: self.assertFalse(a == "danger-full-access" or a.startswith("--dangerously"), a)
+        self.assertIn("sandbox_workspace_write.writable_roots=[]", self.argv())  # a repo's .codex/config.toml adds no folder
 
     def test_result_returns_the_tail_and_adds_a_free_ledger_row(self):
         usage = {"tokens_in": 7, "tokens_out": 3, "cost": 0.0}

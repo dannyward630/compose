@@ -259,7 +259,7 @@ def fleet_settings(fleet):
 def apply_config(move=True, harness=None, report=False):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it.
-    `report` (doctor --json) reads a damaged access record as none instead of exiting: the app's setup screen is where it gets repaired."""
+    `report` (doctor --json) reads a damaged access record as none, and leaves out what `env` may not set, instead of exiting: the app's setup screen is where it gets repaired."""
     global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, REVIEW_EFFORT, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS, ACCESS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
@@ -267,7 +267,7 @@ def apply_config(move=True, harness=None, report=False):
     harness = session_harness(harness)
     cfg = read_config()
     try:
-        ACCESS = fc_accessfile.read()["level"]
+        ACCESS = fc_accessfile.level()
     except ValueError as e:
         if not report:
             sys.exit(str(e))
@@ -425,8 +425,11 @@ def apply_config(move=True, harness=None, report=False):
         if (hit := provider_of(m)) and (ids := PROVIDERS[hit[0]].get("models")) and hit[1] not in ids:
             sys.exit(f"{CONFIG_PATH}: {m} is not in providers.{hit[0]}.models: {', '.join(ids)}")
     env = {k: str(v) for k, v in st.get("env", {}).items()}
-    if "HOME" in env or ("TMPDIR" in env and fc_accessfile.opens(env["TMPDIR"])):  # an agent can write this file: what compose starts would read another access record, or be let into its folder
-        sys.exit(f"{CONFIG_PATH}: env may not set HOME, or TMPDIR to a folder that opens {access_file()}")
+    # an agent can write this file: what compose starts would read another access record, or be let into its folder
+    if bad := {k for k in env if (k == "HOME" and Path(env[k]) != Path.home()) or (k == "TMPDIR" and fc_accessfile.opens(env[k]))}:
+        if not report:
+            sys.exit(f"{CONFIG_PATH}: env may not set HOME to another folder, or TMPDIR to one that opens {access_file()}")
+        env = {k: v for k, v in env.items() if k not in bad}
     os.environ.update(env)
     fc_core.SECRET_VARS.update(k for k in st.get("env", {}) if k.endswith("_API_KEY"))
     if OPENROUTER_KEY:

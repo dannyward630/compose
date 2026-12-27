@@ -30,17 +30,24 @@ def _git_dirs(f):
     c = fc_core.checkout(f)
     return [c.common, c.git_dir] if c else []
 
+# The folders come from --add-dir alone: a `.codex/config.toml` an agent wrote in a trusted repo could name the access record's here.
+CODEX_FENCE = ("-c", "sandbox_workspace_write.network_access=true", "-c", "sandbox_workspace_write.writable_roots=[]")
+
+def _own_results(results):
+    """`results`, which is <checkout>/.compose/<project>/results, or None when a link leads it out of that checkout: an agent could have planted the link."""
+    return results if Path(results).parents[2].resolve() in Path(results).resolve().parents else None
+
 def _codex_argv(cid, effort, prompt, skill, cwd, results, work=None, more=(), access=None):
     argv = ["-c", "check_for_update_on_startup=false"]
     if cid is not None:
         argv += ["-m", cid]
     if effort:
         argv += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
-    argv += ["--dangerously-bypass-approvals-and-sandbox"] if access == "full" else ["-s", "workspace-write", "-a", "never", "-c", "sandbox_workspace_write.network_access=true"]
+    argv += ["--dangerously-bypass-approvals-and-sandbox"] if access == "full" else ["-s", "workspace-write", "-a", "never", *CODEX_FENCE]
     argv += ["-c", 'projects={%s={trust_level="trusted"}}' % json.dumps(os.path.realpath(cwd)),
              "-c", "developer_instructions=" + json.dumps(prompt + "\n\nThe compose skill is the file " + str(skill) + ".")]
     seen = set()
-    for d in [results, *_git_dirs(cwd)] + ([work, *_git_dirs(work)] if work is not None else []) + list(more):
+    for d in [_own_results(results), *_git_dirs(cwd)] + ([work, *_git_dirs(work)] if work is not None else []) + list(more):
         if d is None or (r := str(Path(d).resolve())) in seen or fc_accessfile.opens(d):
             continue
         seen.add(r)
@@ -78,7 +85,7 @@ def _codex_once(cid, cwd, prompt, read_only=False, effort=None):
     if read_only:
         argv += ["-s", "read-only"]
     else:
-        argv += ["-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
+        argv += ["-s", "workspace-write", *CODEX_FENCE]
         seen = set()
         for d in _git_dirs(cwd):
             if str(d) not in seen and not fc_accessfile.opens(d):

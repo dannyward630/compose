@@ -30,6 +30,10 @@ def crew_mode() -> str:
     """The `--permission-mode` of a teammate session: every check skipped only when the person picked full access (fc_access)."""
     return "bypassPermissions" if fc_config.ACCESS == "full" else "auto"
 
+def record_rule():
+    """The `permissions.deny` rule for the access record's folder: an Edit rule covers every tool of Claude Code's own that edits a file."""
+    return f"Edit(~/{fc_accessfile.access_file().parent.relative_to(Path.home())}/**)"
+
 def crew_settings(role, cwd):
     """The `--settings` JSON of a teammate session in `cwd`."""
     enabled = {}
@@ -39,10 +43,9 @@ def crew_settings(role, cwd):
         pass
     keep = fc_mcp.keeps_skills(role)
     env = {"ENABLE_TOOL_SEARCH": "true", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": lead_window() if role == "orchestrator" else AUTOCOMPACT_WINDOW}
-    record = fc_accessfile.access_file().parent.relative_to(Path.home())  # an Edit rule covers every tool of Claude Code's own that edits a file
     deny = fc_figmaauth.check(role, cwd)[0]  # a Figma writer whose plugin server lost its sign-in goes on the claude.ai connector (#493)
     return json.dumps({"attribution": {"commit": "", "pr": ""}, "env": env,
-                       "permissions": {"denyInsteadOfPrompting": True, "deny": [f"Edit(~/{record}/**)"]}, "enableAllProjectMcpServers": True,  # nobody watches the pane: refuse, never ask
+                       "permissions": {"denyInsteadOfPrompting": True, "deny": [record_rule()]}, "enableAllProjectMcpServers": True,  # nobody watches the pane: refuse, never ask
                        **({"skipDangerousModePermissionPrompt": True} if fc_config.ACCESS == "full" else {}),  # its warning would park the session
                        "enabledPlugins": {k: False for k in enabled if not k.startswith("compose@") and not (keep and k.startswith("figma@"))},
                        **({"deniedMcpServers": [{"serverName": s} for s in deny]} if deny else {})})
@@ -85,12 +88,12 @@ def claude_once(cwd, prompt, timeout=900, model=None, tools="Read,Edit,Write,Bas
     the repo's own CLAUDE.md and AGENTS.md go into its system prompt instead."""
     # --model is explicit because ~/.claude/settings.json may carry a launcher-injected default that headless runs cannot use.
     guard = fc_readguard.guard_file(cwd)
-    settings = NO_ATTRIBUTION
+    settings = {**json.loads(NO_ATTRIBUTION), "permissions": {"deny": [record_rule()]}}
     if guard.exists():  # --restricted fires --settings hooks, --safe-mode does not; a PreToolUse hook blocks only on exit 2 or a deny
-        settings = json.dumps({**json.loads(NO_ATTRIBUTION), "hooks": {"PreToolUse": [
-            {"matcher": "Read|Grep|Glob|Bash", "hooks": [{"type": "command", "command": fc_readguard.command(guard) + " || exit 2"}]}]}})
+        settings["hooks"] = {"PreToolUse": [
+            {"matcher": "Read|Grep|Glob|Bash", "hooks": [{"type": "command", "command": fc_readguard.command(guard) + " || exit 2"}]}]}
     cmd = ["claude", "-p", prompt, "--output-format", "json", "--model", model or os.environ.get("COMPOSE_CLAUDE_MODEL", "claude-sonnet-5-5"),
-           "--settings", settings, "--permission-mode", "acceptEdits", "--tools", tools, "--allowedTools", tools, "--restricted", "--strict-mcp-config"]
+           "--settings", json.dumps(settings), "--permission-mode", "acceptEdits", "--tools", tools, "--allowedTools", tools, "--restricted", "--strict-mcp-config"]
     if effort:
         cmd += ["--effort", effort]
     if own := repo_instructions(cwd):

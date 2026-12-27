@@ -54,11 +54,12 @@ class Access(unittest.TestCase):
         old = fc_config.CONFIG_PATH.with_name("trusted.json")
         fc_config.write_config({"access": "full", "workspace": "w"})
         old.write_text(json.dumps({"folders": {str(self.shop): {"at": "x", "wrote": False}}}))
+        lock = old.with_name("trusted.json.lock"); lock.touch()
         with mock.patch("sys.stdout", io.StringIO()) as out, mock.patch("sys.stderr", io.StringIO()) as err: self.run_cmd("show")
         self.assertEqual(json.loads(out.getvalue()), {"level": "full", "chosen": False, "folders": []})
         self.assertRegex(err.getvalue(), "config.json.*trusted.json.*counts for nothing")
         with mock.patch("sys.stdout"): self.run_cmd("set", "checked")
-        self.assertEqual((fc_config.read_config(), old.exists(), fc_access.show()["level"]), ({"workspace": "w"}, False, "checked"))
+        self.assertEqual((fc_config.read_config(), old.exists(), lock.exists(), fc_access.show()["level"]), ({"workspace": "w"}, False, False, "checked"))
 
     def test_trust_writes_both_records_and_untrust_takes_both_back(self):
         fc_access.trust(self.shop)
@@ -133,12 +134,12 @@ class Access(unittest.TestCase):
         records.parent.mkdir(parents=True)
         held = lambda folders, level=None: json.dumps({"level": level, "folders": folders})
         for path, text, action in ((records, held([]), "show"), (records, held(None), "trust"), (records, held({}, "ask"), "set"), (records, '{"folders": {}}', "show"),
-                                   (records, held({shop: {"at": "x"}}), "untrust"), (records, held({shop: {"wrote": True}}), "show"), (records, "[]", "set"), (records, "{", "show"),
+                                   (records, held({shop: {"at": "x"}}), "untrust"), (records, held({shop: {"wrote": True}}), "show"), (records, "[]", "set"), (records, "{", "show"), (records, "[" * 200000, "show"),
                                    (self.claude, "[]", "trust"), (self.claude, '{"projects": []}', "trust"), (self.claude, '{"proj', "trust")):
             records.unlink(missing_ok=True)
             self.claude.write_text("{}")
             path.write_text(text)
-            with self.subTest(text=text, action=action), self.assertRaises(SystemExit) as c:
+            with self.subTest(text=text[:80], action=action), self.assertRaises(SystemExit) as c:
                 self.run_cmd(action, {"show": None, "set": "full"}.get(action, shop))
             self.assertRegex(c.exception.code, f"^{path} is not .*[.]$")
             self.assertEqual((path.read_text(), records.exists()), (text, path == records))

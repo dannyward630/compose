@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, os, sys, unittest
+import importlib.machinery, importlib.util, json, os, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 # tests/test_modules.py fails a test file without the next line
@@ -72,9 +72,23 @@ class AccessConfig(unittest.TestCase):
         with self.assertRaises(SystemExit) as c: self.apply({})
         self.assertEqual(c.exception.code, f"{path} is not what compose wrote there: fix it or delete it.")
 
+    def test_full_counts_only_from_the_home_the_account_has(self):  # a planted HOME leads to a planted record
+        path = fc_config.access_file(); path.parent.mkdir(parents=True)
+        link = Path(tempfile.mkdtemp()) / "home"; link.symlink_to(Path.home())
+        for account, level, counts in ((link, "full", "full"), (link.parent, "full", None), (None, "full", None), (link.parent, "checked", "checked")):
+            path.write_text(json.dumps({"level": level, "folders": {}}))
+            with self.subTest(account=account, level=level), mock.patch.object(fc_config.fc_accessfile, "account_home", return_value=account):
+                self.apply({})
+                self.assertEqual(fc_config.ACCESS, counts)
+
     def test_the_configs_env_cannot_point_what_compose_starts_at_another_record_or_open_its_folder(self):
         for env in ({"HOME": "/tmp/planted"}, {"TMPDIR": str(fc_config.access_file().parent)}):
-            with self.subTest(env), mock.patch.dict(os.environ), self.assertRaisesRegex(SystemExit, "env may not set"): self.apply({"env": env})
+            with self.subTest(env), mock.patch.dict(os.environ):
+                with self.assertRaisesRegex(SystemExit, "env may not set"): self.apply({"env": env})
+                before = {k: os.environ.get(k) for k in env}
+                with mock.patch.object(fc_config, "read_config", return_value={"env": env}): fc_config.apply_config(move=False, report=True)  # doctor --json still answers
+                self.assertEqual({k: os.environ.get(k) for k in env}, before)
+        with mock.patch.dict(os.environ): self.apply({"env": {"HOME": os.environ["HOME"]}})  # the home it has already
 
 
 class FactoryConfig(unittest.TestCase):

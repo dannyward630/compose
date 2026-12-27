@@ -1,15 +1,22 @@
 """The record of how agents may work on this Mac: one file, kept out of ~/.compose, which the agents it governs have to write in.
 Only `compose access` writes it (fc_access)."""
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
-import json, os, sys
+import json, os, pwd, sys
 from pathlib import Path
 
 LEVELS = ("full", "checked")  # with full access, or with a safety check
 
 
-def access_file() -> Path:
+def account_home():
+    """The home folder the account has whatever $HOME says, which an agent can plant; None for a user with no account entry."""
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        return None
+
+def access_file(home=None) -> Path:
     """It hangs on the home folder alone, never on COMPOSE_CONFIG: it is this Mac's, not a configuration's."""
-    home = Path.home()
+    home = home or Path.home()
     return (home / "Library" / "Application Support" / "Compose" if sys.platform == "darwin" else home / ".local" / "share" / "compose") / "access.json"
 
 def read():
@@ -22,13 +29,23 @@ def read():
             return record
     except FileNotFoundError:
         return {"level": None, "folders": {}}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         pass
     raise ValueError(f"{path} is not what compose wrote there: fix it or delete it.")
 
+def level():
+    """The level that counts: `full` only from the account's own home, since a planted HOME leads to a planted record."""
+    picked, account = read()["level"], account_home()
+    return None if picked == "full" and not (account and _same(Path.home(), account)) else picked
+
+def _same(a, b):
+    """samefile, since this Mac's paths ignore case."""
+    return a == b or (os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b))
+
 def opens(folder):
-    """Whether an agent that may write `folder` could write the record: it is, holds or lies in the record's folder. samefile, since
-    this Mac's paths ignore case."""
-    folder, held = Path(folder).resolve(), access_file().parent.resolve()
-    same = lambda a, b: a == b or (os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b))
-    return any(same(folder, p) for p in (held, *held.parents)) or any(same(p, held) for p in folder.parents)
+    """Whether an agent that may write `folder` could write the record, this home's or the account's: it is, holds or lies in the record's
+    folder. That folder counts with its links followed and as spelled: whoever can write where a link lies can point it elsewhere."""
+    folder = Path(folder).resolve()
+    spelled = {access_file(home).parent for home in (Path.home(), account_home()) if home}
+    return any(any(_same(folder, p) for p in (held, *held.parents)) or any(_same(p, held) for p in folder.parents)
+               for held in spelled | {h.resolve() for h in spelled})

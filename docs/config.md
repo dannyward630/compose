@@ -108,7 +108,7 @@ A level that leaves a key out leaves the level below in force, and `null` (or `"
 | `prices` | a map of model id to 2 or 4 numbers | the built-in list | Dollars per million tokens, see [Model tiers](#model-tiers-prices-and-the-frontier-budget). |
 | `harnesses` | a map of harness name to settings | none | Per-harness overrides for a teammate session, see [Harnesses](#harnesses). |
 | `providers` | a map of name to server | none | Local OpenAI-compatible servers, see [Providers](#providers). |
-| `env` | a map of name to value | none | Environment variables set for the CLI and everything it starts. `HOME` is refused, and so is a `TMPDIR` that opens [the access record](#the-access-record). |
+| `env` | a map of name to value | none | Environment variables set for the CLI and everything it starts. A `HOME` other than the present one is refused, and so is a `TMPDIR` that opens [the access record](#the-access-record). |
 | `parallel` | a whole number of 1 or more | `run` and `resume` use 3, `testcrews` starts all at once | How many agents start at once. |
 | `claude_parallel` | a whole number of 1 or more | `3` | The cap on Claude Code sessions among those agents. |
 | `fix_stuck_minutes` | a number of 0 or more | `20` | How long after a verify's first fix round began its fixers count as stuck, so the last resort takes the rounds left. A project's `verify.json` `fix_stuck_minutes` beats it. |
@@ -491,6 +491,8 @@ All of these live in `~/.compose/` (the folder of `config.json`).
 How agents work on this Mac, and the folders you trust, are in one file outside `~/.compose/`: `~/Library/Application Support/Compose/access.json` on a Mac, else `~/.local/share/compose/access.json`.
 It is kept there because agents have to write in `~/.compose/`, and an agent must not raise its own level.
 It hangs on the home folder alone, so `COMPOSE_CONFIG` does not move it.
+`full` counts only while `HOME` is your account's own home folder; under any other, teammates start as if you had picked none, since an agent can plant a `HOME` with a record of its own.
+`compose access show` prints what the record under the present `HOME` says.
 It holds `{"level": "full" | "checked" | null, "folders": {"<path>": {"at": ..., "wrote": true}}}`; `null` is no choice yet, and teammates then start as with `checked`.
 `wrote` says compose wrote Claude Code's entry.
 Change it through `compose access`, never by hand.
@@ -505,7 +507,7 @@ A bad entry stops the command with one line that names the entry.
 | Line | Fix |
 |---|---|
 | `<path>/access.json is not what compose wrote there: fix it or delete it.` | Delete it, then run `compose access set full` or `checked` and trust your folders again. |
-| `env may not set HOME, or TMPDIR to a folder that opens <path>/access.json` | Remove that name from `env`: it would point agents at another access record, or let them write this one. |
+| `env may not set HOME to another folder, or TMPDIR to one that opens <path>/access.json` | Remove that name from `env`: it would point agents at another access record, or let them write this one. |
 | `active workspace '<name>' is not under "workspaces"` | Add the workspace, or set `workspace` to one that exists. |
 | `provider names are lowercase letters, digits, - and _: '<name>'` | Rename the provider. |
 | `providers.<name> is reserved: openrouter models already route there` | Pick another name. |

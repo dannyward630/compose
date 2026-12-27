@@ -139,11 +139,15 @@ The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a cre
 
 - Codex with the safety check: its sandbox.
   No folder compose adds to it is, holds or lies in the record's folder; one that would is left out.
+  compose passes `sandbox_workspace_write.writable_roots=[]`, so a repo's `.codex/config.toml` adds no folder either.
+  The cost is that writable folders you set in your own `~/.codex/config.toml` do not reach a fenced session.
   A teammate whose own folder would open the record, such as the home folder, does not start.
 - Claude Code with the safety check: a deny rule on the record's folder for its own editing tools and the shell writes it recognises, and the safety check for every other command.
 - pi and Grok: nothing, since they have no check and always run with full access.
 - An agent with full access can do anything.
-- A one-shot Claude Code turn (an implementer or a fix round) may run any shell command and has no such rule, and one through OpenCode or pi has none either.
+- A one-shot Claude Code turn (an implementer or a fix round) has the same deny rule, for its editing tools and the shell writes it recognises; nothing else holds its shell.
+- A one-shot turn through OpenCode or pi has nothing.
+- A `HOME` an agent planted does not lift the level: `full` counts only from your account's own home folder.
 
 These are the folders a Codex session with the safety check may write, and why:
 
@@ -151,7 +155,7 @@ These are the folders a Codex session with the safety check may write, and why:
 |---|---|---|
 | its own folder, `/tmp` and `$TMPDIR` | everyone but the test reader | Codex's `workspace-write` always gives them |
 | the git dirs of its folder | everyone but the test reader | a commit in a worktree writes in the main checkout's `.git` |
-| the project's results folder | teammates and the team lead | briefs, reports and the board are there |
+| the project's results folder | teammates and the team lead | briefs, reports and the board are there; left out when a link leads it outside its checkout |
 | the `--work-repo` worktree and its git dirs | a teammate with a work repo | its work is there |
 | `~/.compose` | the team lead | every compose command it runs writes locks, `load.json`, `shed.json`, `history.jsonl`, pins and other state straight into it |
 | the treehouse pool | the team lead | compose makes and frees worktrees there |
@@ -159,7 +163,8 @@ These are the folders a Codex session with the safety check may write, and why:
 What still could change the record, or start an agent past its level:
 
 - An agent that has herdr run a command in a pane of its own, which is outside its sandbox.
-- compose's other files in `~/.compose`, some of which run outside the sandbox: `env` in `config.json` can name another `PATH` or `CODEX_HOME`, for example.
+- compose's other files in `~/.compose`, some of which run outside the sandbox: `env` in `config.json` can name another `PATH` or `CODEX_HOME`, `models` can name a pi or Grok id, which has no safety check, and `~/.compose/src` is compose's own code, where the default install puts it.
+- Project files that run outside any sandbox: `.mcp.json` (compose approves its servers for teammates), `.claude/settings.json`, `.codex/config.toml`, the commands in `verify.json`, and tests.
 - A hook or a setting written into a checkout's git dirs, which the next git command outside the sandbox runs.
 
 ### Hooks, panes and signing in

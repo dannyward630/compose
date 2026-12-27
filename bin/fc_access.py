@@ -85,12 +85,12 @@ def set_level(level):
         raise ValueError(f'access is "full" or "checked", not {level!r}.')
     with _locked():
         _save({**fc_accessfile.read(), "level": level})
-    cfg, trusted = _old()
+    cfg = _old()[0]
     with contextlib.suppress(OSError):  # the choice is made: an old record that stays counts for nothing, and `show` still names it
         if cfg:
             fc_config.write_config({k: v for k, v in cfg.items() if k != "access"})
-        if trusted:
-            trusted.unlink()
+        for name in ("trusted.json", "trusted.json.lock"):
+            fc_config.CONFIG_PATH.with_name(name).unlink(missing_ok=True)
 
 def trust(folder):
     _persons_own()
