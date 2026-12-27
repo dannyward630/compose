@@ -119,12 +119,13 @@ The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a cre
 - With `checked` or none, a Claude teammate runs in Claude Code's auto mode, whose safety check refuses what looks dangerous.
 - After 3 refusals in a row or 20 in all, Claude Code used to go back to asking, and the teammate stopped there.
 - It is now refused instead and the work goes on, and a turn ends by itself after 20 refusals in a row.
+- An `ask` rule in the person's or the repo's Claude Code settings is refused for a teammate too, so what teammates need there is an `allow` rule.
 - The servers in a repo's `.mcp.json` are approved for teammates, except one the person rejected.
 
-- With `full`, a Codex teammate or team lead runs with `--dangerously-bypass-approvals-and-sandbox` in place of the fence in the next three lines: no sandbox and no approval prompt, with the cwd still trusted.
+- With `full`, a Codex teammate or team lead runs with `--dangerously-bypass-approvals-and-sandbox` in place of `-s workspace-write -a never` and the network setting: no sandbox and no approval prompt, with the cwd still trusted and the same `--add-dir` folders.
 - With `checked` or none, a Codex teammate or a Codex team lead runs in MH-9's fence: `-s workspace-write -a never`, the network on, and the cwd trusted.
 - `--add-dir` gives the Codex session the results folder and the checkout's git dirs, and the team lead also gets compose's config folder and the treehouse pool.
-- A Codex session may therefore write inside its cwd and every folder the fence adds, and it may use the network; with `-a never` it never waits on an approval prompt.
+- A fenced Codex session may therefore write inside its cwd and every folder the fence adds, and it may use the network; with `-a never` it never waits on an approval prompt.
 - Codex's one-shot fence is a departure from MH-9's words the product owner confirmed (NEB-1533, 2026-10-22): the test reader's turn gets `-s read-only`, and every other one-shot turn gets `-s workspace-write` with the network on and `--add-dir` for the git dirs only.
 
 - A Grok teammate runs with `--permission-mode bypassPermissions` and no sandbox: it never waits on an approval, it uses the network, and it may write anywhere your user can, as a pi teammate may.

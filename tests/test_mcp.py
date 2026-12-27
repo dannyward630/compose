@@ -41,6 +41,14 @@ class RoleMcp(unittest.TestCase):
         with mock.patch("subprocess.run", side_effect=FileNotFoundError("claude")):
             self.assertEqual(fc_mcp.installed_servers("/w"), [])
 
+    def test_an_unreadable_list_takes_the_names_from_the_folders_mcpjson(self):
+        cwd = Path(tempfile.mkdtemp())
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("claude", 120)):
+            for text, want in [(None, []), ('{"mcpServers": {"my shop.db": {}, "graft": {}}}', ["my_shop_db", "graft"]), ("{half", []), ("[]", [])]:
+                if text is not None:
+                    (cwd / ".mcp.json").write_text(text)
+                self.assertEqual(fc_mcp.installed_servers(cwd), want, text)
+
     def test_disallowed(self):
         self.assertEqual(set(fc_mcp.disallowed("planner", P)), pat(*P))
         for r, s in [(r, s) for r in ("designer", "design-review", "design-003", "figma") for s in (P, P + ["claude_ai_Figma"])]:

@@ -1,6 +1,8 @@
 """Per-role MCP server policy."""
+import json
 import re
 import subprocess
+from pathlib import Path
 
 DESIGNER = ("figma", "framelink-figma")
 
@@ -64,7 +66,16 @@ def server_lines(cwd, settings=None):
 
 
 def installed_servers(cwd):
-    return [re.sub(r"[^A-Za-z0-9_-]", "_", line.split(": ", 1)[0]) for line in server_lines(cwd) or []]
+    """The names of the servers a session in `cwd` would load, as their tool patterns spell them."""
+    lines = server_lines(cwd)
+    if lines is None:  # not known: deny at least the repo's own, which a teammate's settings approve
+        try:
+            names = list(json.loads((Path(cwd) / ".mcp.json").read_text())["mcpServers"].keys())
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            names = []
+    else:
+        names = [line.split(": ", 1)[0] for line in lines]
+    return [re.sub(r"[^A-Za-z0-9_-]", "_", name) for name in names]
 
 
 def server_states(lines):
