@@ -26,26 +26,37 @@ def _dollars(price, input, cache_created, cache_read, output):
 
 
 def weight(model):
-    """The price that weighs a model's tokens: its own, else its family's newest; None for no Claude family."""
+    """The price that weighs a model's tokens: its own, else its family's newest; None for no Claude family. A two-number
+    price of a Claude model gets its cache prices by the family's built-in ratios to input."""
     price = _price(model) or _price(re.sub(r"(-\d{8})?(\[.*\])?$", "", model))
     family = FAMILY.match(model)
-    if price or not family:
+    if not family:
         return price
-    priced = [(tuple(map(int, m[2].split("-")[1:])), key) for key in fc_config.PRICES
-              for m in [FAMILY.match(key)] if m and m[1] == family[1]]
-    return _price(max(priced)[1].replace("claude:", "", 1)) if priced else None
+    if not price:
+        key = _newest(fc_config.PRICES, family[1])
+        price = key and _price(key.replace("claude:", "", 1))
+    if price and len(price) == 2:
+        base = fc_config.BUILTIN_PRICES[_newest(fc_config.BUILTIN_PRICES, family[1])]
+        price = (*price, price[0] * base[2] / base[0], price[0] * base[3] / base[0])
+    return price
+
+
+def _newest(prices, family):
+    """The key of the family's newest version in a price table, or None."""
+    priced = [(tuple(map(int, m[2].split("-")[1:])), key) for key in prices
+              for m in [FAMILY.match(key)] if m and m[1] == family]
+    return max(priced)[1] if priced else None
 
 
 def used_on(path, day):
-    """The weighed tokens of a session and its subagents on one day; None when a model has no weight."""
+    """The weighed tokens of a session and its subagents on one day; None when a model has no weight. A session log that is
+    missing or unreadable raises; a subagent's is left out."""
     dollars = 0.0
     for n, log in enumerate(fc_sessions.with_subagents(path)):
         try:
             models = fc_sessions.by_model(log, day)
-        except FileNotFoundError:  # gone: it counts as nothing
-            continue
-        except (OSError, ValueError, TypeError, AttributeError):  # a damaged subagent log costs only itself
-            if n:
+        except (OSError, ValueError, TypeError, AttributeError):
+            if n:  # a subagent's log that is gone or damaged costs only itself
                 continue
             raise
         for model, sums in models.items():

@@ -261,7 +261,7 @@ class UsedOnADay(unittest.TestCase):
         self.assertEqual(self.used(asst("m1", new, output_tokens=100)), 500)
         self.assertIsNone(fc_cost.ref_dollars(new, 0, 0, 0, 100))
         with mock.patch.dict(fc_cost.fc_config.PRICES, {"claude-opus-5-10": (8, 40), "claude:claude-opus-5-9": (400, 2000)}):
-            self.assertEqual(self.used(asst("m1", new, cache_read_input_tokens=100)), 200)  # 10 beats 9; two numbers: cache at input price
+            self.assertEqual(self.used(asst("m1", new, cache_creation_input_tokens=100, cache_read_input_tokens=100)), 260)  # 10 beats 9; two numbers: cache by the family's ratios
             self.assertEqual(self.used(asst("m1", "claude-opus-5-5[1m]", output_tokens=100)), 500)  # its own, not the newest
         self.assertIsNone(fc_cost.weight("claude-newthing-1"))
 
@@ -270,16 +270,16 @@ class UsedOnADay(unittest.TestCase):
         yesterday = time.mktime(time.strptime(START, "%Y-%m-%d %H:%M:%S")) - 86400
         write(sub / "agent-a.jsonl", [asst("a", "claude-opus-5-5", input_tokens=10)])
         write(sub / "workflows" / "wf" / "agent-b.jsonl", ['["assistant"]', asst("b", "claude-opus-5-5", input_tokens=20)])
+        write(sub / "agent-bad.jsonl", [asst("x", input_tokens="many")])
         write(sub / "agent-old.jsonl", [asst("o", "claude-opus-5-5", input_tokens=40)], yesterday)
         write(sub / "workflows" / "wf" / "journal.jsonl", [asst("j", "claude-opus-5-5", input_tokens=80)])
         write(sub / "agent-a.meta.json", ["{}"])
         (sub / "agent-gone.jsonl").symlink_to(sub / "nowhere")
         real, opened = open, []
         with mock.patch("builtins.open", lambda f, *a, **k: (opened.append(Path(f).name), real(f, *a, **k))[1]):
-            self.assertEqual(self.used(asst("m1", "claude-opus-5-5", input_tokens=1)), 11)  # agent-b is damaged
+            self.assertEqual(self.used(asst("m1", "claude-opus-5-5", input_tokens=1)), 31)  # agent-bad and agent-gone are left out
         self.assertNotIn("agent-old.jsonl", opened)
-        write(sub / "workflows" / "wf" / "agent-b.jsonl", [asst("b", "claude-opus-5-5", input_tokens=20)])
-        self.assertEqual(self.used(asst("m1", "claude-opus-5-5", input_tokens=1)), 31)
+        self.assertRaises(FileNotFoundError, fc_cost.used_on, self.home / "none.jsonl", self.DAY)
 
 
 def project():

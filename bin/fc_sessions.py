@@ -99,6 +99,8 @@ def _read(p, st, by_day=False):
                 obj = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(obj, dict):
+                continue
             msg = obj.get("message")
             if obj.get("type") != "assistant" or not isinstance(msg, dict):
                 continue
