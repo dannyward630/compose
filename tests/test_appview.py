@@ -606,6 +606,13 @@ class InFleet(unittest.TestCase):
                 got = [(i["id"], i["line"], i["by"], i["options"]) for i in self.view()["waiting"]]
                 self.assertEqual(got, [("WAIT1", "Which resume?", "lead", ["The one changed last", "The first one"]), ("WAIT2", "Which resume?", "", [])])
 
+    def test_the_managers_commands_are_no_choice_for_a_person(self):
+        fc_fleetview.fc_waiting.open_item(self.proj, "attend", "halt:t", "OpenRouter has no credit left.", "top up, then compose resume")
+        fc_fleetview.fc_waiting.open_item(self.proj, "go", "go:abc", "Put it up for review?", "compose stack --submit --project shop")
+        got = {i["kind"]: (i["recommendation"], i["options"]) for i in self.view()["waiting"]}
+        self.assertEqual((got["attend"], got["go"]), (("", []), ("", ["Go", "Not yet"])))
+        self.assertIn("compose resume", " ".join(fc_fleetview.fc_waiting.footer([{**i, "project": "shop"} for i in fc_fleetview.fc_waiting.open_items(self.proj) if i["key"] == "halt:t"])))
+
     def test_a_malformed_linear_link_never_stops_the_fleet(self):
         with mock.patch.object(fc_core, "read_link", return_value={"project": "https://[bad/project/x"}):
             self.assertIsNone(self.view()["product"])

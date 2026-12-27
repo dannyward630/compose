@@ -117,6 +117,7 @@ When this cannot be worked out, `team` is empty and `waits` is false.
 `verify` also lists the `stages` its last round ran, each with a `name` (`checks`, `browser`, `review`, `criteria`, `design` or `layers`, in that order), a `result` (`passed`, `failed` or `unsure`), and how many were `bad` of its `total`.
 `unsure` is only for `criteria` that were doubted and failed nothing, and a damaged file gives no stages.
 Each waiting item also says `by`, the role that raised it (or `""`), and its `options`, the recommended one first (empty when it has none).
+The go for a push and a payment halt carry no `recommendation` here: it is a command, which the manager reads in `compose waiting`.
 A `go` item's options are `Go` and `Not yet`, and a `confirm` item's is `Confirm` alone: a change to a decision is typed.
 `compose fleet --manager <session>` prints only the projects that engineering manager session drives, and the flag repeats for more sessions.
 The other projects are not read, so a panel that shows a few managers polls it cheaply in a repo with many projects.

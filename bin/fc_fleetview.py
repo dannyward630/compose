@@ -193,8 +193,9 @@ def state(repo, proj, cache, feature, base):
     questions = map_questions(cache)
     try:
         items = fc_waiting.open_items(proj)
+        shown = [{**i, "recommendation": ""} if str(i["key"]).startswith(("go:", "halt:")) else i for i in items]  # a command compose wrote for the manager, who reads it in `compose waiting`
         waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")}, **{k: i[k] for k in fc_waiting.STOP_KEYS if k in i}, **asked(proj, i, questions)}
-                   for i in items]
+                   for i in shown]
     except (OSError, ValueError, KeyError, TypeError):
         items, waiting = [], []
     try:
