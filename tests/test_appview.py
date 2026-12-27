@@ -699,15 +699,16 @@ class SeveralRepos(unittest.TestCase):
         self.assertEqual(self.left_out, [("/locked", None, "PermissionError: /locked")])  # it may hold projects; the others hold none
         self.assertEqual((self.fleet("--repo", "/notes", "--repo", "/gone"), self.left_out), ([], []))
 
-    def test_one_repo_alone_is_as_before(self):
+    def test_one_repo_alone_leaves_out_what_cannot_be_read_and_takes_its_time(self):
         self.assertEqual(self.fleet("--repo", "/shop/web"), [("cart", "/shop/web", []), ("pay", "/shop/web", [])])
-        self.assertIsNone(self.left_out)
+        self.assertEqual(self.left_out, [])
         self.assertEqual(self.fleet("--repo", "/notes"), [])
         self.assertEqual(self.fleet(), [])  # "." is no repo here
-        with self.assertRaises(FileNotFoundError):
-            self.fleet("--repo", "/gone")
-        with self.assertRaises(ValueError):
-            self.fleet("--repo", "/shop", broken=["pay"])
+        with mock.patch.object(fc_fleetview, "budget", side_effect=AssertionError("timed")):
+            self.assertEqual(self.fleet("--repo", "/shop", broken=["pay"]), [("cart", "/shop", [])])
+        self.assertEqual(self.left_out, [("/shop", "pay", "ValueError: damaged")])
+        with self.assertRaises(ValueError):  # one project asked for by name is as before
+            self.fleet("--repo", "/shop", "--project", "pay", broken=["pay"])
 
     def test_the_same_repo_twice_prints_once_and_names_every_folder_that_led_to_it(self):
         self.assertEqual(self.fleet("--repo", "/shop-wt", "--repo", "/blog", "--repo", "/shop/web", "--manager", "w3:p4"),

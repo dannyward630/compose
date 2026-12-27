@@ -304,11 +304,13 @@ def views(a, projects, asked, left_out=None):
 
 def several(a):
     """(projects, left_out) of every --repo, in the order given, a repository named by several folders once. A folder in no repository
-    adds nothing. What cannot be read, or a repository that takes too long, is in `left_out` and hides nothing else."""
+    adds nothing. What cannot be read, or a repository that takes too long, is in `left_out` and hides nothing else. A repository asked about
+    alone may take its time: it holds up no other."""
+    limit = budget if len(a.repos) > 1 else contextlib.nullcontext
     by_repo, out, left_out = {}, [], []
     for r in a.repos:
         try:
-            with budget():
+            with limit():
                 c = fc_core.checkout(r)
         except (OSError, TookTooLong) as e:  # a folder this process may not look into
             left_out += left([r], None, e)
@@ -318,7 +320,7 @@ def several(a):
     for asked in by_repo.values():
         damaged, missed = {}, []
         try:
-            with budget():
+            with limit():
                 found = views(a, fc_core.all_projects(Path(asked[0]).resolve(), damaged), asked, missed)
         except (Exception, SystemExit, TookTooLong) as e:
             left_out += left(asked, None, e)
@@ -342,7 +344,8 @@ def cmd_fleet(a):
     many = len(getattr(a, "repos", ())) > 1
     if many and a.project:
         sys.exit("fleet --project takes one --repo")
-    projects = {} if many else fc_core.all_projects(Path(a.repo).resolve())
+    lenient = many or (a.json and not a.project and bool(getattr(a, "repos", ())))  # a program is told what was left out, a person sees the error
+    projects = {} if lenient else fc_core.all_projects(Path(a.repo).resolve())
     if a.project:
         if a.project not in projects:
             sys.exit(f"no project {a.project!r}; known: {sorted(projects)}")
@@ -353,9 +356,9 @@ def cmd_fleet(a):
         got = show_manager(projects[a.project][1])
         print(json.dumps(got, indent=2))
         sys.exit(0 if got["shown"] else 1)
-    found, left_out = several(a) if many else (views(a, projects, [a.repo]), [])
+    found, left_out = several(a) if lenient else (views(a, projects, [a.repo]), [])
     if a.json:
-        print(json.dumps({"projects": found, **({"left_out": left_out} if many else {})}, indent=2))
+        print(json.dumps({"projects": found, **({"left_out": left_out} if lenient else {})}, indent=2))
         return
     for x in left_out:
         print(f"fleet: left out {x['project'] or 'every project'} of {x['asked']}: {x['why']}", file=sys.stderr)
