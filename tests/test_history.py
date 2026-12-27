@@ -56,6 +56,11 @@ class Record(Repo):
         (self.cfg / "history.jsonl").mkdir()
         fc_history.record(self.proj, self.repo, "run-start", tasks=1)
 
+    def test_a_line_added_after_a_read_is_read(self):  # the parsed file is kept between reads
+        for want in (1, 2):
+            fc_history.record(self.proj, self.repo, "run-start", tasks=want)
+            self.assertEqual([e["tasks"] for e in fc_history.read(self.repo)], [1, 2][:want])
+
     def test_read_filters_by_project_and_keeps_the_newest_in_order(self):
         for i in range(5):
             fc_history.record(self.proj, self.repo, "task", task=f"00{i}")
@@ -98,7 +103,7 @@ class RunWrites(Repo):
         first = self.lines()
         self.assertEqual([e["kind"] for e in first], ["run-start", "task", "task", "run-end"])
         self.assertEqual((first[1]["task"], first[1]["model"], first[1]["attempts"], first[1]["outcome"]), ("001", "m", 2, "passed"))
-        self.assertEqual((first[-1]["tasks"], first[-1]["passed"], first[-1]["outcome"], first[-1]["providers"]["prov"]), (2, 2, "passed", {"calls": 2, "tokens_in": 2000, "tokens_out": 400}))
+        self.assertEqual((first[-1]["tasks"], first[-1]["passed"], first[-1]["outcome"], first[-1]["providers"]["prov"]), (2, 2, "passed", {"calls": 2, "tokens_in": 2000, "tokens_out": 400, "cost": 0.2}))
         self.assertEqual((first[1]["reference_cost"], first[-1]["reference_cost"]), (0.25, 0.5))  # a Claude Code task's list price, kept beside the $0 it paid
         shutil.rmtree(self.proj / "results" / "crew", ignore_errors=True)
         (self.proj / "results" / "run.log").unlink(missing_ok=True)
@@ -138,7 +143,7 @@ class VerifyWrites(Repo):
         (self.proj / "results" / "verify.json").write_text('{"rounds": []}')
         with mock.patch.object(fc.fc_verify, "run_stages", return_value=(passed, {"checks": []}, "" if passed else "finding")), mock.patch.object(fc_ledger, "verify_record"), \
                 mock.patch.object(fc.fc_verify.fc_costevent, "verify_events", return_value=[]), mock.patch.object(fc.fc_tasks, "load_tasks", return_value=[{"id": "001"}]), \
-                mock.patch.object(fc.fc_core.LEDGER, "snapshot", return_value={"total": 0.37}), mock.patch.object(fc.fc_verify, "verify_failed"), \
+                mock.patch.object(fc.fc_core.LEDGER, "snapshot", return_value={"jev": {"calls": 2, "cost": 0.37, "priced": True}, "total": 0.37}), mock.patch.object(fc.fc_verify, "verify_failed"), \
                 mock.patch.object(fc.fc_linear, "linear_reconcile"), mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_verify.fc_worktree, "dirty_paths", return_value=[]), \
                 mock.patch.object(fc.fc_verify.fc_worktree, "review_base", return_value="main"), \
                 mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(stdout="main\n", returncode=0)), \
@@ -150,7 +155,7 @@ class VerifyWrites(Repo):
             self.verify(passed)
         got = [(e["kind"], e.get("round"), e.get("rounds"), e["outcome"]) for e in self.lines()]
         self.assertEqual(got, [("verify-round", 1, None, "pass"), ("verify-end", None, 1, "pass"), ("verify-round", 1, None, "fail"), ("verify-end", None, 1, "fail")])
-        self.assertEqual(self.lines()[1]["cost"], 0.37)
+        self.assertEqual((self.lines()[1]["cost"], self.lines()[1]["providers"]), (0.37, {"jev": {"calls": 2, "tokens_in": 0, "tokens_out": 0, "cost": 0.37}}))
 
     def test_a_passing_verify_closes_its_tab_and_a_failing_one_keeps_it(self):
         for passed, closed in ((True, [("w9", "verify")]), (False, [])):

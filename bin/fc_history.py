@@ -2,6 +2,7 @@
 user's config. It lives outside every worktree, so it outlives `crew stop`, a returned worktree and a rerun that overwrites
 results/ and run.log. A line carries numbers and an outcome word, never a prompt, a log or a secret."""
 
+import functools
 import json
 import time
 from pathlib import Path
@@ -27,8 +28,9 @@ def main_repo(repo):
 
 
 def providers(snapshot):
-    """The calls and tokens per provider of a ledger snapshot, which `cost` totals across runs."""
-    return {p: {k: r.get(k, 0) for k in ("calls", "tokens_in", "tokens_out")} for p, r in snapshot.items() if p != "total" and isinstance(r, dict)}
+    """The calls, tokens and dollars per provider of a ledger snapshot, which `cost` totals across runs; `priced` False when some of its
+    calls came back without a price."""
+    return {p: {**{k: r.get(k, 0) for k in ("calls", "tokens_in", "tokens_out", "cost")}, **({} if r.get("priced", True) else {"priced": False})} for p, r in snapshot.items() if p != "total" and isinstance(r, dict)}
 
 
 def record(proj, repo, kind, **fields):
@@ -45,20 +47,29 @@ def record(proj, repo, kind, **fields):
         pass
 
 
-def read(repo, project=None, last=SHOWN):
-    """The newest `last` lines of this repository's history (one project's with `project`), oldest first; a line that does not parse is skipped."""
-    try:
-        text = path().read_text()
-    except OSError:
-        return []
-    here, out = main_repo(repo), []
-    for raw in text.splitlines():
+@functools.lru_cache(maxsize=1)
+def _lines(path, stamp):
+    """Every line of the history that parses, kept while the file's `stamp` holds: `fleet` asks for each project of each repository in one call. The lines are shared: no reader changes one."""
+    out = []
+    for raw in path.read_text().splitlines():
         try:
             e = json.loads(raw)
         except ValueError:
             continue
-        if isinstance(e, dict) and e.get("repo") == here and project in (None, e.get("project")):
+        if isinstance(e, dict):
             out.append(e)
+    return out
+
+
+def read(repo, project=None, last=SHOWN):
+    """The newest `last` lines of this repository's history (one project's with `project`), oldest first; a line that does not parse is skipped."""
+    try:
+        st = path().stat()
+        lines = _lines(path(), (st.st_ino, st.st_mtime_ns, st.st_size))
+    except OSError:
+        return []
+    here = main_repo(repo)
+    out = [e for e in lines if e.get("repo") == here and project in (None, e.get("project"))]
     return out[-last:] if last else out
 
 

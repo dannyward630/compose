@@ -583,7 +583,8 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     fc_core.say((f"review {'PASS' if ok else 'FAIL'} (review and acceptance only; the full verify runs the checks and e2e)" if review_only else
                  f"smoke {'PASS' if ok else 'FAIL'} ({', '.join('no ' + x for x in left_out)})" if left_out else f"verify {'PASS' if ok else 'FAIL'}")
                 + f"  wall {fc_core.fmt(final['seconds'])}  rounds={len(rounds)}")
-    fc_history.record(proj, repo, "verify-end", rounds=len(rounds), seconds=final["seconds"], cost=final["cost"]["total"], reference_cost=final["cost"].get("reference"), outcome="pass" if ok else "fail")
+    fc_history.record(proj, repo, "verify-end", rounds=len(rounds), seconds=final["seconds"], cost=final["cost"]["total"], reference_cost=final["cost"].get("reference"),
+                      providers=fc_history.providers(final["cost"]), outcome="pass" if ok else "fail")
     if ok and not left_out:
         fc_linear.linear_reconcile(proj, verified=True)
     fc_core.say(fc_core.LEDGER.line())
