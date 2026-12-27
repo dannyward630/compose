@@ -573,8 +573,9 @@ def main():
         fc_update.hold(a.cmd, proj.name, ns.repo)
         fc_pin.pin(proj, ns.repo)
     if a.fn not in (fc_access.cmd_access, fc_config.cmd_workspace, fc_hooks.cmd_guard, fc_rewake.cmd_rewake, fc_hooks.cmd_skillcheck):  # the hooks run in every session: no config, no output
-        read_only = getattr(a, "dry_run", False) or (a.cmd == "doctor" and a.json)  # the latter for the app's setup screen
-        ws = fc_config.apply_config(move=not read_only, harness=getattr(a, "harness", None))  # "default" when no workspace is chosen
+        report = a.cmd == "doctor" and a.json  # for the app's setup screen
+        read_only = getattr(a, "dry_run", False) or report
+        ws = fc_config.apply_config(move=not read_only, harness=getattr(a, "harness", None), report=report)  # "default" when no workspace is chosen
         sys.stdout, sys.stderr = fc_core.Scrubbed(sys.stdout), fc_core.Scrubbed(sys.stderr)
         if a.cmd in ("run", "verify", "review", "bench", "resume"):  # the commands that spend; `watch` output stays one line
             fc_core.say(f"workspace {ws}")

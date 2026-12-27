@@ -263,16 +263,17 @@ def fleet_settings(fleet):
         sys.exit(f"{CONFIG_PATH}: fleet.foreground must be a list of role names, not {out['foreground']!r}")
     return out
 
-def apply_config(move=True, harness=None):
+def apply_config(move=True, harness=None, report=False):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
-    OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it."""
+    OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it.
+    `report` (doctor --json) reads a bad `access` as none instead of exiting: the app's setup screen is where it gets repaired."""
     global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, REVIEW_EFFORT, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS, ACCESS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
     harness = session_harness(harness)
     cfg = read_config()
-    ACCESS = access_level(cfg)
+    ACCESS = None if report and cfg.get("access") not in ACCESS_LEVELS else access_level(cfg)
     name, st = settings(cfg, harness)
     PROVIDERS = st.get("providers", {})
     for pname, p in PROVIDERS.items():

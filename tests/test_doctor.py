@@ -604,6 +604,14 @@ compose.main()"""
         self.assertEqual([(a["id"], a["installed"], a["signed_in"]) for a in out["agents"]],
                          [("claude", True, True), ("codex", True, True), ("grok", False, None), ("pi", True, False)])
 
+    def test_json_still_answers_on_a_bad_access_value_which_stops_every_other_command(self):
+        (self.home / ".compose").mkdir()
+        (self.home / ".compose" / "config.json").write_text(json.dumps({"access": "ask"}))
+        out = self.cli()[0]
+        self.assertEqual((out["access"], out["workspace"], bool(out["steps"])), (None, "default", True))
+        with mock.patch.object(fc.fc_config, "read_config", return_value={"access": "ask"}), self.assertRaisesRegex(SystemExit, "access must be"):
+            fc.fc_config.apply_config(move=False)
+
     def test_json_writes_nothing(self):
         compose = self.home / ".compose"
         compose.mkdir()

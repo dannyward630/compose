@@ -14,7 +14,7 @@ import fc_access, fc_claude, fc_config, fc_core
 
 class Access(unittest.TestCase):
     def setUp(self):
-        for k in ("CLAUDECODE", "COMPOSE_HARNESS"):  # the suite run by an agent is not one here
+        for k in ("CLAUDECODE", "COMPOSE_HARNESS", "CODEX_THREAD_ID", "PI_CODING_AGENT"):  # the suite run by an agent is not one here
             os.environ.pop(k, None)
         self.home = Path(os.environ["HOME"])
         config = mock.patch.object(fc_config, "CONFIG_PATH", self.home / ".compose" / "config.json"); config.start(); self.addCleanup(config.stop)
@@ -80,11 +80,48 @@ class Access(unittest.TestCase):
         self.assertEqual((self.records(), json.loads(self.claude.read_text())), ([], {"projects": {}}))
 
     def test_an_agent_cannot_give_itself_access_or_trust(self):
-        for env in ({"COMPOSE_ROLE": "builder"}, {"CLAUDECODE": "1"}):
+        for env in ({"COMPOSE_ROLE": "builder"}, {"CLAUDECODE": "1"}, {"PI_CODING_AGENT": "true"}):
             for action, value in (("set", "full"), ("trust", str(self.shop)), ("untrust", str(self.shop))):
                 with mock.patch.dict(os.environ, env), self.assertRaises(SystemExit) as c: self.run_cmd(action, value)
                 self.assertTrue(c.exception.code.startswith("This is the person's to decide"), c.exception.code)
         self.assertEqual((fc_config.read_config(), self.records(), self.entry(self.shop)), ({}, [], None))
+
+    def test_a_file_of_the_wrong_shape_is_named_in_one_sentence_and_nothing_is_written(self):
+        records, config = self.home / ".compose" / "trusted.json", fc_config.CONFIG_PATH
+        records.parent.mkdir()
+        shop = str(self.shop)
+        for path, text, action in ((records, '{"folders": []}', "show"), (records, '{"folders": null}', "trust"),
+                                   (records, json.dumps({"folders": {shop: {"at": "x"}}}), "untrust"), (records, json.dumps({"folders": {shop: {"wrote": True}}}), "show"),
+                                   (self.claude, "[]", "trust"), (self.claude, '{"projects": []}', "trust"), (self.claude, '{"proj', "trust"),
+                                   (config, "[]", "set"), (config, "{", "show")):
+            for f in (records, config): f.unlink(missing_ok=True)
+            self.claude.write_text("{}")
+            path.write_text(text)
+            with self.subTest(text=text, action=action), self.assertRaises(SystemExit) as c:
+                self.run_cmd(action, {"show": None, "set": "full"}.get(action, shop))
+            self.assertRegex(c.exception.code, f"^{path} is not .*[.]$")
+            self.assertEqual((path.read_text(), records.exists()), (text, path == records))
+
+    def test_null_in_claude_json_counts_as_empty(self):
+        for text in ('{"projects": null}', json.dumps({"projects": {str(self.shop): None}})):
+            self.claude.write_text(text)
+            fc_access.trust(self.shop)
+            self.assertIs(self.entry(self.shop), True)
+            fc_access.untrust(self.shop)
+        self.claude.write_text("[]")
+        self.assertIsNone(fc_claude.claude_trusted(self.shop))
+
+    @unittest.skipUnless(sys.platform == "darwin", "a Mac's disk finds a name typed in any case")
+    def test_a_folder_typed_in_the_wrong_case_is_recorded_as_the_disk_spells_it(self):
+        fc_access.trust(self.home / "SHOP")
+        self.assertEqual((self.records(), self.entry(self.shop)), ([str(self.shop)], True))
+
+    def test_trust_is_taken_back_when_compose_cannot_record_it_and_no_name_is_no_folder(self):
+        with mock.patch.object(fc_access, "_save", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
+            fc_access.trust(self.shop)
+        self.assertIs(self.entry(self.shop), False)
+        os.chdir(self.shop); self.addCleanup(os.chdir, Path(__file__).parent)
+        with self.assertRaisesRegex(ValueError, "Name a folder"): fc_access.trust("")
 
 
 if __name__ == "__main__":

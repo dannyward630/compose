@@ -11,10 +11,36 @@ def _records_path():
 def _records():
     """{folder: {"at": ..., "wrote": ...}}; `wrote` says compose wrote Claude Code's entry, so only then is it taken back."""
     path = _records_path()
+    if not path.exists():
+        return {}
     try:
-        return json.loads(path.read_text())["folders"] if path.exists() else {}
-    except (ValueError, KeyError, TypeError):
-        raise ValueError(f"{path} is not what compose wrote there: fix it or delete it.")
+        records = json.loads(path.read_text())["folders"]
+        if all(isinstance(r, dict) and {"at", "wrote"} <= r.keys() for r in records.values()):
+            return records
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    raise ValueError(f"{path} is not what compose wrote there: fix it or delete it.")
+
+def _config():
+    try:
+        if isinstance(cfg := fc_config.read_config(), dict):
+            return cfg
+    except ValueError:
+        pass
+    raise ValueError(f"{fc_config.CONFIG_PATH} is not a JSON object: fix it, then try again.")
+
+def _claude_file(folder):
+    """Whether there is a ~/.claude.json, refusing one compose cannot write `folder`'s trust into: it is named, never called busy."""
+    path = Path.home() / ".claude.json"
+    if not path.exists():
+        return False
+    try:
+        projects = json.loads(path.read_text()).get("projects")
+        entry = (projects if projects is not None else {}).get(str(folder))
+        (entry if entry is not None else {}).get("hasTrustDialogAccepted")
+    except (ValueError, AttributeError):
+        raise ValueError(f"{path} is not what Claude Code writes there: fix it, then try again.")
+    return True
 
 def _save(records):
     fc_core.atomic_write(_records_path(), json.dumps({"folders": records}, indent=2) + "\n", keep_secrets=True)  # a path is kept exactly
@@ -28,12 +54,28 @@ def _locked():
         yield
 
 def _persons_own():
-    if os.environ.get("COMPOSE_ROLE") or fc_config.session_harness() is not None:
+    # session_harness leaves pi out on purpose (its variable must not pick a `harnesses` block), but an agent in pi is an agent
+    if os.environ.get("COMPOSE_ROLE") or os.environ.get("PI_CODING_AGENT") or fc_config.session_harness() is not None:
         raise ValueError("This is the person's to decide: in the Compose app, or in a terminal of their own.")
 
+def _spelled(path):
+    """`path` as the disk spells it: a Mac finds a folder typed in any case, and Claude Code keys its trust by the real name."""
+    if not hasattr(fcntl, "F_GETPATH"):
+        return path
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return path
+    try:
+        return Path(os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0")[0]))
+    finally:
+        os.close(fd)
+
 def _resolve(folder):
-    asked = Path(folder).expanduser().resolve()
-    return asked, fc_core.main_checkout(asked)
+    if not str(folder):  # Path("") is the current folder, which nobody named
+        raise ValueError("Name a folder.")
+    asked = _spelled(Path(folder).expanduser().resolve())
+    return asked, _spelled(fc_core.main_checkout(asked))
 
 def _problem(asked, main):
     """Why `asked` can never be trusted, or None. samefile, since this Mac's paths ignore case."""
@@ -51,7 +93,7 @@ def set_level(level):
     _persons_own()
     if level not in fc_config.ACCESS_LEVELS:
         raise ValueError(f'access is "full" or "checked", not {level!r}.')
-    fc_config.write_config({**fc_config.read_config(), "access": level})
+    fc_config.write_config({**_config(), "access": level})
 
 def trust(folder):
     _persons_own()
@@ -61,12 +103,16 @@ def trust(folder):
     with _locked():
         records = _records()  # before Claude Code's file is written: an unreadable record must not leave a trust nobody can take back
         wrote = records.get(str(main), {}).get("wrote", False)
-        if (Path.home() / ".claude.json").exists() and not fc_claude.claude_trusted(main):
-            if not fc_claude.keep_trust(main):
-                raise ValueError(f"Claude Code's settings were busy, so {main} was not trusted. Try again.")
-            wrote = True
-        records[str(main)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "wrote": wrote}
-        _save(records)
+        added = _claude_file(main) and not fc_claude.claude_trusted(main)
+        if added and not fc_claude.keep_trust(main):
+            raise ValueError(f"Claude Code's settings were busy, so {main} was not trusted. Try again.")
+        records[str(main)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "wrote": wrote or added}
+        try:
+            _save(records)
+        except OSError:
+            if added:  # a trust with no record could never be taken back
+                fc_claude.keep_trust(main, yes=False)
+            raise
 
 def untrust(folder):
     _persons_own()
@@ -76,13 +122,13 @@ def untrust(folder):
         key = str(asked) if str(asked) in records else str(main)  # a recorded folder may since have become part of another repo
         if key not in records:
             raise ValueError(f"compose has no record of trusting {key}.")
-        if records[key]["wrote"] and (Path.home() / ".claude.json").exists() and not fc_claude.keep_trust(key, yes=False):
+        if records[key]["wrote"] and _claude_file(key) and not fc_claude.keep_trust(key, yes=False):
             raise ValueError(f"Claude Code's settings were busy, so {key} is still trusted. Try again.")
         del records[key]
         _save(records)
 
 def show(folder=None):
-    chosen = fc_config.access_level(fc_config.read_config())
+    chosen = fc_config.access_level(_config())
     records = _records()
     out = {"level": chosen or fc_config.ACCESS_DEFAULT, "chosen": chosen is not None,
            "folders": [{"path": p, "at": r["at"]} for p, r in records.items()]}

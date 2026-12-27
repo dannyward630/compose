@@ -136,13 +136,16 @@ def claude_trusted(path):
     counts, so a repo nested in a trusted folder still asks; outside git, `path` or any parent accepted it.
     An untrusted folder parks a new session at the trust prompt, so `crew start` says so instead of starting one."""
     try:
-        projects = json.loads((Path.home() / ".claude.json").read_text()).get("projects") or {}
-    except (OSError, json.JSONDecodeError):
+        state = json.loads((Path.home() / ".claude.json").read_text())
+    except (OSError, ValueError):
+        return None
+    projects = (state.get("projects") or {}) if isinstance(state, dict) else None
+    if not isinstance(projects, dict):
         return None
     c = fc_core.checkout(path)
     top, main = (c.top, c.main) if c else (None, None)
     folders = [p for p in (path, *path.parents) if not top or p.is_relative_to(top)] + ([main] if main else [])
-    return any((projects.get(str(p)) or {}).get("hasTrustDialogAccepted") for p in folders)
+    return any(isinstance(e := projects.get(str(p)), dict) and e.get("hasTrustDialogAccepted") for p in folders)
 
 def keep_trust(folder, yes=True):
     """Record Claude Code's trust for `folder`, or with `yes` false take it back. True when the file says so. Trust is recorded for a repo
@@ -164,9 +167,11 @@ def keep_trust(folder, yes=True):
     try:
         before = path.read_bytes()
         state = json.loads(before)
-        if not yes and str(folder) not in (state.get("projects") or {}):
+        projects = state.get("projects") or {}
+        if not yes and str(folder) not in projects:
             return True
-        state.setdefault("projects", {}).setdefault(str(folder), {})["hasTrustDialogAccepted"] = yes
+        state["projects"] = projects
+        projects[str(folder)] = {**(projects.get(str(folder)) or {}), "hasTrustDialogAccepted": yes}
         fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)  # mode 600: the file holds account details
         with os.fdopen(fd, "w") as f:
             json.dump(state, f, indent=2)
@@ -175,7 +180,7 @@ def keep_trust(folder, yes=True):
         os.replace(tmp, path)
         tmp = None
         return True
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError, TypeError):  # the last two: a file of another shape
         return False
     finally:
         if tmp:

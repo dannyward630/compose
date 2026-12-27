@@ -15,7 +15,7 @@ This page lists every key, what it means, what it takes, and what happens when i
 - A missing file is an empty config, and every key below then has its default.
 
 `compose workspace` edits the `workspace` and `workspaces` keys and the keys in `auth.json`.
-`compose access set` edits `access`, `full` (the default) or `checked`: how agents work on this Mac, read from the top level only, never from a workspace.
+`compose access set` edits `access`, `full` or `checked`, how agents work on this Mac, read from the top level only, never from a workspace; with no `access`, teammates start as with `checked`.
 Everything else you edit by hand.
 
 ## A full example
