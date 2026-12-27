@@ -423,7 +423,7 @@ def dialog(name):
     lines = read(name, lines=40, source="visible").splitlines()
     rules = [i for i, ln in enumerate(lines) if ln.strip() and set(ln.strip()) <= set("─━-")]
     body = [ln.strip().removeprefix("❯").strip() for ln in lines[rules[-1] + 1 if rules else 0:]]
-    text = " / ".join(ln for ln in body if ln and not set(ln) <= set("─━╌-") and not ln.startswith(("Enter to confirm", "Esc to")))  # a permission prompt frames its command in dashed rules
+    text = " / ".join(ln for ln in body if ln and not set(ln) <= set("─━╌-") and not ln.lower().startswith(("enter to confirm", "esc to")))  # a permission prompt frames its command in dashed rules
     return (grok := fc_harness.grok_dialog(lines)) and (agent(name) or {}).get("agent") == "grok" and grok or text[:400] or "unknown"  # the host is asked only on a match
 
 def login_screen(name):

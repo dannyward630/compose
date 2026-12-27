@@ -1,6 +1,6 @@
 import ast, json, os, re, shlex, shutil, subprocess, sys, time
 from pathlib import Path
-import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_where, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_background, fc_manager, fc_crewbrief, fc_blocks, fc_crewname, fc_testrule
+import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_where, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_background, fc_manager, fc_crewbrief, fc_blocks, fc_crewname, fc_testrule, fc_screens, fc_waiting
 
 
 # ---------- `crew`: teammates, the Claude sessions in the project's space, reporting upward ----------
@@ -160,17 +160,19 @@ def release_ended_slots(proj, agents):
         elif fc_worktree.release_slot(theirs.parent, slot):
             fc_core.say(f"slot     {slot} back to the pool: {c['name']} ended (branch {c.get('branch')} kept)")
 
-def crew_workdir(cwd, wt, name, leased=False):
+def crew_workdir(cwd, wt, name, leased=False, proj=None):
     """(directory, branch) a teammate session works in. A --cwd in a git repo, the project's own repo included and whatever the
     role, gets its own worktree on a new branch under that repo's .claude/worktrees, so no existing checkout (the repo's, a project
     worktree) ever switches branches. A worktree the CLI leased for this one teammate (a test writer's slot) and a plain folder
-    run where pointed; no --cwd runs in the project worktree."""
+    run where pointed; no --cwd runs in the project worktree. A repo never trusted is asked of the person on `proj`'s waiting list."""
     if not cwd:
         return wt, None
     theirs = fc_worktree.common_dir(cwd)
     if not theirs or leased:
         return Path(cwd), None
     if fc_claude.claude_trusted(theirs.parent) is False:
+        if proj:
+            fc_waiting.open_trust(proj, theirs.parent)
         sys.exit(fc_claude.untrusted(theirs.parent))
     return fc_worktree.repo_worktree(cwd, name)
 
@@ -253,9 +255,12 @@ def cmd_crew(a):
     if h and not fc_harness.signed_in(key):
         sys.exit(fc_harness.login_message(key))
     release_ended_slots(proj, live)  # a full pool is mostly the slots of teammates that ended
-    cwd, branch = (wt, None) if repo else crew_workdir(fc_crewbrief.folder(getattr(a, "cwd", None), "--cwd"), wt, name, getattr(a, "leased", False))
+    cwd, branch = (wt, None) if repo else crew_workdir(fc_crewbrief.folder(getattr(a, "cwd", None), "--cwd"), wt, name, getattr(a, "leased", False), proj)
     theirs = fc_worktree.common_dir(repo) if repo else None
-    if not (model.startswith("pi:") or h) and (stop := fc_claude.start_refusal(a.role, Path(cwd).resolve(), theirs and theirs.parent)):
+    stop, untrusted = (None, None) if model.startswith("pi:") or h else fc_claude.start_refusal(a.role, Path(cwd).resolve(), theirs and theirs.parent)
+    if untrusted:
+        fc_waiting.open_trust(proj, untrusted)
+    if stop:
         sys.exit(stop)
     work = None  # with --work-repo the session starts in the project worktree, which Claude Code trusts; only its work is in the repo
     if repo:
@@ -281,20 +286,14 @@ def cmd_crew(a):
     write_report(proj, name, "working", "started")  # before the agent starts: a fast teammate's own report must come after it
     if h:
         pool = (fc_worktree.common_dir(cwd).parent / ".treehouse",) if a.role == "orchestrator" and fc_worktree.use_treehouse() else ()
-        kind, program, argv = h["kind"], h["exe"], fc_harness.crew_argv(model, effort, TRUST_PROMPT + fc_fleet.teammate_rule(), CLI_REPO / "SKILL.md", cwd, crew_dir(proj).parent, work,
-                                                                      more=(fc_config.CONFIG_PATH.parent, *pool) if a.role == "orchestrator" else (), access=fc_config.ACCESS)
+        kind, program, argv = h["kind"], h["exe"], fc_harness.crew_argv(model, effort, TRUST_PROMPT + fc_fleet.teammate_rule(), CLI_REPO / "SKILL.md", cwd, crew_dir(proj).parent, work, more=(fc_config.CONFIG_PATH.parent, *pool) if a.role == "orchestrator" else (), access=fc_config.ACCESS)
     elif model.startswith("pi:"):  # the same teammate in pi: its skills dir is this repo, its thinking level is the entry's effort
-        kind, program, argv = "pi", "pi", ["--tui-mode", "regular", "--no-extensions", "--no-approve",
-              *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []), *fc_providers.pi_args(fc_models.pi_id(model)), "--skill", str(CLI_REPO / "SKILL.md"), "--no-prompt-templates",
-              *(["--thinking", effort] if effort else []), "--model", fc_models.pi_id(model), "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule()]
+        kind, program, argv = "pi", "pi", ["--tui-mode", "regular", "--no-extensions", "--no-approve", *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []), *fc_providers.pi_args(fc_models.pi_id(model)), "--skill", str(CLI_REPO / "SKILL.md"), "--no-prompt-templates", *(["--thinking", effort] if effort else []), "--model", fc_models.pi_id(model), "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule()]
     else:
-        kind, program, argv = "claude", "claude", [
-              *(["--model", fc_claude.claude_id(model)] if fc_claude.claude_id(model) else []), *(["--effort", effort] if effort else []),
-              "--no-chrome", "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule(), "--settings", fc_claude.crew_settings(a.role, cwd),
+        kind, program, argv = "claude", "claude", [*(["--model", fc_claude.claude_id(model)] if fc_claude.claude_id(model) else []), *(["--effort", effort] if effort else []), "--no-chrome", "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule(), "--settings", fc_claude.crew_settings(a.role, cwd),
               *( ["--disallowedTools", *deny] if (deny := fc_mcp.disallowed(a.role, fc_mcp.installed_servers(cwd))) else []),  # no --mcp-config: a `frame0` server would start with the session and idle; `compose frame0` reaches the app without one
               *( [] if fc_mcp.keeps_commands(a.role) else ["--disable-slash-commands"]),  # the team lead keeps `/compact` for the compactor
-              *(["--add-dir", str(work)] if work else []), "--permission-mode", fc_claude.crew_mode(), "--allowedTools", "Bash(npx -y lavish-axi:*)",
-              "Bash(compose frame0:*)"]  # `compose frame0 up|draw|export|pages|lint` runs with no prompt in the session that draws; the flag swallows what follows, so it stays last
+              *(["--add-dir", str(work)] if work else []), "--permission-mode", fc_claude.crew_mode(), "--allowedTools", "Bash(npx -y lavish-axi:*)", "Bash(compose frame0:*)"]  # `compose frame0 up|draw|export|pages|lint` runs with no prompt in the session that draws; the flag swallows what follows, so it stays last
     argv = fc_claude.spill_settings(argv, crew_dir(proj) / f"{name}.settings") if kind == "claude" else argv  # 50 MCP servers make the command 2.5 KB: past a starting shell's tty line (#461)
     try:
         made = fc_fleet.start_teammate(proj, space, title, cwd, env, agent, kind, program, argv, role=a.role, labels=fc_background.teammate_labels(proj, a.role, title))
@@ -317,12 +316,13 @@ def cmd_crew(a):
     if not model.startswith("pi:") and (h is None or h["herdr_ready"]):
         fc_fleet.ready(agent)  # the host says ready before Claude's box exists; a brief typed before it is kept unsent or lost
     try:  # the brief goes in only now: the start returns once the session is idle and ready, and one launched on a prompt works on it at once, so it never looked ready and every start ran into the timeout
+        if fc_screens.on(agent):  # the host calls some of these questions idle, and the brief typed there would answer one
+            raise RuntimeError("agent_blocked")
         fc_fleet.prompt(agent, first, check=True)
     except RuntimeError as e:
         if "agent_blocked" in str(e):  # a dialog before the first prompt (an MCP server, trust) is the product owner's to answer: keep the tab for it
-            whose = h["name"] if h else "Claude Code"
-            crew_hold(proj, record, tab, pane, f"waiting at a {whose} dialog before its brief", f"waits at a {whose} dialog, so it has not taken its brief",
-                      "for the product owner to answer it there; then send the brief with", first)
+            whose = h["name"] if h else "pi" if model.startswith("pi:") else "Claude Code"
+            crew_hold(proj, record, tab, pane, f"waiting at a {whose} dialog before its brief", f"waits at a {whose} dialog, so it has not taken its brief", "for the product owner to answer it, there or in the Compose app; then send the brief with", first)
         crew_unstart(proj, name, pane, tab)
         sys.exit(f"teammate {name} came up but did not take its brief ({e}); its tab is closed and nothing is left registered: run the same crew start again")
     fc_fleet.pane_label(pane, title=f"{name}: {title}")
@@ -346,24 +346,24 @@ def cmd_crew(a):
     for p in fc_fleet.pane_processes(pane)[:1]:  # a teammate works for hours: the Mac stays awake for as long as its session lives
         fc_proc.keep_awake(p["pid"])
     fc_fleet.name_manager(proj)
-    print(f"teammate {name} started in tab {title!r} of space {slug} on {model}{f' ({effort} effort)' if effort else ''}"
-          f"{f' from {why_model}' if why_model else ''}; it reports with `compose report`, `watch` wakes on it")
+    print(f"teammate {name} started in tab {title!r} of space {slug} on {model}{f' ({effort} effort)' if effort else ''}{f' from {why_model}' if why_model else ''}; it reports with `compose report`, `watch` wakes on it")
 
-def write_report(proj, name, state, message):
+def write_report(proj, name, state, message, **more):
     with open(crew_dir(proj) / f"{name}.status", "a") as f:
-        f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": state, "message": message}) + "\n")
+        f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": state, "message": message, **more}) + "\n")
 
 def crew_hold(proj, record, tab, pane, why, text, then, first):
     """End a crew start whose session is up but not on its brief: its tab and record stay for the product owner, and it is reported blocked."""
     name = record["name"]
     if not tab and (tab := fc_background.show(pane)):  # a background teammate gets a tab now, so there is somewhere to answer it
         fc_core.atomic_write(crew_dir(proj) / f"{name}.json", json.dumps({**record, "tab": tab, "pane": pane}, indent=2))
-    dialog = fc_fleet.dialog(record["agent"])
+    dialog, screen = fc_fleet.dialog(record["agent"]), fc_screens.on(record["agent"])
+    if asked := bool(screen) or fc_fleet.agent_status(record["agent"]) == "blocked":  # else no look could tell when it is answered: the report asks
+        fc_waiting.open_stop(proj, record["agent"], dialog, pane, screen)
     crew_up(proj, name)
-    write_report(proj, name, "blocked", f"{why}: {dialog}")
+    write_report(proj, name, "blocked", f"{why}: {dialog}", **({"asked": True} if asked else {}))
     crew_attention(proj, name, "blocked", dialog)
-    sys.exit(f"teammate {name} came up but {text}: {dialog}\nIts tab {record['title']!r} is left open {then}: "
-             f"compose crew prompt --project {proj.name} --role {record['role']} {shlex.quote(first)}")
+    sys.exit(f"teammate {name} came up but {text}: {dialog}\nIts tab {record['title']!r} is left open {then}: compose crew prompt --project {proj.name} --role {record['role']} {shlex.quote(first)}")
 
 def crew_unstart(proj, name, pane, tab):
     """Undo a crew start that did not take: stop what runs in its pane, close its tab (and the pane, where a host makes one without a

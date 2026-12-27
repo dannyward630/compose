@@ -222,7 +222,7 @@ class InFlight(unittest.TestCase):
         lines = lambda: [l for l in fc.fc_status.render_status(self.repo, [self.proj]).split("\n") if l.startswith("  trust")]
         with mock.patch.object(fc.fc_core, "checkout", lambda path: found):
             claude.write_text(json.dumps({"projects": {str(main.parent): {"hasTrustDialogAccepted": True}}}))
-            self.assertIn(f"run `claude` in {main},", "".join(lines()))
+            self.assertIn(f"`compose access trust {main}`", "".join(lines()))
             claude.write_text(json.dumps({"projects": {str(main): {"hasTrustDialogAccepted": True}}}))
             self.assertEqual(lines(), [])
 

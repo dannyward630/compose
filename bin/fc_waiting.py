@@ -6,7 +6,7 @@ import ast, fcntl, json, re, sys, time
 from pathlib import Path
 from contextlib import contextmanager
 
-import fc_core, fc_tasks, fc_herdr, fc_fleet, fc_ask
+import fc_core, fc_tasks, fc_claude, fc_access, fc_herdr, fc_fleet, fc_ask, fc_screens
 
 KINDS = ("answer", "go", "attend", "confirm", "review")
 STOPS = ("answer", "go", "attend")  # the kinds that hold work until the owner acts
@@ -14,6 +14,7 @@ LINE_MAX = 1000  # a safety bound on what an item stores, not a display width: a
 OLD_LINE_MAX = 120  # what an item stored before the bound was raised: a field of exactly this length ending in `...` is a cut copy (see _heal)
 PREFIX = "WAIT"  # an item is WAIT<n>: four letters, so it is never read as a question id (at most three, fc_ask.CARD_ID), and maps do number questions W1, W2
 ITEM_KEYS = ("id", "key", "kind", "line", "stops")  # what every reader of an item relies on
+STOP_KEYS = ("ask", "program", "folder", "pane")  # the question an agent program stopped at (fc_screens), each only when known: the Compose app answers it from them
 
 def _path(proj):
     """The waiting list file of a project."""
@@ -73,19 +74,35 @@ def _new(data, kind, key, line, recommendation="", ids=(), issue=None):
     data["next"] += 1
     return item
 
-def open_item(proj, kind, key, line, recommendation="", ids=(), issue=None):
-    """The open item with that key when one exists, showing the text it is given now, else a new open item with the next id (WAIT<n>)."""
+def open_item(proj, kind, key, line, recommendation="", ids=(), issue=None, stop=None):
+    """The open item with that key when one exists, showing the text (and the STOP_KEYS in `stop`) it is given now, else a new open item with the next id (WAIT<n>)."""
+    stop = {k: v for k, v in (stop or {}).items() if v}
+    now = {"line": _one_line(line), "recommendation": _one_line(recommendation), **stop}
     with _locked(proj):
         data = load(proj)
         for item in data["items"]:
             if item["key"] == key and _is_open(item):
-                if (now := (_one_line(line), _one_line(recommendation))) != (item["line"], item["recommendation"]):
-                    item["line"], item["recommendation"] = now
+                if now != {k: item[k] for k in ("line", "recommendation", *STOP_KEYS) if k in item}:
+                    for k in STOP_KEYS:
+                        item.pop(k, None)
+                    item.update(now)
                     _save(proj, data)
                 return item
         item = _new(data, kind, key, line, recommendation, ids, issue)
+        item.update(stop)
         _save(proj, data)
         return item
+
+def open_stop(proj, agent, words, pane, screen):
+    """The item of an agent that stopped at a question: `words` is what its pane says, `screen` what fc_screens makes of it (None: not one it knows)."""
+    return open_item(proj, "attend", f"agent:{agent}", f"{agent} waits at a prompt" + (f": {words}" if words and words != "unknown" else ""),
+                     stop={**(screen or {"ask": "unknown"}), "pane": pane})
+
+def open_trust(proj, folder):
+    """The item of a start refused because Claude Code never trusted `folder`: one per main checkout, whose yes covers all of it."""
+    main = fc_access._resolve(folder)[1]
+    return open_item(proj, "attend", f"trust:{main}", f"Claude Code has never trusted {main}, so no teammate can start there",
+                     stop={"ask": "trust", "program": "claude", "folder": str(main)})
 
 def close_item(proj, key, by):
     """Close the open item with that key, recording what closed it (`by`). True when one was closed, False when none was open."""
@@ -119,8 +136,8 @@ def open_items(proj):
     return sorted((i for i in load(proj)["items"] if _is_open(i)), key=_order)
 
 def holds(proj, name, at):
-    """True when the open list holds the item of `name`'s report sent at `at`: it waits on the owner, and a stall alert about it is noise."""
-    return any(i["key"] == f"report:{name}:{at}" for i in open_items(proj))
+    """True when the open list holds the item of `name`'s report sent at `at`, or of the question it stopped at: it waits on the owner, and a stall alert about it is noise."""
+    return any(i["key"] in (f"report:{name}:{at}", _agent_key(proj, name)) for i in open_items(proj))
 
 def _drop_ids(proj, keep):
     """Rewrite the ids of every open ask that names any: `keep(item)` is the ids it still holds, or None to leave it as it is. An ask
@@ -228,6 +245,13 @@ def _crew_record(proj, name):
         raise ValueError(f"crew record {name}: not an object")
     return record
 
+def _agent_key(proj, name):
+    """The key of a teammate's `agent:` item: the host may list it under another name than its record's."""
+    try:
+        return f"agent:{(_crew_record(proj, name) or {}).get('agent') or name}"
+    except ValueError:
+        return f"agent:{name}"
+
 def _feature(proj):
     """The project's feature issue (linear.json); None when there is none or the file cannot be read."""
     try:
@@ -265,6 +289,8 @@ def _report_conditions(proj):
     out = []
     for f in sorted((proj / "results" / "crew").glob("*.status")):
         last = _last_line(f) or {}
+        if last.get("asked"):  # a start held at a question: its `agent:` item is the one that asks
+            continue
         if c := _report(proj, f.name[:-len(".status")], last.get("at"), last.get("state"), last.get("message")):
             out.append(c)
     return out
@@ -368,6 +394,8 @@ def _open_wanted(proj, c):
     items = load(proj)["items"]
     if any(i["key"] == c["key"] and (_is_open(i) or i.get("closed_by") != "settled") for i in items):
         return
+    if c["kind"] == "attend" and c["key"].startswith("report:") and any(_is_open(i) and i["key"] == _agent_key(proj, c["key"].split(":")[1]) for i in items):
+        return  # one stop, one item
     if c["kind"] == "answer" and c["ids"]:
         covering = [i for i in items if i.get("kind") == "answer" and _is_open(i) and i.get("issue") == c["issue"] and set(c["ids"]) <= set(i.get("ids") or [])]
         if covering and c["line"].lower().startswith("reminder:"):
@@ -386,28 +414,49 @@ def _sync(proj, events, probe=True):
                 at = str(ast.literal_eval(m[2])) if m[2] else ""
             except (ValueError, SyntaxError):
                 at = ""
-            open_item(proj, "attend", f"agent:{m[1]}", f"{m[1]} waits at a prompt" + (f": {at}" if at else ""))
+            open_stop(proj, m[1], at, (fc_fleet.agent(m[1]) or {}).get("pane_id") if probe else None, fc_screens.on(m[1]) if probe else None)
     wanted = conditions(proj)  # a source that cannot be read changes nothing more
+    if probe:
+        _sync_agents(proj)  # before the reports: an answered question no longer stands for its teammate's next report
     for c in wanted:
         _open_wanted(proj, c)
     keys, pushed = {c["key"] for c in wanted}, (go[0] if (go := _go(proj)) and go[1] else None)
     for item in [i for i in load(proj)["items"] if _is_open(i)]:
         if str(item["key"]).startswith(("report:", "halt:", "go:")) and item["key"] not in keys and not (item["key"].startswith("report:") and item.get("ids")):
             close_item(proj, item["key"], "pushed" if item["key"] == pushed else "settled")  # an ask that names questions closes only by `compose decide`
-    waiting_agents = [i for i in load(proj)["items"] if probe and _is_open(i) and str(i["key"]).startswith("agent:")]
-    if waiting_agents and (listed := fc_fleet.agents()) is not None:  # a host that does not answer closes nothing
-        status = {a.get("name"): a.get("agent_status") for a in listed if isinstance(a, dict)}
-        for item in waiting_agents:
-            if status.get(item["key"][len("agent:"):]) != "blocked":
-                close_item(proj, item["key"], "settled")
+        if str(item["key"]).startswith("trust:") and fc_claude.claude_trusted(Path(item["key"][len("trust:"):])) is not False:
+            close_item(proj, item["key"], "settled")
     return open_items(proj)
+
+def _sync_agents(proj):
+    """Close the `agent:` items whose question is gone. The host calls some questions idle, so an idle pane is read: it keeps its item
+    while it shows that question, and another one in its place is a new item. A host or a pane that does not answer closes nothing."""
+    waiting = [i for i in load(proj)["items"] if _is_open(i) and str(i["key"]).startswith("agent:")]
+    if not waiting or (listed := fc_fleet.agents()) is None:
+        return
+    live = {a.get("name"): a for a in listed if isinstance(a, dict)}
+    for item in waiting:
+        name = item["key"][len("agent:"):]
+        agent, screen = live.get(name), None
+        status = (agent or {}).get("agent_status")
+        if status == "blocked":
+            continue
+        if agent and status != "working":
+            if not (text := fc_screens.look(name)).strip():
+                continue
+            screen = fc_screens.known(text)
+            if screen and (screen["ask"], screen["program"]) == (item.get("ask"), item.get("program")):
+                continue
+        close_item(proj, item["key"], "settled")
+        if screen:
+            open_stop(proj, name, fc_fleet.dialog(name), agent.get("pane_id"), screen)
 
 def sync(proj, events=(), probe=True):
     """Bring the list up to date from the files and the watch's events, and return the open items. Opens each condition not already open
     (one closed as `settled` may open again; one closed by a no, by `decided` or as `pushed` stays closed), first the asks and prompts the events
     name, then what the files say. Closes the `report:`, `halt:` and `go:` items that are no longer a condition (`pushed` for a go whose stack was
-    submitted; an ask that names question ids closes only by `compose decide`), and the `agent:` items the host no longer lists as blocked (a host
-    that does not answer closes none; `probe=False` never asks it). A decision or review item is never touched. A failure changes nothing more and returns the open items it can read, else [] (a waiting-list failure never stops a watch); it says why on
+    submitted; an ask that names question ids closes only by `compose decide`), the `trust:` items Claude Code trusts by now, and the `agent:` items
+    whose question is gone (see _sync_agents; `probe=False` never asks the host). A decision or review item is never touched. A failure changes nothing more and returns the open items it can read, else [] (a waiting-list failure never stops a watch); it says why on
     stderr in one line (stdout stays clean: a hook's stdout is parsed as JSON)."""
     try:
         return _sync(proj, events, probe)
@@ -503,7 +552,7 @@ def cmd_ack(a):
     """Mark an item seen: it stays on the list until it is closed and leaves the footer; a report's pane stops showing `blocked`."""
     proj, item = _locate(a, a.id, "compose ack")
     mark_seen(proj, item["id"])
-    if pane := _reporter_pane(proj, item["key"]):
+    if pane := item.get("pane") or _reporter_pane(proj, item["key"]):
         fc_fleet.pane_label(pane, state_labels={"blocked": "seen"})
     print(f"seen {item['id']} ({item['project']}): {item['line']}; it stays on the list until it is closed, and leaves the footer")
 

@@ -12,6 +12,7 @@ fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
 import fc_load
+from test_screens import IMPORTS
 
 
 def snap(proj):
@@ -23,6 +24,7 @@ def snap(proj):
 _patches = [mock.patch.object(time, "sleep"),  # crew start waits for the agent to be working; a fake herdr answering {} never is, so do not sleep through the wait
             mock.patch.object(fc.fc_mcp, "installed_servers", side_effect=lambda cwd: []),  # no test runs the real `claude mcp list`
             mock.patch.object(fc.fc_mcp, "server_lines", side_effect=lambda cwd, settings=None: None),  # nor the Figma sign-in check's: a check that cannot run never blocks
+            mock.patch.object(fc.fc_herdr, "herdr_text", return_value=""),  # a pane shows nothing unless the test says what
             mock.patch.object(fc.fc_pin, "cli_commit", return_value="abc1234"),  # the CLI's own checkout is never asked for its commit
             mock.patch.dict(os.environ, {"COMPOSE_ROLE": "orchestrator"}),  # every start and watch here is the team lead's unless the test clears it: the caller's own role never decides who a teammate reports to
             mock.patch.dict(os.environ)]  # restores the herdr variables setUpModule drops
@@ -390,6 +392,19 @@ class Crew(unittest.TestCase):
         self.assertEqual(last["state"], "blocked")
         self.assertIn("New MCP server found in this project: db", last["message"])
 
+    def test_a_question_the_host_calls_idle_gets_no_brief_and_is_one_item(self):
+        """herdr calls the imports question idle: the brief typed there answered it "No" for good."""
+        code, _, calls = self.start_without_brief(screen=IMPORTS)
+        self.assertIn("compose crew prompt --project shop --role eol", code)
+        self.assertFalse([c for c in calls if c[:2] == ("agent", "prompt")])
+        self.assertNotIn(("tab", "close", "w9:t3"), calls)
+        c = fc.fc_crew.crew_record(self.proj, "shop-eol")
+        (self.proj / "results" / "crew" / "shop-eol.json").write_text(json.dumps({**c, "reports_to": "manager"}))
+        [item] = fc.fc_waiting.sync(self.proj, probe=False)
+        self.assertEqual((item["key"], item["ask"], item["pane"]), ("agent:shop-eol", "imports", "w9:p7"))
+        fc.fc_waiting.close_item(self.proj, item["key"], "settled")
+        self.assertEqual(fc.fc_waiting.sync(self.proj, probe=False), [])  # answered: the start's own report asks nothing more
+
     def test_a_session_that_starts_on_the_last_look_is_kept(self):
         code, out, calls = self.start_without_brief(late=True)
         self.assertEqual(code, 0)
@@ -738,7 +753,7 @@ class ToolBug(unittest.TestCase):
                 return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}}
             return {}
         wt = fc.fc_herdr.project_worktree(self.proj)
-        a = type("A", (), {"action": "start", "role": "toolsmith", "title": "toolsmith", "brief": "Fix it.", "work_repo": str(repo), "cwd": cwd})
+        a = type("A", (), {"action": "start", "role": "toolsmith", "title": "toolsmith", "brief": "Fix it.", "work_repo": repo and str(repo), "cwd": cwd})
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
                 mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), \
                 mock.patch.object(fc.fc_crew.fc_crewpick, "crew_pick_full", return_value=("claude", None, "test", [])), \
@@ -770,9 +785,12 @@ class ToolBug(unittest.TestCase):
 
     def test_an_untrusted_work_repo_is_refused_before_anything_is_made(self):  # Claude Code asks its trust question for an --add-dir folder too
         repo = Path(tempfile.mkdtemp()).resolve()
+        (repo / "src").mkdir()
         with mock.patch.object(fc.fc_worktree, "common_dir", return_value=repo / ".git"), mock.patch.object(fc.fc_worktree, "repo_worktree") as made:
             calls, failed = self.start_on_repo(repo / "src")
-        self.assertEqual(failed, fc.fc_claude.untrusted(repo))
+            _, by_cwd = self.start_on_repo(None, str(repo / "src"))
+        self.assertEqual((failed, by_cwd), (fc.fc_claude.untrusted(repo),) * 2)
+        self.assertEqual([(i["key"], i["ask"]) for i in fc.fc_waiting.open_items(self.proj)], [(f"trust:{repo}", "trust")])  # asked twice, one item
         made.assert_not_called()
         self.assertNotIn(("tab", "create"), [c[:2] for c in calls])
 

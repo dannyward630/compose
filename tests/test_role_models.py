@@ -133,7 +133,7 @@ class PlannerChain(unittest.TestCase):
         a = SimpleNamespace(action="start", role="explore", repo=str(proj), project="p", model=None, title=None,
                             brief="look", cwd=None, force=False)
         with self.probe(False, down=("claude-sonnet-5-5",)), mock.patch.object(fc.fc_herdr, "herdr", lambda *x, **k: calls.append(x)), \
-                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_core, "project_dir", return_value=proj), \
+                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_text", return_value=""), mock.patch.object(fc.fc_core, "project_dir", return_value=proj), \
                 mock.patch.object(fc.fc_herdr, "project_worktree", return_value=proj), self.assertRaises(SystemExit) as e:
             fc.fc_crew.cmd_crew(a)  # models.crew.default is one entry with no fallback
         self.assertIn("claude:claude-sonnet-5-5 unavailable (model not found)", str(e.exception))
@@ -192,7 +192,7 @@ class PlannerChain(unittest.TestCase):
         proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
         a = SimpleNamespace(action="start", role="architect", repo=str(proj), project="p", model=None, title=None,
                             brief="plan it", cwd=None, force=False)
-        with self.probe(False), mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), \
+        with self.probe(False), mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_text", return_value=""), \
                 mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_herdr, "project_worktree", return_value=proj), \
                 mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_crew, "crew_preamble", return_value=""), \
                 mock.patch.object(fc.fc_crew, "write_report"), mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch.object(fc.fc_fleet, "await_start"), \
@@ -345,7 +345,7 @@ class TestCrewTiers(unittest.TestCase):
             (proj / "results" / "tier.json").write_text(json.dumps(pins))
         herdr = lambda *args, check=False, timeout=120: {"tab": {"tab_id": "w9:t9"}, "root_pane": {"pane_id": "w9:p1"}} if args[:2] == ("tab", "create") else {}
         a = SimpleNamespace(action="start", role=role, repo=str(proj), project="p", model=model, title=None, brief="go", cwd=None, force=False)
-        with mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_core, "project_dir", return_value=proj), \
+        with mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_text", return_value=""), mock.patch.object(fc.fc_core, "project_dir", return_value=proj), \
                 mock.patch.object(fc.fc_herdr, "project_worktree", return_value=proj), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_crew, "crew_preamble", return_value=""), \
                 mock.patch.object(fc.fc_crew, "write_report"), mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), \
                 mock.patch.object(fc.fc_fleet, "await_start"), mock.patch.object(fc_tierspend, "frontier", return_value=spend), contextlib.redirect_stdout(io.StringIO()):

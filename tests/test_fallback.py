@@ -813,7 +813,7 @@ class PiKeyFromEnv(unittest.TestCase):
             herdr = lambda *args, **kw: calls.append(args) or replies.get(args[:2], {})
             a = type("A", (), {"action": "start", "role": "architect", "title": "t", "brief": "b", "model": model})
             with self.subTest(model=model), mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
-                    mock.patch.object(time, "sleep"), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), \
+                    mock.patch.object(time, "sleep"), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_text", return_value=""), \
                     mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
                     mock.patch.object(fc.fc_mcp, "installed_servers", return_value=[]), mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")), \
                     mock.patch.object(fc.fc_pin, "cli_commit", return_value="abc1234"), mock.patch("builtins.print"):

@@ -5,7 +5,7 @@ fc_crew.handoff_path), so at a story boundary compose closes it and starts a new
 with work in flight."""
 import argparse, json, shutil, sys, time
 from pathlib import Path
-import fc_core, fc_herdr, fc_fleet, fc_tasks, fc_crew, fc_update
+import fc_core, fc_herdr, fc_fleet, fc_tasks, fc_screens, fc_crew, fc_update
 
 # Only the core up front: every section read stays in the lead's context and is paid again on each later turn (#634).
 LEAD_READS = ("SKILL.md, sections/0h.md and sections/0f.md (the factory), then each other section only when you reach its step (SKILL.md names the file at each step's heading), "
@@ -157,6 +157,13 @@ def misses():
     """How many calls to the host failed or timed out so far in this process (0 for a host that cannot say): a lookup that found nothing while this grew may only have gone unanswered."""
     return getattr(fc_fleet.backend(), "MISSED", [0])[0]
 
+def _question(target):
+    """The question the agent's pane shows now (fc_screens), once; exits on one that only the person may answer."""
+    screen = fc_screens.on(target)
+    if screen and screen["ask"] in fc_screens.PERSONS:
+        sys.exit(f"{target} waits at a question only the person may answer.")
+    return screen
+
 def steer(a):
     """`crew prompt`: type a prompt into a teammate (`--role`, or any live agent of the host by `--agent`: an implementer, a test writer)
     as the team lead or product owner would, whichever host it runs in; `crew read`: print the last `--lines` lines of its pane;
@@ -183,6 +190,7 @@ def steer(a):
         keys = (a.text or "").split()
         if not keys:
             sys.exit("crew keys needs the keys to press, e.g. esc")
+        _question(target)
         if not fc_fleet.send_keys(target, *keys):
             sys.exit(f"{target} did not take the keys: " + ("the host refused them (keys are names such as esc or enter; type a message with `crew prompt`)" if fc_fleet.agent(target) else "no live agent of that name"))
         print(f"pressed {' '.join(keys)} in {target}")
@@ -190,7 +198,8 @@ def steer(a):
     text = sys.stdin.read() if a.text == "-" else a.text
     if not (text or "").strip():
         sys.exit("crew prompt needs the text to send (or - with it on stdin)")
-    _, err = fc_fleet.prompt(target, text, force=getattr(a, "force", False), confirm=True)
+    asks = _question(target)  # the host may call it idle, and text typed there would answer it
+    _, err = (None, "agent_blocked") if asks else fc_fleet.prompt(target, text, force=getattr(a, "force", False), confirm=True)
     if err:
         sys.exit(f"{target} did not take the prompt: {err}" + (f" (it waits at a dialog: {fc_fleet.dialog(target)}; answer it with `compose crew keys --project {proj.name} --agent {target} <keys>`, "
                                                                 f"see it with `compose crew read --project {proj.name} --agent {target}`; where the pane shows no dialog, --force types the prompt anyway in Rex)" if err == "agent_blocked" else f" (no turn started after the text and Enter, so it may sit unsent in the box: look with `compose crew read --project {proj.name} --agent {target}`)" if err == "agent_prompt_stalled" else ""))

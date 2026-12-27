@@ -1,4 +1,4 @@
-import json, os, tempfile, time
+import json, os, shlex, tempfile, time
 from pathlib import Path
 import fc_mcp, fc_core, fc_config, fc_where, fc_proc, fc_readguard, fc_figmaauth
 
@@ -47,10 +47,10 @@ def crew_settings(role, cwd):
                        **({"deniedMcpServers": [{"serverName": s} for s in deny]} if deny else {})})
 
 def start_refusal(role, cwd, added=None):
-    """Why a Claude teammate in `cwd` must not start, or None: its folder or `added` (the repo it gets by --add-dir, which Claude Code
+    """(why, folder): why a Claude teammate in `cwd` must not start, or None, and the folder when it is for trust. Its folder or `added` (the repo it gets by --add-dir, which Claude Code
     asks about too) is not trusted, or it is a Figma writer with no Figma write tool to get (#493)."""
     folder = next((p for p in (cwd, added) if p and claude_trusted(p) is False), None)
-    return untrusted(folder) if folder else fc_figmaauth.check(role, cwd)[1]
+    return (untrusted(folder), folder) if folder else (fc_figmaauth.check(role, cwd)[1], None)
 
 def spill_settings(argv, path):
     """`argv` of a Claude teammate with its `--settings` JSON and its `--disallowedTools` patterns moved into the file `path`, so the
@@ -191,5 +191,5 @@ def untrusted(path):
     """The refusal in words a person can act on. It names the one folder whose yes covers every worktree: the repo's main checkout."""
     folder = fc_core.main_checkout(path)
     return (f"Claude Code has never trusted {folder}, so a teammate there would wait at its trust question. The product owner answers it, once: "
-            f"run `claude` in {folder}, say yes to the question, and close it. That covers every worktree of the folder. "
+            f"in the Compose app, or with `compose access trust {shlex.quote(str(folder))}` in their own terminal. That covers every worktree of the folder. "
             "Then start this teammate again: compose checks anew each time.")

@@ -177,9 +177,9 @@ def _role(record):
     return "tests" if "test" in role else "other"
 
 def asked_by(proj, item):
-    """The role of the teammate whose report raised a waiting item; "" for any other item, or when its crew record is gone or unreadable."""
+    """The role of the teammate whose report, or the question it stopped at, raised a waiting item; "" for any other item, or when its crew record is gone or unreadable."""
     key = str(item.get("key") or "")
-    if not key.startswith("report:"):
+    if not key.startswith(("report:", "agent:")):
         return ""
     try:
         record = fc_waiting._crew_record(proj, key.split(":", 2)[1])

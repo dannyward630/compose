@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest import mock
 from tests.test_trail_setup import fc
 import fc_fleet, fc_host, fc_hc, fc_rex, fc_herdr, fc_core, fc_lead, fc_crew  # noqa: E402
+from test_screens import BOX, CLAUDE_TRUST, MCP
 os.environ["HERDR_ENV"] = ""
 
 HC_ENV = {"COMPOSE_HOST": "hc", "HC_TERMINAL_ID": "t1", "HC_TERMINAL_SOCKET": "/s/default.sock", "COMPOSE_ROLE": ""}
@@ -351,6 +352,20 @@ class CrewPromptAndRead(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO("from stdin")), mock.patch.object(fc_fleet, "prompt", return_value=({}, None)) as p:
             self.crew(action="prompt", role="orchestrator", text="-")
         self.assertEqual(p.call_args.args, ("shop-orchestrator-2", "from stdin"))
+
+    def test_a_question_only_the_person_may_answer_takes_neither_keys_nor_a_prompt(self):
+        with mock.patch.object(fc_fleet, "read", return_value=CLAUDE_TRUST) as read, mock.patch.object(fc_fleet, "send_keys", return_value=True) as k, \
+                mock.patch.object(fc_fleet, "prompt", return_value=({}, None)) as p:
+            for action, text in (("keys", "down enter"), ("prompt", "go")):
+                self.assertEqual(self.crew(action=action, agent="shop-001", text=text)[1], "shop-001 waits at a question only the person may answer.")
+            self.assertEqual(read.call_count, 2)
+            read.return_value = MCP  # the lead may answer this one with keys, but text typed there would answer it too
+            self.assertIn("agent_blocked", self.crew(action="prompt", agent="shop-001", text="go", force=True)[1])
+            k.assert_not_called()
+            p.assert_not_called()
+            for shown in (MCP, BOX):
+                read.return_value = shown
+                self.assertEqual(self.crew(action="keys", agent="shop-001", text="esc"), ("pressed esc in shop-001\n", None))
 
     def test_keys_press_in_the_pane_and_need_at_least_one(self):
         with mock.patch.object(fc_fleet, "send_keys", return_value=True) as k:

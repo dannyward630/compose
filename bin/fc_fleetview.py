@@ -191,7 +191,7 @@ def state(repo, proj, cache, feature, base):
     questions = map_questions(cache)
     try:
         items = fc_waiting.open_items(proj)
-        waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")}, **asked(proj, i, questions)}
+        waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")}, **{k: i[k] for k in fc_waiting.STOP_KEYS if k in i}, **asked(proj, i, questions)}
                    for i in items]
     except (OSError, ValueError, KeyError, TypeError):
         items, waiting = [], []

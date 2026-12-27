@@ -132,7 +132,7 @@ class CrewPiLocal(unittest.TestCase):
         for p in (mock.patch.object(fc.fc_config, "CONFIG_PATH", self.d / "config.json"), mock.patch.object(fc.fc_config, "PROVIDERS", {"fakelocal": {"base_url": "http://127.0.0.1:1/v1"}}),
                   mock.patch.object(fc.fc_config, "provider_of", pe_provider_of), mock.patch.object(fc.fc_herdr, "PI_HERDR_EXT", self.ext), mock.patch.object(fc.fc_core, "project_dir", return_value=self.d / ".compose" / "shop"),
                   mock.patch.object(fc.fc_herdr, "herdr", lambda *args, **kw: self.calls.append(args) or replies.get(args[:2], {})), mock.patch("time.sleep"),
-                  mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"),
+                  mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_text", return_value=""), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"),
                   mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), mock.patch.object(fc.fc_mcp, "installed_servers", return_value=[]),
                   mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")), mock.patch.object(fc.fc_pin, "cli_commit", return_value="abc1234"),
                   mock.patch.dict(os.environ), mock.patch("builtins.print")):

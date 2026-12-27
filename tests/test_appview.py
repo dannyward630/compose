@@ -515,6 +515,14 @@ class InFleet(unittest.TestCase):
         self.assertEqual(v["waiting"], [{"id": "WAIT1", "kind": "answer", "line": "Which resume?", "recommendation": "The one changed last", "stops": True,
                                          "opened": "2026-12-25 10:37:00", "seen": None, "by": "lead", "options": ["The one changed last", "The first one"]}])
 
+    def test_a_question_an_agent_stopped_at_carries_what_answers_it(self):
+        stop = {"ask": "trust", "program": "claude", "folder": "/Users/me/shop", "pane": "w3:p4"}
+        store = self.proj / "results" / "waiting.json"
+        item = json.loads(store.read_text())["items"][0]
+        store.write_text(json.dumps({"next": 2, "items": [{**item, "key": "agent:shop-orchestrator", "kind": "attend", "ids": [], **stop}]}))
+        [got] = self.view()["waiting"]
+        self.assertEqual(({k: got[k] for k in stop}, got["by"]), (stop, "lead"))
+
     def test_state_carries_the_stages_of_the_last_verify(self):
         (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": True, "rounds": [{"checks": [{"exit": 0}]}]}))
         self.assertEqual(self.view()["verify"]["stages"], [{"name": "checks", "result": "passed", "bad": 0, "total": 1}])
