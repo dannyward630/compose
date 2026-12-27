@@ -79,8 +79,9 @@ def countable(path, day):
 
 def rows(proj: Path, runs=(), day=None) -> list[dict]:
     """The teammate sessions, then the run providers. `runs` are the project's run-end lines of the run history: when there are
-    any, the providers total every run (run-cost.json holds only the latest); else run-cost.json is read. With `day` ("YYYY-MM-DD"), each teammate also has that day's tokens, and as
-    "used" what its session and subagents used then, weighed; None when that cannot be counted."""
+    any, the providers total every run (run-cost.json holds only the latest); else run-cost.json is read.
+    With `day` ("YYYY-MM-DD"), each teammate also has that day's tokens; "used", what all its sessions and their subagents used
+    then, weighed (None when one cannot be counted); and "logged", whether it has a log. A damaged log then costs only its row."""
     proj = Path(proj)
     out = []
     crew = proj / "results" / "crew"
@@ -97,12 +98,21 @@ def rows(proj: Path, runs=(), day=None) -> list[dict]:
         row = {"name": c["name"], "role": c["role"], "model": c.get("model", ""),
                "started_at": c["started_at"], **dict.fromkeys(FIELDS, None), "note": "no session log"}
         brief = crew / (c["name"] + ".brief.md")
-        log = fc_sessions.find_session(c.get("cwd"), c["started_at"], brief)
+        day_tokens, logs, damaged = None, [], False
+        try:
+            log = fc_sessions.find_session(c.get("cwd"), c["started_at"], brief)
+            if day:
+                logs = fc_sessions.sessions_of(c.get("cwd"), brief)
+                day_tokens = fc_sessions.usage_on(log, day) if log else None
+            u = fc_sessions.usage(log) if log else None
+        except Exception:
+            if not day:
+                raise
+            log, u, day_tokens, damaged = None, None, None, True
         if day:
-            row["day"] = fc_sessions.usage_on(log, day) if log else None
-            row["used"] = countable(log, day) if log else None
-        if log:
-            u = fc_sessions.usage(log)
+            used = [] if damaged else [countable(l, day) for l in logs]
+            row.update(day=day_tokens, used=sum(used) if used and None not in used else None, logged=damaged or bool(logs))
+        if u:
             row.update({k: u[k] for k in FIELDS})
             row["model"] = u["model"] or row["model"]
             row["note"] = ""

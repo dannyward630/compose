@@ -155,9 +155,17 @@ def _first_user(path):
                         content = " ".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
                     first = _firsts[str(path)] = (obj.get("timestamp"), content if isinstance(content, str) else "")
                     return first
-    except OSError:
+    except (OSError, UnicodeError, AttributeError):  # a damaged log names no brief, and costs no other teammate theirs
         pass
     return None
+
+
+def _briefed(d, brief):
+    """(log, stamp of its first user line) of every log in `d` whose first user line names `brief`."""
+    for f in d.glob("*.jsonl"):
+        line = _first_user(f)
+        if line and brief in line[1]:
+            yield f, line[0]
 
 
 _found = {}
@@ -179,6 +187,18 @@ def find_session(cwd, started_at, brief_file):
     return best
 
 
+def sessions_of(cwd, brief_file):
+    """Every session log of the teammate with brief_file, those from before a restart included. Kept as find_session keeps its answer."""
+    d = log_dir(cwd)
+    if not d.is_dir():
+        return []
+    key, stamp = (str(d), str(brief_file)), os.stat(d).st_mtime_ns
+    hit = _found.get(key)
+    if not hit or hit[0] != stamp:
+        hit = _found[key] = (stamp, [f for f, _ in _briefed(d, key[1])])
+    return hit[1]
+
+
 def _find_session(d, started_at, brief):
     best = _newest_since(d, time.mktime(time.strptime(started_at, "%Y-%m-%d %H:%M:%S")), brief)
     if best is None and os.path.exists(brief):  # started_at is local time, so a change of zone moves it; the brief's mtime does not
@@ -188,18 +208,13 @@ def _find_session(d, started_at, brief):
 
 def _newest_since(d, start, brief):
     best = None
-    for f in d.glob("*.jsonl"):
-        line = _first_user(f)
-        if line is None:
-            continue
-        stamp, text = line
+    for f, stamp in _briefed(d, brief):
         if _when(stamp).timestamp() < start - 120:
             continue
-        if brief in text:
-            try:
-                mt = f.stat().st_mtime
-            except OSError:  # deleted since it was listed; its remembered first line skipped the open that would have said so
-                continue
-            if best is None or mt > best[0]:
-                best = (mt, f)
+        try:
+            mt = f.stat().st_mtime
+        except OSError:  # deleted since it was listed; its remembered first line skipped the open that would have said so
+            continue
+        if best is None or mt > best[0]:
+            best = (mt, f)
     return best[1] if best else None

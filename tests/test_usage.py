@@ -21,7 +21,7 @@ def tokens(n):
 
 def mate(role, started, sums, today=None, model="claude-x", used=None):
     """A teammate row of fc_cost.rows: `sums` None for one with no session log."""
-    return {"name": role, "role": role, "model": model, "started_at": started, **(sums or dict.fromkeys(NOTHING)), "day": today, "used": used}
+    return {"name": role, "role": role, "model": model, "started_at": started, **(sums or dict.fromkeys(NOTHING)), "day": today, "used": used, "logged": bool(sums)}
 
 
 def said(model, **usage):
@@ -141,17 +141,40 @@ class Usage(unittest.TestCase):
         self.lines, self.mates["a"] = [], [mate("builder", NOON, None)]
         self.assertEqual(self.work()["a"]["used"], {"today": 0, "uncounted": 1, "kinds": []})
 
-    def test_a_teammate_row_counts_its_log_only_when_a_day_is_asked(self):
+    def crew(self, name, *sessions, started=NOON):
+        """A teammate of project "p" with one log per (model, usage) session, each begun by the line that names its brief, oldest first."""
         crew = self.repo / "p" / "results" / "crew"
-        crew.mkdir(parents=True)
-        (crew / "lead.json").write_text(json.dumps({"name": "lead", "role": "orchestrator", "started_at": NOON}))
-        log = self.repo / "log.jsonl"
-        with mock.patch.object(fc_cost.fc_sessions, "find_session", lambda *a: log):
-            for model, used in (("claude-opus-9-9", 10), ("unheard-of", None)):
-                log = self.repo / (model + ".jsonl")
-                log.write_text(said(model, input_tokens=10))
-                self.assertEqual(ROWS(self.repo / "p", day=DAY)[0]["used"], used)
-                self.assertNotIn("used", ROWS(self.repo / "p")[0])
+        crew.mkdir(parents=True, exist_ok=True)
+        (crew / (name + ".json")).write_text(json.dumps({"name": name, "role": "orchestrator", "cwd": "/w", "started_at": started}))
+        logs = fc_cost.fc_sessions.log_dir("/w")
+        logs.mkdir(parents=True, exist_ok=True)
+        first = {"type": "user", "timestamp": "2099-01-01T00:00:00.000Z", "message": {"content": f"Read {crew / name}.brief.md"}}
+        for n, (model, usage) in enumerate(sessions):
+            log = logs / f"{name}-{n}.jsonl"
+            log.write_text(json.dumps(first) + "\n" + said(model, **usage))
+            os.utime(log, (time.time() - 9 + n,) * 2)
+
+    def test_a_restarted_teammate_has_used_all_its_sessions_of_the_day(self):
+        self.crew("lead", ("claude-opus-9-9", {"input_tokens": 1000}), ("claude-opus-9-9", {"input_tokens": 10}))
+        row = ROWS(self.repo / "p", day=DAY)[0]
+        self.assertEqual((row["used"], row["input"], row["day"]["input"]), (1010, 10, 10))  # the rest stays the newest session's
+        self.assertNotIn("used", ROWS(self.repo / "p")[0])
+        self.crew("lead", ("unheard-of", {"input_tokens": 1000}), ("claude-opus-9-9", {"input_tokens": 10}))
+        fc_cost.fc_sessions._cache.clear()
+        for f in (Path.home() / ".compose" / "usage").glob("*"):
+            f.unlink()
+        row = ROWS(self.repo / "p", day=DAY)[0]
+        self.assertEqual((row["used"], row["logged"]), (None, True))
+
+    def test_a_damaged_teammate_log_costs_only_its_teammate(self):
+        self.project("p")
+        self.crew("lead", ("claude-opus-9-9", {"input_tokens": 10}))
+        self.crew("old", ("claude-opus-9-9", {"input_tokens": "many"}), started=BEFORE)
+        (fc_cost.fc_sessions.log_dir("/w") / "junk.jsonl").write_bytes(b"\xff\n")  # not text at all
+        with mock.patch.object(fc_cost, "rows", ROWS):
+            used = self.work()["p"]["used"]
+        self.assertEqual((used["today"], used["uncounted"]), (10, 1))
+        self.assertRaises(TypeError, ROWS, self.repo / "p")  # without a day nothing changes
 
     def test_a_manager_is_counted_by_the_id_of_its_claude_conversation(self):
         logs = Path.home() / ".claude" / "projects" / "-somewhere"
