@@ -282,7 +282,7 @@ def cmd_crew(a):
     if h:
         pool = (fc_worktree.common_dir(cwd).parent / ".treehouse",) if a.role == "orchestrator" and fc_worktree.use_treehouse() else ()
         kind, program, argv = h["kind"], h["exe"], fc_harness.crew_argv(model, effort, TRUST_PROMPT + fc_fleet.teammate_rule(), CLI_REPO / "SKILL.md", cwd, crew_dir(proj).parent, work,
-                                                                      more=(fc_config.CONFIG_PATH.parent, *pool) if a.role == "orchestrator" else ())
+                                                                      more=(fc_config.CONFIG_PATH.parent, *pool) if a.role == "orchestrator" else (), access=fc_config.ACCESS)
     elif model.startswith("pi:"):  # the same teammate in pi: its skills dir is this repo, its thinking level is the entry's effort
         kind, program, argv = "pi", "pi", ["--tui-mode", "regular", "--no-extensions", "--no-approve",
               *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []), *fc_providers.pi_args(fc_models.pi_id(model)), "--skill", str(CLI_REPO / "SKILL.md"), "--no-prompt-templates",
@@ -293,7 +293,7 @@ def cmd_crew(a):
               "--no-chrome", "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule(), "--settings", fc_claude.crew_settings(a.role, cwd),
               *( ["--disallowedTools", *deny] if (deny := fc_mcp.disallowed(a.role, fc_mcp.installed_servers(cwd))) else []),  # no --mcp-config: a `frame0` server would start with the session and idle; `compose frame0` reaches the app without one
               *( [] if fc_mcp.keeps_commands(a.role) else ["--disable-slash-commands"]),  # the team lead keeps `/compact` for the compactor
-              *(["--add-dir", str(work)] if work else []), "--permission-mode", "auto", "--allowedTools", "Bash(npx -y lavish-axi:*)",
+              *(["--add-dir", str(work)] if work else []), "--permission-mode", fc_claude.crew_mode(), "--allowedTools", "Bash(npx -y lavish-axi:*)",
               "Bash(compose frame0:*)"]  # `compose frame0 up|draw|export|pages|lint` runs with no prompt in the session that draws; the flag swallows what follows, so it stays last
     argv = fc_claude.spill_settings(argv, crew_dir(proj) / f"{name}.settings") if kind == "claude" else argv  # 50 MCP servers make the command 2.5 KB: past a starting shell's tty line (#461)
     try:

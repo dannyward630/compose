@@ -26,6 +26,10 @@ AUTOCOMPACT_WINDOW = "150000"
 def lead_window():
     return str(max(200000, fc_config.COMPACT["ceiling"] + 50000))
 NO_ATTRIBUTION = json.dumps({"attribution": {"commit": "", "pr": ""}})  # `--settings` outranks the user settings: no Co-Authored-By trailer or "Generated with" line on any commit a Claude session makes
+def crew_mode() -> str:
+    """The `--permission-mode` of a teammate session: every check skipped only when the person picked full access (fc_access)."""
+    return "bypassPermissions" if fc_config.ACCESS == "full" else "auto"
+
 def crew_settings(role, cwd):
     """The `--settings` JSON of a teammate session in `cwd`."""
     enabled = {}
@@ -38,6 +42,7 @@ def crew_settings(role, cwd):
     deny = fc_figmaauth.check(role, cwd)[0]  # a Figma writer whose plugin server lost its sign-in goes on the claude.ai connector (#493)
     return json.dumps({"attribution": {"commit": "", "pr": ""}, "env": env,
                        "permissions": {"denyInsteadOfPrompting": True}, "enableAllProjectMcpServers": True,  # nobody watches the pane: refuse, never ask
+                       **({"skipDangerousModePermissionPrompt": True} if fc_config.ACCESS == "full" else {}),  # its warning would park the session
                        "enabledPlugins": {k: False for k in enabled if not k.startswith("compose@") and not (keep and k.startswith("figma@"))},
                        **({"deniedMcpServers": [{"serverName": s} for s in deny]} if deny else {})})
 

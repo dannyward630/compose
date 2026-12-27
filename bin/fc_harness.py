@@ -30,14 +30,14 @@ def _git_dirs(f):
     c = fc_core.checkout(f)
     return [c.common, c.git_dir] if c else []
 
-def _codex_argv(cid, effort, prompt, skill, cwd, results, work=None, more=()):
+def _codex_argv(cid, effort, prompt, skill, cwd, results, work=None, more=(), access=None):
     argv = ["-c", "check_for_update_on_startup=false"]
     if cid is not None:
         argv += ["-m", cid]
     if effort:
         argv += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
-    argv += ["-s", "workspace-write", "-a", "never", "-c", "sandbox_workspace_write.network_access=true",
-             "-c", 'projects={%s={trust_level="trusted"}}' % json.dumps(os.path.realpath(cwd)),
+    argv += ["--dangerously-bypass-approvals-and-sandbox"] if access == "full" else ["-s", "workspace-write", "-a", "never", "-c", "sandbox_workspace_write.network_access=true"]
+    argv += ["-c", 'projects={%s={trust_level="trusted"}}' % json.dumps(os.path.realpath(cwd)),
              "-c", "developer_instructions=" + json.dumps(prompt + "\n\nThe compose skill is the file " + str(skill) + ".")]
     seen = set()
     for d in [results, *_git_dirs(cwd)] + ([work, *_git_dirs(work)] if work is not None else []) + list(more):
@@ -131,7 +131,7 @@ GROK_SESSION_ENV = "GROK_SESSION_ID"   # in a session, `env | grep GROK_` shows 
 # No constant: `GROK_HOME=$(mktemp -d) grok -p hi </dev/null` fails with a readable reason and opens nothing: crew start checks the sign-in first, but a headless implementer turn,
 # the test reader, the `compose run` preflight (bin/fc_run.py) and `compose models --probe` do not; else they check `signed_in` first too.
 
-def _grok_argv(cid, effort, prompt, skill, cwd, results, work=None, more=()):
+def _grok_argv(cid, effort, prompt, skill, cwd, results, work=None, more=(), access=None):
     return [*GROK_FENCE, *(["--model", cid] if cid is not None else []), *([GROK_EFFORT, effort] if effort else []),
             GROK_RULES, prompt + " The compose skill is the file " + str(skill) + "."]  # no newline: herdr answers invalid_agent_argument to one
 
@@ -275,8 +275,8 @@ def probe_command(model):
 def probe_result(model, p):
     return HARNESSES[harness_of(model)]["result"](p)
 
-def crew_argv(model, effort, prompt, skill, cwd, results, work=None, more=()):
-    return HARNESSES[harness_of(model)]["argv"](model_id(model), effort, prompt, skill, cwd, results, work, more)
+def crew_argv(model, effort, prompt, skill, cwd, results, work=None, more=(), access=None):
+    return HARNESSES[harness_of(model)]["argv"](model_id(model), effort, prompt, skill, cwd, results, work, more, access)
 
 def once_command(model, cwd, prompt, read_only=False, effort=None):
     return HARNESSES[harness_of(model)]["once"](model_id(model), cwd, prompt, read_only, effort)

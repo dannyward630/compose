@@ -1124,6 +1124,19 @@ class RestrictedStart(unittest.TestCase):
         self.assertIs(settings["permissions"]["denyInsteadOfPrompting"], True)
         self.assertIn("mcp__graft__*", settings["permissions"]["deny"])
 
+    def test_full_access_starts_a_claude_teammate_past_every_check_and_checked_or_no_choice_as_before(self):
+        got = {}
+        for level in (None, "checked", "full"):
+            with mock.patch.object(fc.fc_config, "ACCESS", level):
+                args = self.start("planner", raw=True)
+            self.assertLess(len(shlex.join(["claude", *args]).encode()), fc.fc_herdr.TYPED_LINE_MAX)
+            settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
+            self.assertIs(settings["permissions"]["denyInsteadOfPrompting"], True)
+            self.assertIn("mcp__graft__*", settings["permissions"]["deny"])
+            got[level] = (args[args.index("--permission-mode") + 1], settings.get("skipDangerousModePermissionPrompt"), self.expand(args))
+        self.assertEqual(got[None], got["checked"])
+        self.assertEqual((got[None][:2], got["full"][:2]), (("auto", None), ("bypassPermissions", True)))
+
     def test_designer_keeps_figma_but_not_linear_graft_or_trail(self):
         dropped = self.patterns(self.start("designer"))
         for p in ("framelink-figma", "claude_ai_Figma"):

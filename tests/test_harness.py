@@ -496,6 +496,18 @@ class CodexStart(unittest.TestCase):
         ready.assert_not_called()
         self.assertFalse([c for c in calls if any("key" in str(x) for x in c[:2])])  # Codex's "Hooks need review" dialog is never answered
 
+    def test_full_access_starts_codex_with_no_sandbox_and_checked_or_no_choice_as_before(self):
+        for level in (None, "checked", "full"):
+            with mock.patch.object(fc.fc_config, "ACCESS", level):
+                start, _, rec, proj, _ = self.start()
+            argv, full = [str(x) for x in start[10:]], level == "full"
+            self.assertEqual("--dangerously-bypass-approvals-and-sandbox" in argv, full, level)
+            for fence in ("-s", "-a", "sandbox_workspace_write.network_access=true"):
+                self.assertEqual(fence in argv, not full, (level, fence))
+            self.assertIn("check_for_update_on_startup=false", argv)
+            self.assertIn("projects=", " ".join(argv))
+            self.assertIn(str(fc.fc_crew.crew_dir(proj).parent.resolve()), [os.path.realpath(v) for f, v in zip(argv, argv[1:]) if f == "--add-dir"])
+
     def test_crew_pick_full_accepts_codex_and_refuses_the_rest_exactly(self):
         with mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")):
             for m in ("codex", "codex:x"): self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick_full("tester", m)[0], m)
