@@ -297,7 +297,7 @@ def start_refusal(key, cwd, access=None, results=None):
         return None
     if results is not None and (_own_results(results) is None or fc_accessfile.opens(results)):
         return f"Codex could not write its reports: {results} leads to {Path(results).resolve()}, which is not in this repo or opens the record of how agents may work"
-    if fc_accessfile.opens(cwd):
+    if cwd is not None and fc_accessfile.opens(cwd):  # None: asked before the folder is made
         return f"Codex could write the record of how agents may work ({fc_accessfile.access_file()}) from {cwd}: start it in a repo's own folder"
     return None
 

@@ -466,7 +466,7 @@ class CodexArgv(unittest.TestCase):
         for a in self.argv(work=self.work): self.assertFalse(a == "danger-full-access" or a.startswith("--dangerously"), a)
 
 class CodexStart(unittest.TestCase):
-    def start(self, model=None, entry="codex:gpt-6.1-sol", trusted=True, role="tester", signed=True, screen="", status="working", refuse=None):  # signed None: the real sign-in check runs; refuse: the code herdr answers a prompt with
+    def start(self, model=None, entry="codex:gpt-6.1-sol", trusted=True, role="tester", signed=True, screen="", status="working", refuse=None, **flags):  # signed None: the real sign-in check runs; refuse: the code herdr answers a prompt with
         proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"; proj.mkdir(parents=True)
         calls, ready = [], mock.Mock()
         skill = proj.parent / "skill"; skill.mkdir(); (skill / "SKILL.md").write_text("v1\n")
@@ -474,7 +474,7 @@ class CodexStart(unittest.TestCase):
             calls.append(args)
             if refuse and args[:2] == ("agent", "prompt"): raise RuntimeError(f"herdr agent prompt: {refuse}")
             return {"agents": []} if args[:2] == ("agent", "list") else {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {"agent": {"agent_status": status}} if args[:2] == ("agent", "get") else {}
-        a = type("A", (), {"action": "start", "role": role, "title": "t", "brief": "b", "model": model})
+        a = type("A", (), {"action": "start", "role": role, "title": "t", "brief": "b", "model": model, **flags})
         self.calls, self.proj = calls, proj
         with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_fleet, "login_screen", return_value=screen), mock.patch.object(fc.fc_crew.fc_screens, "look", return_value=""), \
                 mock.patch.object(fc_harness, "signed_in", return_value=signed) if signed is not None else contextlib.nullcontext(), \
@@ -654,7 +654,8 @@ class CodexLead(unittest.TestCase):
                     self.assertIsNone(why) if given else self.assertIn(f"could not write its reports: {results} leads", why)
                     self.assertIsNone(fc_harness.start_refusal("codex", top, "full", results))
                 results.unlink()
-        with mock.patch.object(fc_harness, "_own_results", return_value=None), self.assertRaisesRegex(SystemExit, "could not write its reports"): CodexStart.start(self)
+        with mock.patch.object(fc_harness, "_own_results", return_value=None), mock.patch.object(fc.fc_crew, "crew_workdir") as workdir, self.assertRaisesRegex(SystemExit, "could not write its reports"): CodexStart.start(self, cwd=str(tmp))
+        workdir.assert_not_called(); self.assertEqual(SignInCheck.made(self), ([], []))  # refused before a worktree, a tab or a record
 
 
 class GrokRow(unittest.TestCase):

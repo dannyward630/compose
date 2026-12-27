@@ -252,12 +252,12 @@ def cmd_crew(a):
         sys.exit("crew start takes --cwd or --work-repo, not both")
     key = fc_harness.harness_of(model)
     h = fc_harness.HARNESSES.get(key)
-    if h and not fc_harness.signed_in(key):
-        sys.exit(fc_harness.login_message(key))
+    if h and (why := fc_harness.start_refusal(key, None, fc_config.ACCESS, crew_dir(proj).parent) if fc_harness.signed_in(key) else fc_harness.login_message(key)):  # before a worktree or slot is made
+        sys.exit(why)
     release_ended_slots(proj, live)  # a full pool is mostly the slots of teammates that ended
     cwd, branch = (wt, None) if repo else crew_workdir(fc_crewbrief.folder(getattr(a, "cwd", None), "--cwd"), wt, name, getattr(a, "leased", False), proj)
     theirs = fc_worktree.common_dir(repo) if repo else None
-    stop, untrusted = (None, None) if model.startswith("pi:") else (fc_harness.start_refusal(key, cwd, fc_config.ACCESS, crew_dir(proj).parent), None) if h else fc_claude.start_refusal(a.role, Path(cwd).resolve(), theirs and theirs.parent)
+    stop, untrusted = (None, None) if model.startswith("pi:") else (fc_harness.start_refusal(key, cwd, fc_config.ACCESS), None) if h else fc_claude.start_refusal(a.role, Path(cwd).resolve(), theirs and theirs.parent)
     if untrusted:
         fc_waiting.open_trust(proj, untrusted)
     if stop:
