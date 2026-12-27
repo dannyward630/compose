@@ -348,6 +348,7 @@ class Conditions(unittest.TestCase):
         [item] = fc_waiting.sync(self.proj)
         self.assertEqual((item["kind"], item["key"], item["line"], item["recommendation"]),
                          ("attend", "halt:2026-11-17 10:00:00", "OpenRouter has no credit left. 2 tasks wait.", "top up, then compose resume"))
+        self.assertTrue(fc.fc_decide.never_hits(item["line"]))  # no ruling or night answer that quotes it may settle money
         resume.unlink()
         self.assertEqual(fc_waiting.sync(self.proj), [])
         self.assertEqual(self.stored()[0]["closed_by"], "settled")

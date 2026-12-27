@@ -17,7 +17,7 @@ NEVER_WORDS = re.compile("|".join((
     r"(?:add|create|rotate|new|generate|paste|use)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:api[- ]?key|secret key|access token|credential)",
     r"(?:switch|change)\s+(?:the\s+)?(?:model|provider)",
     r"(?:buy|purchase|pay for|subscribe to|upgrade (?:the )?plan)",
-    r"billing account|payment halt|toolsmith")), re.I)
+    r"billing account|payment halt|no credit left|toolsmith")), re.I)
 # What a ruling never covers beyond the never-set: an act that leaves the project's worktrees and Linear (a push, a merge, a land, a
 # deploy, a message sent), a delete, money, and the scope the product owner settled. Verbs with their object, so `push notifications`
 # and `landing page` stay rulable.
