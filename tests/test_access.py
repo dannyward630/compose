@@ -28,8 +28,8 @@ class Access(unittest.TestCase):
     def records(self):
         return [f["path"] for f in fc_access.show()["folders"]]
 
-    def run_cmd(self, action, value=None):
-        fc_access.cmd_access(Namespace(action=action, value=value, folder=None))
+    def run_cmd(self, action, value=None, folder=None):
+        fc_access.cmd_access(Namespace(action=action, value=value, folder=folder))
 
     def test_the_level_is_the_default_until_set_and_only_the_two_levels_are_taken(self):
         self.assertEqual(fc_access.show(), {"level": "full", "chosen": False, "folders": []})
@@ -56,6 +56,20 @@ class Access(unittest.TestCase):
             fc_access.untrust(self.records()[0])
             self.assertEqual((self.entry(self.shop), self.records()), (False, []))
             self.shop = self.home / "Shop"
+
+    def test_untrust_follows_a_link_before_the_dots_after_it(self):
+        web, other = self.home / "web", self.home / "work" / "web"
+        for f in (web, other):
+            f.mkdir(parents=True)
+            fc_access.trust(f)
+        (self.home / "link").symlink_to(self.home / "work" / "web")
+        fc_access.untrust(f"{self.home}/link/../web")
+        self.assertEqual(self.records(), [str(web)])
+
+    def test_a_home_nobody_has_is_one_sentence(self):
+        for args in (("trust", "~no-such-user/shop"), ("untrust", "~no-such-user/shop"), ("show", None, "~no-such-user/shop")):
+            with self.assertRaises(SystemExit) as c: self.run_cmd(*args)
+            self.assertEqual(c.exception.code, "There is no folder ~no-such-user/shop.")
 
     def test_trust_claude_code_gave_itself_is_never_taken_back(self):
         self.claude.write_text(json.dumps({"projects": {str(self.shop): {"hasTrustDialogAccepted": True}}}))

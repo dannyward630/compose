@@ -74,7 +74,10 @@ def _spelled(path):
 def _resolve(folder):
     if not str(folder):  # Path("") is the current folder, which nobody named
         raise ValueError("Name a folder.")
-    asked = _spelled(Path(folder).expanduser().resolve())
+    try:
+        asked = _spelled(Path(folder).expanduser().resolve())
+    except RuntimeError:  # ~name of nobody on this Mac
+        raise ValueError(f"There is no folder {folder}.")
     return asked, _spelled(fc_core.main_checkout(asked))
 
 def _problem(asked, main):
@@ -120,7 +123,7 @@ def untrust(folder):
     with _locked():
         records = _records()
         # the path as given first: a recorded folder may since be gone, renamed in case, or part of another repo
-        given = os.path.abspath(os.path.expanduser(folder))
+        given = str(Path(folder).expanduser().absolute())  # not abspath: it drops `link/..` without following the link
         key = next((k for k in (given, str(asked), str(main)) if k in records), None)
         if key is None:
             raise ValueError(f"compose has no record of trusting {main}.")
