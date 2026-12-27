@@ -353,6 +353,26 @@ class ClaudeTrust(unittest.TestCase):
             self.assertIs(self.trusted(wt, main / "src"), False)
             self.assertIs(self.trusted(wt / "src", wt / "src"), True)
 
+    def test_init_carries_trust_into_a_repo_it_makes_of_an_empty_folder_and_only_there(self):
+        outer, made = Path(tempfile.mkdtemp()).resolve(), []
+        (outer / "new" / ".compose").mkdir(parents=True); (outer / "full").mkdir(); (outer / "full" / "a.txt").write_text("x")
+        claude, yes = self.home / ".claude.json", {"hasTrustDialogAccepted": True}
+        found = lambda p: fc.fc_core.Checkout((p, p / ".git", p / ".git")) if made else None
+        def init(folder, accepted):
+            made.clear(); claude.write_text(json.dumps({"oauthAccount": 1, "projects": {str(accepted): yes}}))
+            with mock.patch.object(Path, "home", return_value=self.home), mock.patch.object(fc.fc_core, "checkout", found), mock.patch("builtins.print"), \
+                    mock.patch.object(fc.fc_core, "sh", lambda cmd, *a, **k: made.append(cmd[1])), mock.patch.object(fc.fc_claude.time, "sleep"):
+                fc.fc_init.new_repo(folder)
+            return json.loads(claude.read_text())
+        self.assertEqual(init(outer / "new", outer), {"oauthAccount": 1, "projects": {str(outer): yes, str(outer / "new"): yes}})
+        self.assertEqual((made, claude.stat().st_mode & 0o777, [p.name for p in self.home.iterdir()]), (["init", "commit"], 0o600, [".claude.json"]))
+        self.assertNotIn(str(outer / "new"), init(outer / "new", "/elsewhere")["projects"])  # never trusted: still the product owner's to answer
+        (self.home / ".claude.json.lock").mkdir()  # a running session is writing the file: nothing is written over it
+        self.assertNotIn(str(outer / "new"), init(outer / "new", outer)["projects"])
+        with self.assertRaises(SystemExit):
+            init(outer / "full", outer)
+        self.assertEqual(made, [])
+
 
 class DesignerBrief(unittest.TestCase):
     """The designer's brief names the project, its Figma file, and the tools and gates the designer must use."""

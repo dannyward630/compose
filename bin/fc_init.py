@@ -1,6 +1,6 @@
 import http.client, json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
 from pathlib import Path
-import fc_auth, fc_browser, fc_checks, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_where
+import fc_auth, fc_browser, fc_checks, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_where
 
 
 TRAIL_INIT = ["trail", "init", "--no-agents", "--no-global", "--no-build"]  # Claude Code wiring only, nothing outside the repo
@@ -382,6 +382,20 @@ def record_key(proj, key):
         fc_core.atomic_write(proj / "verify.json", json.dumps({**cfg, "ticket_key": key}, indent=2))
         print(f"ticket key {key}: PR titles start with `{key}: `")
 
+def new_repo(here):
+    """Make the empty folder `here` a git repo with one empty commit, keeping the trust Claude Code gave it through a parent folder.
+    A folder with files is left alone: what to commit is not compose's to pick, and its files could turn on settings nobody has looked at."""
+    if not here.is_dir():
+        sys.exit(f"no folder {here}")
+    if any(p.name not in (".compose", ".DS_Store") for p in here.iterdir()):
+        sys.exit(f"{here} is not a git repository and has files in it: make it one and commit what belongs in it, then run this again")
+    trusted = fc_claude.claude_trusted(here)
+    fc_core.sh(["git", "init", "-q", "-b", "main"], here)
+    print(f"git      {here} was an empty folder; it is a git repository now")
+    if trusted and fc_claude.claude_trusted(here) is False and fc_claude.keep_trust(here):
+        print(f"trust    Claude Code trusted {here} through a folder above it; recorded for the new repository too")
+    fc_core.sh(["git", "commit", "-q", "--allow-empty", "-m", "Initial commit"], here)
+
 def cmd_init(a):
     """Create the project's worktree `../compose-<name>` on its branch (`compose/<name>`, or --branch; from the branch the user is on,
     or with --after from another project's branch, for a feature that needs that feature's code), with the
@@ -406,6 +420,8 @@ def cmd_init(a):
         sys.exit("--after builds a project on another project's branch in its own worktree; it does not combine with --here")
     if after and not branch_exists(here, after):
         sys.exit(unknown_after(after, a.after))
+    if not fc_core.checkout(here):
+        new_repo(here)
     existing, base, made = fc_core.all_projects(here).get(name), None, None  # base: the review base a new verify.json records; made: (worktree, branch init created)
     if existing:
         wt, proj = existing

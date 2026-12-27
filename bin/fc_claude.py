@@ -1,4 +1,4 @@
-import json, os, tempfile
+import json, os, tempfile, time
 from pathlib import Path
 import fc_mcp, fc_core, fc_config, fc_where, fc_proc, fc_readguard, fc_figmaauth
 
@@ -135,6 +135,41 @@ def claude_trusted(path):
     top, main = (c.top, c.main) if c else (None, None)
     folders = [p for p in (path, *path.parents) if not top or p.is_relative_to(top)] + ([main] if main else [])
     return any((projects.get(str(p)) or {}).get("hasTrustDialogAccepted") for p in folders)
+
+def keep_trust(folder):
+    """Record Claude Code's trust for `folder`, a repo compose has just made of an empty folder Claude Code trusted through a parent a moment
+    before (git init ends that trust). True when written. This entry is what Claude Code's docs name for trusting a folder by hand.
+    Running sessions rewrite the file, so this takes the lock they take, and writes nothing when it cannot get it or the file moved meanwhile."""
+    path = (Path.home() / ".claude.json").resolve()
+    lock, tmp = path.with_name(path.name + ".lock"), None
+    for _ in range(50):
+        try:
+            lock.mkdir()
+            break
+        except FileExistsError:
+            time.sleep(0.1)
+        except OSError:
+            return False
+    else:
+        return False
+    try:
+        before = path.read_bytes()
+        state = json.loads(before)
+        state.setdefault("projects", {}).setdefault(str(folder), {})["hasTrustDialogAccepted"] = True
+        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)  # mode 600: the file holds account details
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f, indent=2)
+        if path.read_bytes() != before:
+            return False
+        os.replace(tmp, path)
+        tmp = None
+        return True
+    except (OSError, ValueError):
+        return False
+    finally:
+        if tmp:
+            os.unlink(tmp)
+        lock.rmdir()
 
 def untrusted(path):
     """The refusal in words a person can act on. It names the one folder whose yes covers every worktree: the repo's main checkout."""

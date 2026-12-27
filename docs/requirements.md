@@ -103,7 +103,7 @@ You need the `gpt-oss-120b-cerebras` preset (model `openai/gpt-oss-120b`, provid
 | `~/.compose/.env` | verify's `TEXT_MODEL*` and `JEV_MODEL` lines, no keys |
 | `~/.compose/model-probe.json` | the day's model availability probes, and the Figma sign-in check pass |
 | `~/.compose/tool-bugs.jsonl`, `~/.compose/history.jsonl` | every project's tool-bug reports with the issue URL once filed, and one line per run start, run end, task result and verify round (time, task, model, attempts, duration, cost, outcome; no prompts or secrets) |
-| `~/.claude.json` | read for folder trust and the user-scope `framelink-figma` MCP server; compose writes nothing here, and no session gets a `frame0` MCP server: `compose frame0` commands reach the app directly |
+| `~/.claude.json` | read for folder trust and the user-scope `framelink-figma` MCP server; compose writes one thing here, the trust of a repo `compose init` has just made of an empty folder Claude Code already trusted through a parent, and no session gets a `frame0` MCP server: `compose frame0` commands reach the app directly |
 | `~/.config/figma-context-mcp/.env` | Framelink's Figma token (mode 600); it never goes on a command line |
 | `~/.pi/agent/` | pi's `models.json` (setup declares `openrouter-fast`), its own `auth.json`, and the herdr extension |
 | `CODEX_HOME` (default `~/.codex`) | Codex's `skills/compose`, `skills/compose-<name>`, `hooks.json` and `config.toml` |
