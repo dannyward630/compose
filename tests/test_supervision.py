@@ -415,13 +415,14 @@ class Rewake(unittest.TestCase):
         a = SimpleNamespace(repo="/r", project="hw", now=False, from_=None, timeout=0, stall=None, interval=0.01, settle=0, session="s1")
         err = io.StringIO()
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), \
-                mock.patch.object(fc.fc_watch, "watch_snapshot", side_effect=[wsnap("running"), wsnap("passed")]), mock.patch.object(fc.fc_manager, "claim"), \
+                mock.patch.object(fc.fc_watch, "watch_snapshot", side_effect=[wsnap("running"), wsnap("passed")]), mock.patch.object(fc.fc_manager, "claim") as claim, \
                 mock.patch.object(fc.fc_waiting, "gather", return_value=[item]), mock.patch.object(fc.fc_waiting, "sync") as sync, contextlib.redirect_stderr(err):
             with self.assertRaises(SystemExit) as raised:
                 fc.fc_watch.cmd_watch(a, rewake=True)
         self.assertEqual(raised.exception.code, 2)
         self.assertIn("Waiting on you:\n- WAIT1 hw: NEB-1: which db?", err.getvalue())
         self.assertEqual(sync.call_args.args[0], self.proj)
+        self.assertIs(claim.call_args.kwargs["hook"], True)  # the hook runs in any agent's session: its claim names no conversation
         self.assertTrue(any("event task=001 state=passed" in line for line in sync.call_args.args[1]), sync.call_args)
 
     def test_a_lead_turn_is_judged_before_its_watch_is_parked(self):

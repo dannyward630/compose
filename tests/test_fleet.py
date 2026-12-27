@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 from tests.test_trail_setup import fc
-import fc_fleet, fc_host, fc_hc, fc_rex, fc_herdr, fc_core, fc_lead, fc_crew  # noqa: E402
+import fc_fleet, fc_host, fc_hc, fc_rex, fc_herdr, fc_core, fc_lead, fc_manager, fc_crew  # noqa: E402
 from test_screens import BOX, CLAUDE_TRUST, MCP
 os.environ["HERDR_ENV"] = ""
 
@@ -258,7 +258,7 @@ class TheManagersHerdrSession(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc_herdr, "herdr", return_value={"agent": {"agent_session": {"agent": "claude", "value": "other"}}}):
             for had in ({}, {"conversation": {"agent": "claude", "value": "a-1"}}):
                 self.file.write_text(json.dumps({"session": "w1:p1", "since": "10:00", "herdr": "personal", **had}))
-                fc_fleet.manager_claim(self.proj, hook=True)
+                fc_manager.claim(self.proj, hook=True)
                 self.assertEqual(self.record().get("conversation"), had.get("conversation"))
 
 
