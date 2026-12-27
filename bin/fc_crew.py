@@ -98,6 +98,8 @@ def crew_preamble(proj, name, title, reports_to=None, workdir=None):
             f"- `{report} needs-user \"<the question, with your recommendation, in 300 characters or less>\"` when you wait for the product owner\n"
             f"- `{report} blocked \"<what stops you>\"`, `{report} working \"<milestone>\"`, and `{report} done \"<outcome, with Linear ids>\"` last\n"
             f"`done` means nothing left for you: your tab closes after that turn. Work awaiting review is `working`.\n"
+            f"Nobody answers a permission question in your session, so what is refused stays refused: never work around a refusal, "
+            f"go on with what does not need it, and report `{report} blocked \"<the action refused, and why you need it>\"`.\n"
             f"{parallel_rule}{handoff}"
             f"When compose itself fails (CLI crashes, misbehaves, lacks something), not project code: "
             f"work around it, never edit the compose repo, report `{report} tool-bug \"<symptom, evidence, workaround used>\"`.\n"

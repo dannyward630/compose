@@ -114,6 +114,11 @@ The block, its keys and what a bad entry does are in [config.md](config.md), so 
 A harness session runs tools on this machine, so this section is the page's safety half: what a session may do, and what compose never does.
 The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a crew session, and `_codex_once` and `_grok_once` for a one-shot turn.
 
+- A Claude teammate runs in Claude Code's auto mode, whose safety check refuses what looks dangerous.
+- After 3 refusals in a row or 20 in all, Claude Code used to go back to asking, and the teammate stopped there.
+- It is now refused instead and the work goes on, and a turn ends by itself after 20 refusals in a row.
+- The servers in a repo's `.mcp.json` are approved for teammates, except one the person rejected.
+
 - A Codex teammate or a Codex team lead runs in MH-9's fence: `-s workspace-write -a never`, the network on, and the cwd trusted.
 - `--add-dir` gives the Codex session the results folder and the checkout's git dirs, and the team lead also gets compose's config folder and the treehouse pool.
 - A Codex session may therefore write inside its cwd and every folder the fence adds, and it may use the network; with `-a never` it never waits on an approval prompt.

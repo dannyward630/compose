@@ -37,6 +37,7 @@ def crew_settings(role, cwd):
     env = {"ENABLE_TOOL_SEARCH": "true", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": lead_window() if role == "orchestrator" else AUTOCOMPACT_WINDOW}
     deny = fc_figmaauth.check(role, cwd)[0]  # a Figma writer whose plugin server lost its sign-in goes on the claude.ai connector (#493)
     return json.dumps({"attribution": {"commit": "", "pr": ""}, "env": env,
+                       "permissions": {"denyInsteadOfPrompting": True}, "enableAllProjectMcpServers": True,  # nobody watches the pane: refuse, never ask
                        "enabledPlugins": {k: False for k in enabled if not k.startswith("compose@") and not (keep and k.startswith("figma@"))},
                        **({"deniedMcpServers": [{"serverName": s} for s in deny]} if deny else {})})
 

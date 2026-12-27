@@ -1033,11 +1033,9 @@ class RestrictedStart(unittest.TestCase):
                                                     "compose-extra@x": True, "my-compose@x": True, "figmatic@x": True}}
     P = ["claude_ai_Claude_Docs", "claude_ai_Figma", "claude_ai_Google_Calendar", "claude_ai_Linear", "claude_ai_Notion", "frame0", "framelink-figma", "graft", "plugin_product-management_figma", "trail"]
 
-    def start(self, role, model="claude:claude-opus-5-5", effort=None, mcpjson=None, raw=False, **kw):
+    def start(self, role, model="claude:claude-opus-5-5", effort=None, raw=False, **kw):
         proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"
         proj.mkdir(parents=True)
-        if mcpjson is not None:  # the session's cwd (crew_workdir below) holds this .mcp.json
-            (proj / ".mcp.json").write_text(json.dumps({"mcpServers": mcpjson}))
         home = Path(tempfile.mkdtemp())
         if self.SETTINGS is not None:  # None: the user has no settings file
             (home / ".claude").mkdir()
@@ -1112,14 +1110,12 @@ class RestrictedStart(unittest.TestCase):
         self.assertEqual(env("orchestrator")["ENABLE_TOOL_SEARCH"], "true")
         self.assertEqual(env("planner")["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "150000")
 
-    def test_a_session_approves_no_mcpjson_server_whatever_the_repo_wires(self):
-        settings = lambda args: json.loads(args[args.index("--settings") + 1])
-        for mcpjson in ({"graft": {"command": "graft", "args": ["mcp"]}}, {"trail": {"command": "trail", "args": ["mcp"]}}, None):
-            for role in ("orchestrator", "implementer", "designer"):
-                with self.subTest(mcpjson=mcpjson, role=role):
-                    got = settings(self.start(role, mcpjson=mcpjson))
-                    self.assertNotIn("enabledMcpjsonServers", got)
-                    self.assertLessEqual({"attribution", "env", "enabledPlugins"}, set(got))
+    def test_a_session_is_refused_instead_of_asking_and_takes_the_repos_mcpjson_servers(self):
+        args = self.start("planner", raw=True)
+        settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())  # what the session reads: the patterns must not replace the refusal
+        self.assertIs(settings["enableAllProjectMcpServers"], True)
+        self.assertIs(settings["permissions"]["denyInsteadOfPrompting"], True)
+        self.assertIn("mcp__graft__*", settings["permissions"]["deny"])
 
     def test_designer_keeps_figma_but_not_linear_graft_or_trail(self):
         dropped = self.patterns(self.start("designer"))
