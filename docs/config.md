@@ -15,6 +15,7 @@ This page lists every key, what it means, what it takes, and what happens when i
 - A missing file is an empty config, and every key below then has its default.
 
 `compose workspace` edits the `workspace` and `workspaces` keys and the keys in `auth.json`.
+`compose access set` edits `access`, `full` (the default) or `checked`: how agents work on this Mac, read from the top level only, never from a workspace.
 Everything else you edit by hand.
 
 ## A full example
@@ -481,6 +482,7 @@ All of these live in `~/.compose/` (the folder of `config.json`).
 | `config.json` | This page. | Yes. |
 | `auth.json` | Every key, at mode 600 in a directory of mode 700: `{"workspaces": {"<name>": {"openrouter": ..., "linear": ..., "provider:<name>": ...}}}`. | Through `compose workspace key`, never by hand. |
 | `.env` | `TEXT_MODEL*` settings for the fast model (the review when `models.review` is unset) and jev's text helper, and `JEV_MODEL` for Jev (`jev-latest` by default). The process environment wins over it. | Yes, for those settings. |
+| `trusted.json` | The folders you trust: `{"folders": {"<path>": {"at": ..., "wrote": true}}}`; `wrote` says compose wrote Claude Code's entry. | Through `compose access`, never by hand. |
 | `model-probe.json` | The day's cached crew model probes, and the ten-minute pass of the Figma sign-in check a design role's start makes. | No. `compose models --probe` clears it. |
 | `pi-providers.js` | The pi extension generated from `providers`. | No. It is rewritten when `providers` changes. |
 | `<name>.key` | A 0600 key file for OpenCode: `openrouter.key`, or `<provider>.key` for a keyed local provider. | No. `compose` writes it. |
@@ -491,6 +493,7 @@ A bad entry stops the command with one line that names the entry.
 
 | Line | Fix |
 |---|---|
+| `access must be "full" or "checked", not <value>` | Run `compose access set full` or `checked`, or remove the key. |
 | `active workspace '<name>' is not under "workspaces"` | Add the workspace, or set `workspace` to one that exists. |
 | `provider names are lowercase letters, digits, - and _: '<name>'` | Rename the provider. |
 | `providers.<name> is reserved: openrouter models already route there` | Pick another name. |

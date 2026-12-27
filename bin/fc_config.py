@@ -87,6 +87,9 @@ EVIDENCE_TARGETS = ("linear", "github")
 EVIDENCE = "linear"  # `evidence` from the config: where the `## Evidence` tables are written, Linear issues or the stack's GitHub PRs (the rows always stay in results/evidence.jsonl); a project's verify.json `evidence` beats it (fc_evidence.target)
 LINEAR_STATES = {}  # `linear_states` from the config: the workspace's own names for the Linear states compose works by (fc_states reads and checks it)
 WORKSPACE = "default"
+ACCESS_LEVELS = ("full", "checked")  # how agents work on this Mac: with full access, or with a safety check
+ACCESS_DEFAULT = "full"
+ACCESS = None  # `access` from the top level of the config, never a workspace's; None while it has none (fc_access)
 CREW_EFFORT = {}  # the same keys -> Claude Code --effort, for entries written as {"model": ..., "effort": ...}
 CREW_FALLBACK = {}  # the same keys -> [(model, effort), ...] to try in order when the entry's own model fails its availability probe
 PLANNING_ROLES = ("architect",)  # the change-of-course architect (step 8) plans on `planner`; the team lead delegates, so it never gets `planner`
@@ -220,6 +223,13 @@ def settings(cfg, harness=None):
         out[k] = {**out[k], **v} if isinstance(v, dict) and isinstance(out.get(k), dict) else v
     return name, out
 
+def access_level(cfg):
+    """`access` at the top level of the config, never a workspace's (one choice per Mac), or None when it has none."""
+    v = cfg.get("access")
+    if v is not None and v not in ACCESS_LEVELS:
+        sys.exit(f'{CONFIG_PATH}: access must be "full" or "checked", not {v!r}')
+    return v
+
 def project_evidence(proj):
     """The project's own evidence target, verify.json `evidence`, or None when it names none; exits naming the file on any
     other value, so a typo never sends the ledger somewhere it was not meant to go."""
@@ -256,12 +266,14 @@ def fleet_settings(fleet):
 def apply_config(move=True, harness=None):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it."""
-    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, REVIEW_EFFORT, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
+    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, REVIEW_EFFORT, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS, ACCESS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
     harness = session_harness(harness)
-    name, st = settings(read_config(), harness)
+    cfg = read_config()
+    ACCESS = access_level(cfg)
+    name, st = settings(cfg, harness)
     PROVIDERS = st.get("providers", {})
     for pname, p in PROVIDERS.items():
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", pname):

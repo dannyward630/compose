@@ -139,9 +139,10 @@ def claude_trusted(path):
     folders = [p for p in (path, *path.parents) if not top or p.is_relative_to(top)] + ([main] if main else [])
     return any((projects.get(str(p)) or {}).get("hasTrustDialogAccepted") for p in folders)
 
-def keep_trust(folder):
-    """Record Claude Code's trust for `folder`, a repo compose has just made of an empty folder Claude Code trusted through a parent a moment
-    before (git init ends that trust). True when written. This entry is what Claude Code's docs name for trusting a folder by hand.
+def keep_trust(folder, yes=True):
+    """Record Claude Code's trust for `folder`, or with `yes` false take it back. True when the file says so. Trust is recorded for a repo
+    compose has just made of an empty folder Claude Code trusted through a parent a moment before (git init ends that trust), and for a
+    folder the person trusts (`compose access`). This entry is what Claude Code's docs name for trusting a folder by hand.
     Running sessions rewrite the file, so this takes the lock they take, and writes nothing when it cannot get it or the file moved meanwhile."""
     path = (Path.home() / ".claude.json").resolve()
     lock, tmp = path.with_name(path.name + ".lock"), None
@@ -158,7 +159,9 @@ def keep_trust(folder):
     try:
         before = path.read_bytes()
         state = json.loads(before)
-        state.setdefault("projects", {}).setdefault(str(folder), {})["hasTrustDialogAccepted"] = True
+        if not yes and str(folder) not in (state.get("projects") or {}):
+            return True
+        state.setdefault("projects", {}).setdefault(str(folder), {})["hasTrustDialogAccepted"] = yes
         fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)  # mode 600: the file holds account details
         with os.fdopen(fd, "w") as f:
             json.dump(state, f, indent=2)

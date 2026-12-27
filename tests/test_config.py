@@ -54,6 +54,22 @@ class CompactConfig(unittest.TestCase):
         with mock.patch.dict(os.environ, {"COMPOSE_NO_COMPACT": ""}): self.assertIsNone(fc_config.compact_off())
 
 
+class AccessConfig(unittest.TestCase):
+    def setUp(self):
+        saved = dict(vars(fc_config)); self.addCleanup(lambda: vars(fc_config).update(saved))
+
+    def apply(self, cfg):
+        with mock.patch.object(fc_config, "read_config", return_value=cfg): fc_config.apply_config(move=False)
+
+    def test_access_is_the_top_levels_alone_and_one_of_two(self):
+        self.apply({"access": "checked", "workspace": "w", "workspaces": {"w": {"access": "full"}}})
+        self.assertEqual(fc_config.ACCESS, "checked")
+        self.apply({"workspace": "w", "workspaces": {"w": {"access": "checked"}}})
+        self.assertIsNone(fc_config.ACCESS)
+        with self.assertRaises(SystemExit) as c: self.apply({"access": "ask"})
+        self.assertEqual(c.exception.code, f'{fc_config.CONFIG_PATH}: access must be "full" or "checked", not \'ask\'')
+
+
 class FactoryConfig(unittest.TestCase):
     def setUp(self):
         saved = dict(vars(fc_config)); self.addCleanup(lambda: vars(fc_config).update(saved))  # apply_config sets module globals

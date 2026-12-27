@@ -524,6 +524,7 @@ class Json(unittest.TestCase):
         with mock.patch.object(fc_steps, "STEPS", rows), mock.patch.object(fc.fc_config, "PROVIDERS", {"here": {"base_url": "http://localhost:1"}}), \
                 self.serve(openrouter=Answer({}), linear=Answer({})), mock.patch("sys.stdout", io.StringIO()) as out:
             fc.fc_ready.cmd_doctor(type("A", (), {"json": True}))
+        self.assertEqual(json.loads(out.getvalue())["access"], {"level": "full", "chosen": False, "folders": []})
         steps = {r["name"]: (r["level"], r["ok"], r["detail"], r["by"]) for r in json.loads(out.getvalue())["steps"]}
         self.assertEqual(list(steps), ["git", "slow", "OpenRouter key", "herdr config", "shell startup"])  # no local provider
         self.assertEqual([steps[n] for n in list(steps)[:3]], [("required", False, "", "you"), ("optional", False, "did not answer", "setup"),

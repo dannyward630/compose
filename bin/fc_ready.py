@@ -2,7 +2,7 @@
 account detail, and makes no paid call."""
 import json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
-import fc_browser, fc_config, fc_core, fc_harness, fc_init, fc_pi, fc_steps
+import fc_access, fc_browser, fc_config, fc_core, fc_harness, fc_init, fc_pi, fc_steps
 
 SIGN_IN_LIMIT = 10  # seconds a program gets to say whether it is signed in
 LIMIT = 30  # seconds for the whole report: the app gives up at 45
@@ -107,7 +107,9 @@ def report():
             agents.append((key, name, installed, begin(None, signed_in) if installed else lambda: None))
         tail = begin({"state": "off", "macs": []}, tailscale)
         host = begin((None, "error"), fc_browser.browser_state)
+        access = begin(None, fc_access.show)
         return {"workspace": fc_config.WORKSPACE,
+                "access": access(),
                 "steps": [get() for get in steps],
                 "keys": {k: get()[k][0] for k, get in keys.items()},
                 "agents": [{"id": key, "name": name, "installed": installed, "signed_in": get()} for key, name, installed, get in agents],
