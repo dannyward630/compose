@@ -318,7 +318,7 @@ class Crew(unittest.TestCase):
         self.assertIn(("tab", "close", "w9:t3"), calls)
         self.assertEqual(list((self.proj / "results" / "crew").glob("shop-eol.*")), [])
 
-    def start_without_brief(self, prompt_fails=None, late=False, screen="❯ \n"):
+    def start_without_brief(self, prompt_fails=None, late=False, screen="❯ \n", drawn=None):
         """crew start where the session comes up but never takes its brief: herdr answers idle on every look and the wait for the start
         gives up (`late`: the look after it gives up finds it working), or herdr rejects the prompt itself with the error code `prompt_fails`
         (`agent_blocked`: the session sits at a dialog, `screen` is its pane)."""
@@ -336,13 +336,16 @@ class Crew(unittest.TestCase):
                 return {"agent": {"agent_status": "blocked" if prompt_fails == "agent_blocked" else "working" if late and gave_up else "idle"}}
             return {}
         gave_up = False
-        def await_start(agent, first=None):
-            nonlocal gave_up
+        def await_start(agent, first=None, asks=None):
+            nonlocal gave_up, screen
             gave_up = True
+            if drawn:
+                screen = drawn
+                raise RuntimeError(f"{agent}: agent_blocked")
             raise RuntimeError(f"{agent} did not start on its brief after 3 retries")
         a = type("A", (), {"action": "start", "role": "eol", "title": "eol", "brief": "Do it."})
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
-                mock.patch.object(fc.fc_herdr, "herdr_text", return_value=screen), mock.patch.object(fc.fc_fleet, "await_start", side_effect=await_start), \
+                mock.patch.object(fc.fc_herdr, "herdr_text", side_effect=lambda *a, **k: screen), mock.patch.object(fc.fc_fleet, "await_start", side_effect=await_start), \
                 mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
                 mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), \
                 mock.patch("builtins.print", side_effect=lambda *x, **k: out.append(" ".join(map(str, x)))):
@@ -404,6 +407,12 @@ class Crew(unittest.TestCase):
         self.assertEqual((item["key"], item["ask"], item["pane"]), ("agent:shop-eol", "imports", "w9:p7"))
         fc.fc_waiting.close_item(self.proj, item["key"], "settled")
         self.assertEqual(fc.fc_waiting.sync(self.proj, probe=False), [])  # answered: the start's own report asks nothing more
+
+    def test_a_question_drawn_after_the_brief_was_typed_holds_the_start_too(self):
+        code, _, calls = self.start_without_brief(drawn=IMPORTS)
+        self.assertIn("compose crew prompt --project shop --role eol", code)
+        self.assertNotIn(("tab", "close", "w9:t3"), calls)
+        self.assertEqual([i["ask"] for i in fc.fc_waiting.open_items(self.proj)], ["imports"])
 
     def test_a_session_that_starts_on_the_last_look_is_kept(self):
         code, out, calls = self.start_without_brief(late=True)

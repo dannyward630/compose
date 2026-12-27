@@ -315,14 +315,15 @@ def cmd_crew(a):
         fc_started.record(min(pids), "teammate", str(proj), cwd=str(cwd), pane=pane)
     if not model.startswith("pi:") and (h is None or h["herdr_ready"]):
         fc_fleet.ready(agent)  # the host says ready before Claude's box exists; a brief typed before it is kept unsent or lost
+    whose = h["name"] if h else "pi" if model.startswith("pi:") else "Claude Code"
+    hold = lambda: crew_hold(proj, record, tab, pane, f"waiting at a {whose} dialog before its brief", f"waits at a {whose} dialog, so it has not taken its brief", "for the product owner to answer it, there or in the Compose app; then send the brief with", first)
     try:  # the brief goes in only now: the start returns once the session is idle and ready, and one launched on a prompt works on it at once, so it never looked ready and every start ran into the timeout
         if fc_screens.on(agent):  # the host calls some of these questions idle, and the brief typed there would answer one
             raise RuntimeError("agent_blocked")
         fc_fleet.prompt(agent, first, check=True)
     except RuntimeError as e:
         if "agent_blocked" in str(e):  # a dialog before the first prompt (an MCP server, trust) is the product owner's to answer: keep the tab for it
-            whose = h["name"] if h else "pi" if model.startswith("pi:") else "Claude Code"
-            crew_hold(proj, record, tab, pane, f"waiting at a {whose} dialog before its brief", f"waits at a {whose} dialog, so it has not taken its brief", "for the product owner to answer it, there or in the Compose app; then send the brief with", first)
+            hold()
         crew_unstart(proj, name, pane, tab)
         sys.exit(f"teammate {name} came up but did not take its brief ({e}); its tab is closed and nothing is left registered: run the same crew start again")
     fc_fleet.pane_label(pane, title=f"{name}: {title}")
@@ -331,15 +332,16 @@ def cmd_crew(a):
     if len(crew_reports(proj, name)) <= seen:  # one that has reported has started, and may be gone already
         blind = h and not h["login_screens"]  # its sign-in screen's text is not known yet (Grok): no Enter and no second brief, either could land on it
         try:
-            fc_fleet.await_start(agent, first, **({"tries": 0} if blind else {}))
-        except RuntimeError:  # a session left idle without its brief would block every retry as already running
+            fc_fleet.await_start(agent, first, asks=fc_screens.on, **({"tries": 0} if blind else {}))
+        except RuntimeError as e:  # a session left idle without its brief would block every retry as already running
+            if "agent_blocked" in str(e):  # a question drawn after the look above: no key was pressed on it
+                hold()
             if h and fc_fleet.login_screen(agent):
                 crew_unstart(proj, name, pane, tab)
                 sys.exit(fc_harness.login_message(key))
             if len(crew_reports(proj, name)) <= seen and fc_fleet.agent_status(agent) not in ("working", "blocked", "done"):
                 if blind:  # it may be at work, seen late or on a host with no status for it: closing it would lose that, and a second start would run the brief twice
-                    crew_hold(proj, record, tab, pane, "not seen to start on its brief, look in its tab", "was not seen to start: the brief was typed once and no key was pressed after it, because "
-                              f"compose cannot tell {h['name']}'s sign-in or trust screen yet. Its screen", "to look at first: answer what it asks, press Enter if the brief waits in its box, and only if the brief is not there, send it again with", first)
+                    crew_hold(proj, record, tab, pane, "not seen to start on its brief, look in its tab", f"was not seen to start: the brief was typed once and no key was pressed after it, because compose cannot tell {h['name']}'s sign-in or trust screen yet. Its screen", "to look at first: answer what it asks, press Enter if the brief waits in its box, and only if the brief is not there, send it again with", first)
                 crew_unstart(proj, name, pane, tab)
                 sys.exit(f"teammate {name} did not start on its brief: Enter and sending it again did nothing; its tab is closed and nothing is left registered: run the same crew start again")
     crew_up(proj, name)
@@ -361,7 +363,7 @@ def crew_hold(proj, record, tab, pane, why, text, then, first):
     if asked := bool(screen) or fc_fleet.agent_status(record["agent"]) == "blocked":  # else no look could tell when it is answered: the report asks
         fc_waiting.open_stop(proj, record["agent"], dialog, pane, screen)
     crew_up(proj, name)
-    write_report(proj, name, "blocked", f"{why}: {dialog}", **({"asked": True} if asked else {}))
+    write_report(proj, name, "blocked", f"{why}: {dialog}", **({"asked": first} if asked else {}))
     crew_attention(proj, name, "blocked", dialog)
     sys.exit(f"teammate {name} came up but {text}: {dialog}\nIts tab {record['title']!r} is left open {then}: compose crew prompt --project {proj.name} --role {record['role']} {shlex.quote(first)}")
 
@@ -503,8 +505,7 @@ def log_tool_bug(proj, reporter, message):
     commit = fc_core.sh(["git", "rev-parse", "--short", "HEAD"], CLI_REPO, check=False).stdout.strip()
     TOOL_BUGS.parent.mkdir(parents=True, exist_ok=True)
     with open(TOOL_BUGS, "a") as f:
-        f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "project": proj.name, "reporter": reporter,
-                            "message": message, "cli_commit": commit, "cli_repo": str(CLI_REPO)}) + "\n")
+        f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "project": proj.name, "reporter": reporter, "message": message, "cli_commit": commit, "cli_repo": str(CLI_REPO)}) + "\n")
 
 def close_after_turn(proj, name):
     """Close a teammate session's tab once the turn that reported `done` has ended. This runs inside that session's own pane,
@@ -538,8 +539,7 @@ def finish_clean_after_turn(proj, name):
     print(f"clean  {proj.name}: {wt} and its branch go once this turn ends")
 
 def close_collected(proj, name):
-    """Close the tab of a teammate whose work another command took over, not its own `done`. That command runs in another tab,
-    so the close is direct."""
+    """Close the tab of a teammate whose work another command took over, not its own `done`. That command runs in another tab, so the close is direct."""
     c = crew_record(proj, name)
     if c and c.get("tab") and not c.get("closed"):
         fc_fleet.close_tab(c["tab"])

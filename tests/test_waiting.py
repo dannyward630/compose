@@ -9,7 +9,7 @@ fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
 import fc_waiting
-from test_screens import CLAUDE_TRUST, IMPORTS
+from test_screens import BYPASS, CLAUDE_TRUST, IMPORTS
 
 
 QUESTION = ("F1+F2 fixed (bsc-fixindeed 92daff24b). Open: a job with no Apply control at all. The doc has no fallback; the pill saves, then nothing shows. "
@@ -445,9 +445,19 @@ class Conditions(unittest.TestCase):
             screen.return_value = IMPORTS  # answered, and the next question stands in its place: another item
             [item] = fc_waiting.sync(self.proj)
             self.assertEqual((item["id"], item["ask"], "folder" in item), ("WAIT2", "imports", False))
+            screen.return_value = ""
+            [item] = fc_waiting.sync(self.proj, ["event agent=hw-003 status=blocked"])
+            self.assertEqual((item["id"], item["ask"]), ("WAIT2", "imports"))  # nothing was read: what is known stays
             for shown, left in ((IMPORTS, ["WAIT2"]), ("", ["WAIT2"]), ("\u276f \n", [])):  # an empty read is no answer
                 screen.return_value = shown
                 self.assertEqual([i["id"] for i in fc_waiting.sync(self.proj)], left)
+
+    def test_a_blocked_agent_that_went_on_to_another_known_question_shows_that_one(self):
+        fc_waiting.open_stop(self.proj, "hw-003", "", "p1", {"ask": "trust", "program": "claude", "folder": "/Users/me/shop"})
+        for shown, ask in (("", "trust"), ("Do you want to proceed?", "trust"), (BYPASS, "bypass")):
+            with self.host(hw_003="blocked"), mock.patch("fc_fleet.read", return_value=shown):
+                [item] = fc_waiting.sync(self.proj)
+            self.assertEqual((item["id"], item["ask"], "folder" in item), ("WAIT1", ask, ask == "trust"))
 
     def test_a_stop_is_one_item_and_a_later_report_of_the_teammate_still_asks(self):
         self.record("hw-planner", "manager")
@@ -469,6 +479,10 @@ class Conditions(unittest.TestCase):
         self.assertEqual((item["key"], item["ask"], item["program"], item["folder"]), (f"trust:{folder}", "trust", "claude", str(folder)))
         with mock.patch("fc_claude.claude_trusted", return_value=True):
             self.assertEqual(fc_waiting.sync(self.proj, probe=False), [])
+        fc_waiting.open_trust(self.proj, folder)
+        folder.rmdir()
+        with mock.patch("fc_claude.claude_trusted", return_value=False):
+            self.assertEqual(fc_waiting.sync(self.proj, probe=False), [])  # a folder that is gone is never trusted
 
     def test_decisions_and_reviews_are_left_alone(self):
         fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:D7", "D7: dark theme")
@@ -601,6 +615,15 @@ class Commands(unittest.TestCase):
             fc_waiting.gather(".", project="nope")
         self.assertIn("hw", str(e.exception))
         self.assertIn("shop", str(e.exception))
+
+    def test_no_closes_a_trust_item_and_a_later_refusal_asks_again(self):
+        folder = Path(tempfile.mkdtemp()).resolve()
+        with mock.patch("fc_claude.claude_trusted", return_value=False):
+            fc_waiting.open_trust(self.hw, folder)
+            self.run_cmd(fc_waiting.cmd_waiting, words=["no", "WAIT1"], quote="not that one", project="hw")
+            self.assertEqual(fc_waiting.sync(self.hw, probe=False), [])
+            fc_waiting.open_trust(self.hw, folder)
+            self.assertEqual([i["id"] for i in fc_waiting.sync(self.hw, probe=False)], ["WAIT2"])
 
     def test_ack_marks_seen_and_relabels_the_reporters_pane(self):
         crew = self.hw / "results" / "crew"

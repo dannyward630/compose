@@ -414,7 +414,10 @@ def _sync(proj, events, probe=True):
                 at = str(ast.literal_eval(m[2])) if m[2] else ""
             except (ValueError, SyntaxError):
                 at = ""
-            open_stop(proj, m[1], at, (fc_fleet.agent(m[1]) or {}).get("pane_id") if probe else None, fc_screens.on(m[1]) if probe else None)
+            text = fc_screens.look(m[1]) if probe else ""
+            if not text.strip() and any(i["key"] == f"agent:{m[1]}" for i in open_items(proj)):
+                continue  # nothing was read: what is known of its question stays
+            open_stop(proj, m[1], at, (fc_fleet.agent(m[1]) or {}).get("pane_id") if probe else None, fc_screens.known(text))
     wanted = conditions(proj)  # a source that cannot be read changes nothing more
     if probe:
         _sync_agents(proj)  # before the reports: an answered question no longer stands for its teammate's next report
@@ -424,13 +427,13 @@ def _sync(proj, events, probe=True):
     for item in [i for i in load(proj)["items"] if _is_open(i)]:
         if str(item["key"]).startswith(("report:", "halt:", "go:")) and item["key"] not in keys and not (item["key"].startswith("report:") and item.get("ids")):
             close_item(proj, item["key"], "pushed" if item["key"] == pushed else "settled")  # an ask that names questions closes only by `compose decide`
-        if str(item["key"]).startswith("trust:") and fc_claude.claude_trusted(Path(item["key"][len("trust:"):])) is not False:
+        if str(item["key"]).startswith("trust:") and (not (folder := Path(item["key"][len("trust:"):])).is_dir() or fc_claude.claude_trusted(folder) is not False):
             close_item(proj, item["key"], "settled")
     return open_items(proj)
 
 def _sync_agents(proj):
-    """Close the `agent:` items whose question is gone. The host calls some questions idle, so an idle pane is read: it keeps its item
-    while it shows that question, and another one in its place is a new item. A host or a pane that does not answer closes nothing."""
+    """Close the `agent:` items whose question is gone. The host calls some questions idle, so an idle pane is read too: it keeps its item
+    while it shows that question, and another one in its place is a new item. A blocked pane keeps its item, which shows the known question it is at now. A host or a pane that does not answer closes nothing."""
     waiting = [i for i in load(proj)["items"] if _is_open(i) and str(i["key"]).startswith("agent:")]
     if not waiting or (listed := fc_fleet.agents()) is None:
         return
@@ -439,13 +442,15 @@ def _sync_agents(proj):
         name = item["key"][len("agent:"):]
         agent, screen = live.get(name), None
         status = (agent or {}).get("agent_status")
-        if status == "blocked":
-            continue
         if agent and status != "working":
             if not (text := fc_screens.look(name)).strip():
                 continue
             screen = fc_screens.known(text)
             if screen and (screen["ask"], screen["program"]) == (item.get("ask"), item.get("program")):
+                continue
+            if status == "blocked":
+                if screen:
+                    open_stop(proj, name, fc_fleet.dialog(name), agent.get("pane_id"), screen)
                 continue
         close_item(proj, item["key"], "settled")
         if screen:
@@ -455,7 +460,7 @@ def sync(proj, events=(), probe=True):
     """Bring the list up to date from the files and the watch's events, and return the open items. Opens each condition not already open
     (one closed as `settled` may open again; one closed by a no, by `decided` or as `pushed` stays closed), first the asks and prompts the events
     name, then what the files say. Closes the `report:`, `halt:` and `go:` items that are no longer a condition (`pushed` for a go whose stack was
-    submitted; an ask that names question ids closes only by `compose decide`), the `trust:` items Claude Code trusts by now, and the `agent:` items
+    submitted; an ask that names question ids closes only by `compose decide`), the `trust:` items Claude Code trusts by now or whose folder is gone, and the `agent:` items
     whose question is gone (see _sync_agents; `probe=False` never asks the host). A decision or review item is never touched. A failure changes nothing more and returns the open items it can read, else [] (a waiting-list failure never stops a watch); it says why on
     stderr in one line (stdout stays clean: a hook's stdout is parsed as JSON)."""
     try:
@@ -557,7 +562,7 @@ def cmd_ack(a):
     print(f"seen {item['id']} ({item['project']}): {item['line']}; it stays on the list until it is closed, and leaves the footer")
 
 def cmd_waiting(a):
-    """Print what waits on the product owner (at most seven lines; --all prints every item, --footer the session footer), or close a go item
+    """Print what waits on the product owner (at most seven lines; --all prints every item, --footer the session footer), or close a go or trust item
     with `no WAIT<n> --quote "<their words>"`."""
     if a.words:
         if len(a.words) != 2 or a.words[0] != "no":
@@ -565,8 +570,8 @@ def cmd_waiting(a):
         if not (a.quote or "").strip():
             sys.exit('no needs the product owner\'s words: compose waiting no WAIT<n> --quote "<what they said>"')
         proj, item = _locate(a, a.words[1], "compose waiting no")
-        if item["kind"] != "go":
-            sys.exit(f"{item['id']} is a {item['kind']} item; only a go can be answered with no")
+        if item["kind"] != "go" and not item["key"].startswith("trust:"):
+            sys.exit(f"{item['id']} is a {item['kind']} item; only a go or a folder's trust can be answered with no")
         close_item(proj, item["key"], f"no: {a.quote.strip()}")
         print(f'closed {item["id"]} ({item["project"]}): the product owner said no: "{a.quote.strip()}"')
         return

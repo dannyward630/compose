@@ -51,6 +51,10 @@ def known(text):
         return {"ask": "sign_in", "program": "codex"}
     return None
 
+def persons(words):
+    """Whether what fc_fleet.dialog says of a pane is a question only the person answers, told from the words alone."""
+    return words.startswith(tuple(title for _, ask, title, *_ in _DIALOGS if ask in PERSONS)) or "Trust this folder? Codex can" in words
+
 def look(name):
     """The agent's screen now, one call to the host; "" when it cannot be read."""
     return fc_fleet.read(name, lines=60, source="visible")

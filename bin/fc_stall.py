@@ -1,4 +1,4 @@
-import json, re, subprocess, time
+import json, re, shlex, subprocess, time
 import fc_core, fc_herdr, fc_fleet, fc_waiting
 
 
@@ -63,6 +63,19 @@ def waits(proj, name, rep, moved):
     """True when `name`'s newest report `rep` is a blocked one whose waiting-list item is open and nothing has moved since (`moved`: the time
     of the newest sign of life): it waits on the owner, so silence is expected until something changes."""
     return rep["state"] == "blocked" and fc_waiting.holds(proj, name, rep["at"]) and moved <= fc_core.report_time(rep["at"])
+
+def unbriefed(proj, snap):
+    """[(key, what)] for each idle teammate whose start was held at a question (the report's `asked` is the prompt it never got) that is answered: its item is closed."""
+    out, asking = [], {i["key"] for i in fc_waiting.open_items(proj)}
+    for n, reports in snap.get("crew", {}).items():
+        r = reports[-1] if reports else {}
+        if not r.get("asked") or n in snap.get("closed", ()) or (key := fc_waiting._agent_key(proj, n)) in asking:
+            continue
+        agent = key[len("agent:"):]
+        if snap["agents"].get(agent) in ("idle", "done"):
+            out.append((f"unbriefed:{n}:{r['at']}", f"unbriefed agent={agent} the question it stopped at is answered and its brief was not sent; send it: "
+                        f"compose crew prompt --project {proj.name} --agent {agent} {shlex.quote(r['asked'])}"))
+    return out
 
 def silent_stalls(proj, snap, seen, now_s, limit=AGENT_STALL_SECONDS, awake_from=0):
     """[(key, what)] for each teammate herdr has shown `working` for `limit` seconds without a report and without a commit

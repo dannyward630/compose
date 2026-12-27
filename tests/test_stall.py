@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, subprocess, sys, tempfile, unittest
+import importlib.machinery, importlib.util, json, os, shlex, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -56,6 +56,24 @@ class Stuck(unittest.TestCase):
         self.assertIn("Retrying in 8s (attempt 4/10) · 401", ev[0])
         self.assertIn("compose crew read --project <slug> --agent hw-builder --lines 60", ev[0])
         self.assertEqual(self.stalls(10), [])  # once per spell
+
+    def test_a_teammate_whose_question_was_answered_and_whose_brief_was_not_sent_fires_once(self):
+        W = fc.fc_waiting
+        (self.proj / "results" / "crew").mkdir()
+        (self.proj / "results" / "crew" / f"{WORKER}.json").write_text(json.dumps({"name": WORKER, "agent": f"{WORKER}-2"}))
+        W.open_stop(self.proj, f"{WORKER}-2", "Allow?", "p1", {"ask": "imports", "program": "claude"})
+        snap = {**self.snap(), "agents": {ORCH: "idle", f"{WORKER}-2": "idle"}, "run": True}
+        snap["crew"][WORKER][-1].update(state="blocked", asked="Read it's brief.")
+        unbriefed = lambda: [e for e in self.stalls(0, snap) if "stall=unbriefed" in e]
+        self.assertEqual(unbriefed(), [])  # the question is still open
+        W.close_item(self.proj, f"agent:{WORKER}-2", "settled")
+        W.open_item(self.proj, "answer", "other", "another ask")  # what else waits on the owner does not hold it
+        [ev] = unbriefed()
+        self.assertIn(f"agent={WORKER}-2 ", ev)
+        self.assertIn(f"compose crew prompt --project hw --agent {WORKER}-2 " + shlex.quote("Read it's brief."), ev)
+        for sources in ([], [ORCH]):  # the team lead's watch and the manager's
+            self.assertEqual(fc.fc_watch.watch_filter([ev], "hw", sources), [ev])
+        self.assertEqual(unbriefed(), [])
 
     def test_a_line_that_scrolls_away_ends_the_spell_and_a_later_spell_fires_again(self):
         self.pane = "usage limit reached\n"

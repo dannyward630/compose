@@ -127,8 +127,7 @@ def send_keys(name, *keys):
     return fc_herdr.herdr("agent", "send-keys", name, *keys) is not None
 
 def read(ref, lines=12, source="recent-unwrapped", fmt="text"):
-    """What the agent's pane shows: its screen (`visible`) or its last `lines` lines of output. "" when it cannot be read.
-    `fmt` ansi keeps styling where the host can (herdr); the others answer plain text."""
+    """What the agent's pane shows: its screen (`visible`) or its last `lines` lines of output. "" when it cannot be read. `fmt` ansi keeps styling where the host can (herdr); the others answer plain text."""
     if (b := backend()):
         return b.read(ref, lines=lines, source=source, fmt=fmt)
     return fc_herdr.herdr_text("agent", "read", ref, "--source", source, *(["--format", "ansi"] if fmt == "ansi" else []), "--lines", str(lines))
@@ -435,11 +434,15 @@ def login_screen(name):
                 return screen
     return ""
 
-def await_start(name, first=None, tries=3):
-    """Return once the agent has started on its brief, the first prompt it gets. This only confirms the submission landed (status
-    working, blocked, or done); when it did not, presses Enter for a box that kept the text without submitting, then sends `first`
-    again for a box that lost it, and fails loudly with the agent name when it still did not start. A pane on a sign-in screen
-    gets neither: before each Enter and each re-send `login_screen` is asked, and one there raises naming its text."""
+def await_start(name, first=None, tries=3, asks=None):
+    """Return once the agent has started on its brief, the first prompt it gets. This only confirms the submission landed (status working, blocked, or done);
+    when it did not, presses Enter for a box that kept the text without submitting, then sends `first` again for a box that lost it, and fails loudly with the
+    agent name when it still did not start. Before each Enter and re-send `login_screen` and `asks(name)` (a question on the pane) are asked, and either raises."""
+    def clear():
+        if screen := login_screen(name):
+            raise RuntimeError(f"{name} is on a sign-in screen ({screen}): sign in there, then run compose again")
+        if asks and asks(name):
+            raise RuntimeError(f"{name}: agent_blocked")
     def started():  # `done` counts too: a short first turn can finish before the check
         return agent_status(name) in ("working", "blocked", "done")
     def settles(secs):
@@ -450,19 +453,16 @@ def await_start(name, first=None, tries=3):
         return False
     for attempt in range(tries + 1):
         if attempt:
-            if screen := login_screen(name):
-                raise RuntimeError(f"{name} is on a sign-in screen ({screen}): sign in there, then run compose again")
+            clear()
             send_keys(name, "enter")
             if settles(6):
                 return
             if first:
-                if screen := login_screen(name):
-                    raise RuntimeError(f"{name} is on a sign-in screen ({screen}): sign in there, then run compose again")
+                clear()
                 prompt(name, first)
         if settles(20):
             return
-    raise RuntimeError(f"{name} did not start on its brief after {tries} retries: look in its tab"
-                       + (f", and send it again with: compose crew prompt --agent {name} {shlex.quote(first)}" if first else ""))
+    raise RuntimeError(f"{name} did not start on its brief after {tries} retries: look in its tab" + (f", and send it again with: compose crew prompt --agent {name} {shlex.quote(first)}" if first else ""))
 
 PROMPT_START_WAIT = fc_herdr.PROMPT_START_WAIT
 

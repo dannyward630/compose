@@ -176,13 +176,25 @@ def _role(record):
         return "verify"
     return "tests" if "test" in role else "other"
 
+def _agent_record(proj, agent):
+    """The crew record of the teammate the host lists as `agent`; None when there is none that can be read."""
+    for f in sorted((proj / "results" / "crew").glob("*.json")):
+        try:
+            record = fc_waiting._crew_record(proj, f.stem)
+        except ValueError:
+            continue
+        if record and (record.get("agent") or f.stem) == agent:
+            return record
+    return None
+
 def asked_by(proj, item):
     """The role of the teammate whose report, or the question it stopped at, raised a waiting item; "" for any other item, or when its crew record is gone or unreadable."""
     key = str(item.get("key") or "")
     if not key.startswith(("report:", "agent:")):
         return ""
     try:
-        record = fc_waiting._crew_record(proj, key.split(":", 2)[1])
+        name = key.split(":", 2)[1]
+        record = _agent_record(proj, name) if key.startswith("agent:") else fc_waiting._crew_record(proj, name)
     except ValueError:
         return ""
     return _role(record) if record else ""

@@ -519,7 +519,9 @@ class InFleet(unittest.TestCase):
         stop = {"ask": "trust", "program": "claude", "folder": "/Users/me/shop", "pane": "w3:p4"}
         store = self.proj / "results" / "waiting.json"
         item = json.loads(store.read_text())["items"][0]
-        store.write_text(json.dumps({"next": 2, "items": [{**item, "key": "agent:shop-orchestrator", "kind": "attend", "ids": [], **stop}]}))
+        store.write_text(json.dumps({"next": 2, "items": [{**item, "key": "agent:shop-orchestrator-2", "kind": "attend", "ids": [], **stop}]}))
+        record = self.proj / "results" / "crew" / "shop-orchestrator.json"
+        record.write_text(json.dumps({**json.loads(record.read_text()), "agent": "shop-orchestrator-2"}))  # the host's name for it, which the item carries
         [got] = self.view()["waiting"]
         self.assertEqual(({k: got[k] for k in stop}, got["by"]), (stop, "lead"))
 

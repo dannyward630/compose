@@ -1,6 +1,6 @@
 import argparse, fcntl, json, os, re, sys, time
 from pathlib import Path
-import fc_core, fc_ac, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake
+import fc_core, fc_ac, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake, fc_screens
 
 YOLO_HINT = "  {m}=on (answer with the recommendation; log it: compose {m} decided ...)"
 NIGHT_HINT = "  night=on (the night answerer takes it: do not answer; wait for factory=answered|waiting|answer-failed)"
@@ -242,8 +242,8 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
     rep = (snap.get("crew", {}).get(orch) or [None])[-1]  # the team lead's newest report; its needs-user silences the rules only with `parallel: none because` or nothing to start, its blocked only with an open waiting item
     owner = not (rep and rep["state"] == "needs-user") and not (pending or snap["run"] or at_work(snap, working)) and any(i["stops"] for i in fc_waiting.open_items(proj))  # only the product owner's answer is open (#542)
     spells, awake = mem.get("spells", {}), max(woke[1] if woke else 0, fc_shed.quiet_from(proj.name, now_s))  # a sleep or a shed pause moved nothing: silence counts from its end
-    for what_key, what in fc_stall.limit_spells(snap, spells, now_s) + ([] if owner else fc_stall.silent_stalls(proj, snap, seen, now_s, agent_limit or fc_stall.AGENT_STALL_SECONDS, awake)):
-        fire(what_key, what)  # a pane stuck on a limit or a retry loop, a teammate working for ages with nothing to show
+    for what_key, what in fc_stall.limit_spells(snap, spells, now_s) + fc_stall.unbriefed(proj, snap) + ([] if owner else fc_stall.silent_stalls(proj, snap, seen, now_s, agent_limit or fc_stall.AGENT_STALL_SECONDS, awake)):
+        fire(what_key, what)  # a pane stuck on a limit or a retry loop, a teammate still without its brief, a teammate working for ages with nothing to show
     for n in snap.get("closed", ()):
         r = snap.get("crew", {}).get(n) or []
         if r and r[-1]["state"] != "done" and not (re.search(r"-tests-\d+$", n) and fc_briefs.test_ready(r[-1])):  # collect closes a writer after its test ready
@@ -295,7 +295,8 @@ def watch_events(before, after, started=False):
         if st == "blocked" and before["agents"].get(n) != "blocked":
             ask = fc_fleet.dialog(n)  # what it waits at, so the lead can answer without a read
             ev.append(f"event agent={n} status=blocked" + (f" waits-at={ask!r}" if ask != "unknown" else "")
-                      + f"  (read: compose crew read --project <slug> --agent {n} --lines 60; answer a dialog: compose crew keys --project <slug> --agent {n} <keys>; steer: compose crew prompt --project <slug> --agent {n} \"...\")")
+                      + f"  (read: compose crew read --project <slug> --agent {n} --lines 60; " + ("only the product owner may answer it)" if fc_screens.persons(ask) else
+                         f"answer a dialog: compose crew keys --project <slug> --agent {n} <keys>; steer: compose crew prompt --project <slug> --agent {n} \"...\")"))
     if before["run"] and not after["run"]:
         passed = sum(t["state"] in ("passed", "already_green", "merged") for t in after["tasks"].values())
         ev.append(f"event run=ended passed={passed}/{len(after['tasks'])}"

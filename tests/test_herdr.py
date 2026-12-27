@@ -436,18 +436,18 @@ class SignInScreen(unittest.TestCase):
     """Waiting for a harness to start never presses a key or re-sends the brief on a sign-in screen."""
     CODEX = ("Sign in with ChatGPT", "Finish signing in via your browser")
 
-    def await_start(self, screen, first="go"):  # -> (keys and prompts sent, the RuntimeError text, the herdr_text calls); the agent never leaves idle
+    def await_start(self, screen, first="go", **kw):  # -> (keys and prompts sent, the RuntimeError text, the herdr_text calls); the agent never leaves idle
         calls, reads = [], []
         def herdr(*args, check=False, timeout=120):
             calls.append(args)
             return {"agent": {"agent_status": "idle"}} if args[:2] == ("agent", "get") else {}
-        def text(*args, **kw):
+        def text(*args, **_):
             reads.append(args)
             return screen(calls) if callable(screen) else screen
         err = ""
         with mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_herdr, "herdr_text", text), mock.patch.object(time, "sleep"):
             try:
-                fc.fc_fleet.await_start("a", first)
+                fc.fc_fleet.await_start("a", first, **kw)
             except RuntimeError as e:
                 err = str(e)
         return [c[:2] for c in calls if c[:2] in (("agent", "send-keys"), ("agent", "prompt"))], err, reads
@@ -462,6 +462,11 @@ class SignInScreen(unittest.TestCase):
     def test_a_sign_in_screen_that_shows_after_the_enter_stops_the_brief_being_sent_again(self):
         sent, err, _ = self.await_start(lambda calls: self.CODEX[1] if any(c[:2] == ("agent", "send-keys") for c in calls) else "")
         self.assertEqual((sent, self.CODEX[1] in err), ([("agent", "send-keys")], True))
+
+    def test_a_question_drawn_after_the_first_look_gets_no_enter_and_no_second_brief(self):
+        for shows, want in (([True], []), ([False, True], [("agent", "send-keys")])):
+            sent, err, _ = self.await_start("", asks=mock.Mock(side_effect=shows))
+            self.assertEqual((sent, "agent_blocked" in err), (want, True))
 
     def test_a_pane_without_a_sign_in_text_retries_as_before(self):
         sent, err, _ = self.await_start("$ codex\n› Ask Codex\n")
@@ -555,6 +560,9 @@ class BlockedAgent(unittest.TestCase):
         with mock.patch.object(fc.fc_fleet, "dialog", return_value="Do you want to proceed? / 1. Yes / 4. No"):
             (ev,) = fc.fc_watch.watch_events(before, after)
         self.assertIn("agent=shop-001 status=blocked waits-at='Do you want to proceed? / 1. Yes / 4. No'", ev)
+        self.assertIn("compose crew keys", ev)
+        with mock.patch.object(fc.fc_fleet, "dialog", return_value="Trust this folder? / /Users/me/shop / No, exit"):
+            self.assertNotIn("compose crew keys", fc.fc_watch.watch_events(before, after)[0])  # only the person answers that one
         with mock.patch.object(fc.fc_fleet, "dialog", return_value="unknown"):
             (ev,) = fc.fc_watch.watch_events(before, after)
         self.assertNotIn("waits-at", ev)
