@@ -96,8 +96,7 @@ def account(kind, state, reply):
     """How the workspace is connected to `kind`, from auth.json as it is after the check that gave `state` and `reply`: that check may
     have renewed or ended the sign-in."""
     auth = fc_auth.read_auth(fc_config.AUTH_PATH)
-    empty = kind == "openrouter" and auth.get("workspaces", {}).get(fc_config.WORKSPACE, {}).get(kind) == ""  # apply_config stops there: default's account is not billed
-    how, holder, value = (None if empty else fc_auth.held(auth, fc_config.WORKSPACE, kind)) or (None, None, None)
+    how, holder, value = fc_auth.held(auth, fc_config.WORKSPACE, kind) or (None, None, None)
     record = value if how == "link" else {}
     needs = how == "link" and (not record.get("access") or state == "rejected")
     def name(*path):

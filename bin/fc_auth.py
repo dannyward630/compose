@@ -65,6 +65,8 @@ def held(auth, workspace, kind):
         record = auth.get("oauth", {}).get(ws, {}).get(kind) or {}
         if key:
             return "key", ws, key
+        if key == "" and kind == "openrouter":  # an empty key of its own: the default's account is never billed for it
+            return None
         if record.get("access") or record.get("lost_at"):  # else only a registration
             return "link", ws, record
     return None
