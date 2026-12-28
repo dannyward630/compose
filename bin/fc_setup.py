@@ -13,15 +13,16 @@ def walk_steps(checkout, custom, yes, dry=False):
     results, designer = [], False
     for row in fc_steps.STEPS:
         name, _, install, level, _, mode = row
+        shown = fc_steps.shown(name)
         if mode in ("key", "perms"):  # asked for after the steps: fc_keys.ask_keys, fc_perms.offer
             continue
         lines = []
         if custom and fc_steps.check(row, checkout)[0]:
             state = "ok"
-        elif custom and not fc_prompt.confirm(f"Set up {name}?", level != "designer"):
+        elif custom and not fc_prompt.confirm(f"Set up {shown}?", level != "designer"):
             state = "skipped"
             if fc_steps.required(row, other):
-                lines = [f"compose stops working without it; by hand: {install}"]
+                lines = [f"compose stops working without it; by hand: {fc_steps.by_hand(install)}"]
         elif not custom and level == "designer":
             state, lines = "skipped", ["designer extra, skipped"]
         else:
@@ -29,14 +30,14 @@ def walk_steps(checkout, custom, yes, dry=False):
             if mode == "interactive" and not yes:
                 state, detail = fc_steprun.run_step(row, checkout, yes, claude, True, dry)
             else:
-                with fc_prompt.spin(name):
+                with fc_prompt.spin(shown):
                     state, detail = fc_steprun.run_step(row, checkout, yes, claude, not yes, dry)
             lines = detail.splitlines()
         results.append((name, state))
         if state == "would":
-            fc_prompt.step(name, detail)
+            fc_prompt.step(shown, detail)
         else:
-            fc_prompt.step(name, "waiting on Claude Code" if state == "claude" else state, lines)
+            fc_prompt.step(shown, "waiting on Claude Code" if state == "claude" else state, lines)
     return results, designer
 
 

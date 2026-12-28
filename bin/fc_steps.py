@@ -94,6 +94,22 @@ def other_harness(checkout):
             return key
     return None
 
+# The app shows a person what `compose setup` and `compose update` print, and there the program that holds the terminals has no name.
+# The rows keep their names: doctor's JSON and `compose doctor` print them.
+def shown(name):
+    """A row's name as setup and update print it."""
+    if m := re.fullmatch(r"herdr (\w+) integration", name):
+        return f"{fc_harness.HARNESSES.get(m[1], {}).get('name', 'Claude Code')}'s link to the terminals"
+    return name.replace("herdr", "terminals")
+
+def plain(text):
+    """A check's detail or an installer's last words as setup and update print them: a remark or a path that names herdr goes."""
+    return re.sub(r"\S*herdr\S*", "the terminals", re.sub(r"\s*\([^()]*herdr[^()]*\)", "", text, flags=re.I), flags=re.I)
+
+def by_hand(install):
+    """What to run for a row as setup and update print it: its command, else setup again (`compose doctor` has the command)."""
+    return "compose setup" if "herdr" in install else install
+
 def required(row, other):
     """Whether the row must be set up: level required, unless it feeds only Claude Code and another harness is set up."""
     return row[3] == "required" and not (other and row[0] in CLAUDE_ONLY)

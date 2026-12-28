@@ -49,7 +49,7 @@ def step_rows():
             ("shell startup", lambda co: fc_herdr.shell_startup_check(Path.home()), "in that file use zstyle ':omz:update' mode reminder (or disabled)", "default", False, "manual"),
             *fc_providers.doctor_rows())
 
-def check_deps(role=None):
+def check_deps(role=None, app=False):
     """Print one `MISSING: <name>[: <detail>] (install: <command>)` line per setup step that is not ok; the setup steps make
     no network call, but each local provider row pings its server once (a 5 s GET). a key row names the key and its fix,
     never a value. herdr's config is one more row (loud toasts or sounds are the detail), optional, fixed by `compose setup`;
@@ -58,7 +58,7 @@ def check_deps(role=None):
     line instead of a MISSING line each (they still count as missing when required). Returns the required steps that are missing:
     those stop `init`; the optional ones only warn. With no role the designer rows are opt-in: a miss among them gets one
     `designer extras not set up: compose setup, choose the designer rows` line instead, never the waiting line, never returned.
-    With a role, only what that role needs is checked, and it is required (Framelink stops the designer's start)."""
+    With a role, only what that role needs is checked, and it is required (Framelink stops the designer's start). `app`: the lines are for `compose update`, which the app shows (fc_steps.shown)."""
     bad, waiting, designer = [], [], False
     checkout = Path(__file__).resolve().parents[1]
     claude = bool(shutil.which("claude"))
@@ -67,6 +67,7 @@ def check_deps(role=None):
         name, _, install, needed, needs_claude, mode = row
         if role and needed != role:
             continue
+        label, fix = (fc_steps.shown(name), fc_steps.by_hand(install)) if app else (name, install)
         required = fc_steps.required(row, other) or (role is not None and needed == role)
         ok, detail = fc_steps.check(row, checkout)
         if not ok:
@@ -74,15 +75,15 @@ def check_deps(role=None):
                 designer = True
                 continue
             if needs_claude and not claude:
-                waiting.append(name)
+                waiting.append(label)
                 if required:
                     bad.append(name)
                 continue
             note = "" if required else " - optional"
             if not required and other and name in fc_steps.CLAUDE_ONLY:
                 note = f" - optional, {fc_harness.HARNESSES[other]['name']} is set up"
-            why = "" if mode == "key" else f": {detail}" if detail else ""
-            print(f"MISSING: {name}{why} (install: {install}){note}")
+            why = "" if mode == "key" else f": {fc_steps.plain(detail) if app else detail}" if detail else ""
+            print(f"MISSING: {label}{why} (install: {fix}){note}")
             if required:
                 bad.append(name)
     if designer:
@@ -270,7 +271,7 @@ def cmd_doctor(a):
     Then the preflight run and verify repeat at their start (start_problems): a `PROBLEM:` line with its fix for each key its
     service rejects, a fast text model its provider no longer serves and, in the work tree of --project, for changes of the user's that run refuses;
     WARNING lines for a Mac on battery, a loaded machine and docker containers in a crash loop. A problem exits 1 as well."""
-    bad = check_deps()
+    bad = check_deps(app=getattr(a, "cmd", None) == "update")
     if shutil.which("gh") and fc_core.sh(["gh", "auth", "status"], Path.home(), check=False, timeout=20).returncode != 0:
         print("WARNING: gh is not logged in: compose bug reports are saved, not filed on GitHub (run: gh auth login)")
     for name, path in fc_auth.old_keys(fc_config.CONFIG_PATH, fc_config.ENV_FILE):

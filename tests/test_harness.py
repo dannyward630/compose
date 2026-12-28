@@ -404,12 +404,12 @@ class FinishWithoutClaude(unittest.TestCase):
         lines, code, _ = self.finish(*ONLY_CLAUDE)
         self.assertEqual((code, lines[-2:]), (0, ["compose is ready", "next: run codex in a pane and type $compose"]))
         os.environ["HERDR_ENV"] = ""
-        self.assertEqual(self.finish()[0][-1], "next: run compose to open herdr")
+        self.assertEqual(self.finish()[0][-1], "next: run compose to open the terminals")
 
     def test_codex_set_up_without_claude_still_lists_git_and_herdr(self):
         self.tools(codex=True)
         _, code, rows = self.finish("git", "herdr", *ONLY_CLAUDE)
-        self.assertEqual((code, [r.split(":")[0] for r in rows]), (0, ["  git", "  herdr"]))
+        self.assertEqual((code, [r.split(":")[0] for r in rows]), (0, ["  git", "  terminals"]))
 
     def test_without_claude_and_codex_not_set_up_finish_stops(self):
         for tools in ({}, {"codex": True, "link": False}, {"link": True}):  # the binary or the link alone is not set up

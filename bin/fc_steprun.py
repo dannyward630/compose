@@ -48,26 +48,27 @@ def run_step(row, checkout, yes, claude, terminal, dry=False):
 
 def _run_step(row, checkout, yes, claude, terminal, dry=False):
     name, _, install, level, needs_claude, mode = row
+    hand = fc_steps.by_hand(install)
     ok, detail = fc_steps.check(row, checkout)
     if ok:
         return "ok", ""
     if needs_claude and not claude:
         return "claude", ""
     if mode == "manual":
-        return "manual", f"run by hand: {install}"
+        return "manual", f"run by hand: {hand}"
     if mode == "key":
         kind = next((k for k in ("openrouter", "linear", "figma") if k in name.lower()), "")
         return "skipped", fc_keys.skipped_line(kind, fc_config.WORKSPACE) or install
     if level == "designer" and yes:
         return "skipped", "designer extra, skipped"
     if mode == "interactive" and not terminal:
-        return "skipped", f"run by hand: {install}"
+        return "skipped", f"run by hand: {hand}"
     if dry:
         if mode == "write":
             return "would", PREVIEWS[name](checkout)
         if mode == "interactive":
             return "would", f"would run: {install} (it takes the terminal)"
-        return "would", f"would run: {install}"
+        return "would", f"would run: {install}" if hand == install else "would set it up"
     said = ""
     if mode == "write":
         got = WRITERS[name](checkout)
@@ -82,7 +83,7 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
     if ok:
         return "done", said if mode == "write" else ""
     if mode == "run" and said:
-        return "failed", f"{said.splitlines()[-1]}; by hand: {install}"
+        return "failed", f"{fc_steps.plain(said.splitlines()[-1])}; by hand: {hand}"
     if mode != "write":
-        return "failed", f"by hand: {install}"
+        return "failed", f"by hand: {hand}"
     return "failed", said or detail

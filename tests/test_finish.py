@@ -9,7 +9,7 @@ for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost"
 import fc_finish as F
 import fc_herdrconf, fc_links
 ALL = {"workspaces": {"default": {"openrouter": "sk-or-test", "linear": "lin-test"}}}
-READY, NOT_DONE = ["compose is ready", "next: run compose to open herdr"], "setup is not finished"
+READY, NOT_DONE = ["compose is ready", "next: run compose to open the terminals"], "setup is not finished"
 SKIPS = lambda lines: [l for l in lines if l.startswith("skipped")]
 CLAUDE = "Claude Code is missing: install it with curl -fsSL https://claude.ai/install.sh | bash, log in, then run compose setup again"
 
@@ -101,7 +101,7 @@ class Outcome(unittest.TestCase):
         lines, code2 = F.finish(results, False)
         self.assertEqual([self.named(l, p) for l, p in zip(lines, ["failed: ", "waiting on Claude Code: ", "run by hand: ", "skipped: "])],
                          [["apple", "fig"], ["cherry"], ["berry"], ["date"]])
-        self.assertEqual((lines[4:], code2), (["herdr: wrote config.toml", *PATH_LINES, *tail], code))
+        self.assertEqual((lines[4:], code2), (["wrote the terminals' settings", *PATH_LINES, *tail], code))
         home, checkout = Path(os.environ["HOME"]), Path(F.__file__).resolve().parents[1]
         self.herdr.assert_called_once()
         self.assertEqual([str(a) for a in self.herdr.call_args.args], [str(home / ".config/herdr/config.toml"), str(checkout / "bin/herdr.toml")])
@@ -254,7 +254,7 @@ class ShippedHerdr(unittest.TestCase):
             self.herdr.side_effect = None; Finish.run_finish(self, auth, yes); base = Finish.run_finish(self, auth, yes)  # herdr says ok
             self.herdr.side_effect = self.real; toml.unlink(missing_ok=True)
             lines, code = Finish.run_finish(self, auth, yes)
-            self.assertEqual((lines, code), ([f"copied {shipped} to ~/.config/herdr/config.toml", *base[0]], base[1]))
+            self.assertEqual((lines, code), (["wrote the terminals' settings", *base[0]], base[1]))
             self.assertEqual(toml.read_bytes(), shipped.read_bytes())
             self.assertEqual(Finish.run_finish(self, auth, yes), base)  # a rerun finds the copy quiet and adds nothing
 

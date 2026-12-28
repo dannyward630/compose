@@ -8,6 +8,9 @@ import fc_core, fc_auth, fc_config, fc_defaults, fc_harness, fc_herdrconf, fc_ke
 CLAUDE_MISSING = "Claude Code is missing: install it with curl -fsSL https://claude.ai/install.sh | bash, log in, then run compose setup again"
 
 
+TERMINALS = {"written": "the terminals' settings", "edited": "the terminals' settings: no sounds and no notifications of their own"}
+LOUD = "the terminals' settings are a link or cannot be written, so they were left alone: their own sounds and notifications stay on (compose doctor says which)"
+
 def finish(results, yes, dry=False):
     """(lines, code) from _finish, with ~/ for the home directory followed by / in every line; code 0 when compose is ready, else 1."""
     lines, code = _finish(results, yes, dry)
@@ -22,12 +25,12 @@ def _finish(results, yes, dry=False):
     groups = {s: [] for s in ("failed", "claude", "manual", "skipped")}
     for name, _, _, _, _, mode in fc_steps.STEPS:
         if mode not in ("key", "perms") and state.get(name) in groups:
-            groups[state.get(name)].append(name)
+            groups[state.get(name)].append(fc_steps.shown(name))
     lines = [f"{head}: " + ", ".join(names) for head, names in
              (("failed", groups["failed"]), ("waiting on Claude Code", groups["claude"]),
               ("run by hand", groups["manual"]), ("skipped", groups["skipped"])) if names]
-    lines += fc_herdrconf.apply_herdr_config(Path.home() / ".config" / "herdr" / "config.toml",
-                                             Path(__file__).resolve().parent / "herdr.toml", dry=dry)[1]
+    terminals = fc_herdrconf.apply_herdr_config(Path.home() / ".config" / "herdr" / "config.toml", Path(__file__).resolve().parent / "herdr.toml", dry=dry)[0]
+    lines += [f"{'would write' if dry else 'wrote'} {TERMINALS[terminals]}"] if terminals in TERMINALS else [LOUD] if terminals == "manual" else []
     if dry:
         lines += [f"would move {name} out of {path} into {fc_config.AUTH_PATH}"
                   for name, path in fc_auth.old_keys(fc_config.CONFIG_PATH, fc_config.ENV_FILE)]
@@ -73,7 +76,7 @@ def _finish(results, yes, dry=False):
         lines.append("setup is not finished: " + "; ".join(reasons))
         return lines, 1
     if yes:
-        rows = [(row[0], row[2]) for row in fc_steps.STEPS
+        rows = [(fc_steps.shown(row[0]), fc_steps.by_hand(row[2])) for row in fc_steps.STEPS
                 if state.get(row[0]) in groups and fc_steps.required(row, other)]
         if rows:
             lines += ["compose is installed but not ready:", *[f"  {name}: {install}" for name, install in rows],
@@ -81,7 +84,7 @@ def _finish(results, yes, dry=False):
             return lines, 0
     if not shutil.which("claude") and other is not None:
         exe, sigil = fc_harness.HARNESSES[other]["exe"], fc_harness.HARNESSES[other]["sigil"]
-        lines += ["compose is ready", f"next: run {exe} in a pane and type {sigil}compose" if fc_fleet.inside() or os.environ.get("HERDR_ENV") else "next: run compose to open herdr"]
+        lines += ["compose is ready", f"next: run {exe} in a pane and type {sigil}compose" if fc_fleet.inside() or os.environ.get("HERDR_ENV") else "next: run compose to open the terminals"]
         return lines, 0
-    lines += ["compose is ready", "next: run claude in a pane and type /compose" if fc_fleet.inside() or os.environ.get("HERDR_ENV") else "next: run compose to open herdr"]
+    lines += ["compose is ready", "next: run claude in a pane and type /compose" if fc_fleet.inside() or os.environ.get("HERDR_ENV") else "next: run compose to open the terminals"]
     return lines, 0

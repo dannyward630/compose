@@ -133,6 +133,14 @@ class RowFixes(unittest.TestCase):
         self.assertEqual(fc_steps.herdr_integration("pi"), (True, ""))
         self.assertEqual(fc_steps.check(self.rows["herdr claude integration"], Path(".")), (False, "not installed"))
 
+    def test_what_setup_and_update_print_of_a_row_never_names_herdr(self):  # the app shows it to a person
+        for row in fc_steps.STEPS:
+            self.assertNotIn("herdr", fc_steps.shown(row[0]) + fc_steps.by_hand(row[2]))
+        self.assertEqual([fc_steps.by_hand(self.rows[n][2]) for n in ("uv", "herdr skill")], [self.rows["uv"][2], "compose setup"])
+        for said, want in (("not installed (/u/.codex/herdr-agent-state.sh)", "not installed"), ("outdated (v1 < v2)", "outdated (v1 < v2)"),
+                           ("curl: (6) Could not resolve host: herdr.dev", "curl: (6) Could not resolve host: the terminals")):
+            self.assertEqual(fc_steps.plain(said), want)
+
     def test_a_harness_without_its_program_needs_no_herdr_integration(self):
         self.status("codex: not installed (x)")
         row = self.rows["herdr codex integration"]
