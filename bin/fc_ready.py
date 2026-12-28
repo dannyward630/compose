@@ -19,7 +19,7 @@ def step(row, checkout, other):
     try:
         ok, detail = fc_steps.check(row, checkout)
     except Exception:  # one check that raises or times out must not cost the screen every other row
-        return entry(row, other, False, "did not answer")
+        return entry(row, other, False, fc_steps.NO_ANSWER)
     return entry(row, other, ok, "" if row[5] == "key" else detail)
 
 def begin(fallback, fn, *args):

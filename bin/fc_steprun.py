@@ -52,6 +52,8 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
     ok, detail = fc_steps.check(row, checkout)
     if ok:
         return "ok", ""
+    if detail == fc_steps.NO_ANSWER:  # what hangs now would hang its own install
+        return "failed", f"{detail}; try again with compose setup"
     if needs_claude and not claude:
         return "claude", ""
     if mode == "manual":

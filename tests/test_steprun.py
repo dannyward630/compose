@@ -113,6 +113,13 @@ class HerdrInsideAnApp(unittest.TestCase):
         self.step(old)
         self.assertTrue((self.tmp / "installed").exists())
 
+    def test_a_program_that_hangs_fails_its_step_and_runs_no_install(self):
+        def hangs(checkout):
+            raise subprocess.TimeoutExpired(["herdr"], 20)
+        out = self.tmp / "ran"
+        state, line = self.step(self.inside, ("herdr pi integration", hangs, f"touch {out}", "default", False, "run"))
+        self.assertEqual((state, line.split(";")[0], out.exists()), ("failed", "did not answer", False))
+
     def test_a_rows_command_runs_that_herdr(self):
         out = self.tmp / "said"
         self.step(self.inside, ("herdr skill", lambda c: (False, ""), f"true && herdr --skill > {out}", "required", False, "run"))

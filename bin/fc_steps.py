@@ -2,7 +2,7 @@
 A row is (name, check, install, level, needs_claude, mode); level is required, default, or designer; mode is run, interactive,
 manual (never run), write (compose's own writer; install is `compose setup`), key, or perms (rules for the user's Claude Code settings,
 written by fc_perms.offer only on the user's yes)."""
-import json, re, shutil
+import json, re, shutil, subprocess
 from pathlib import Path
 import fc_core, fc_auth, fc_config, fc_worktree, fc_checks, fc_harness, fc_host, fc_pi, fc_keys, fc_perms
 
@@ -60,8 +60,16 @@ def herdr_link(key):
     exe = fc_harness.HARNESSES[key]["exe"]
     return (f"herdr {key} integration", lambda co: herdr_integration(key) if shutil.which(exe) else (True, ""), f"herdr integration install {key}", "default", False, "run")
 
+NO_ANSWER = "did not answer"
+
 def check(row, checkout):
-    """(ok, detail) for one row: detail names a floor miss, a dangling link, or a key's absence, never a key value."""
+    """(ok, detail) for one row: detail names a floor miss, a dangling link, or a key's absence, never a key value; NO_ANSWER when a program it asked hangs."""
+    try:
+        return _check(row, checkout)
+    except subprocess.TimeoutExpired:
+        return False, NO_ANSWER
+
+def _check(row, checkout):
     how = row[1]
     if callable(how):
         return how(checkout)
