@@ -1,7 +1,7 @@
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import json, os, re, sys
 from pathlib import Path
-import fc_accessfile, fc_auth, fc_core, fc_harness, fc_signlinear
+import fc_accessfile, fc_auth, fc_core, fc_harness, fc_signin, fc_signlinear
 
 
 # ---------- global config and workspaces ----------
@@ -560,6 +560,7 @@ def cmd_workspace(a):
             sys.exit("default always exists; clear its key in the config's top level instead")
         del spaces[name]
         with fc_auth.change(AUTH_PATH) as auth:
+            fc_signin.drop_copy(AUTH_PATH, auth.get("workspaces", {}).get(name, {}).get("openrouter"))
             for part in ("workspaces", "oauth"):
                 auth.get(part, {}).pop(name, None)
         if cfg.get("workspace") == name:

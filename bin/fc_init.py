@@ -1,6 +1,6 @@
 import http.client, json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
 from pathlib import Path
-import fc_auth, fc_browser, fc_checks, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_where
+import fc_auth, fc_browser, fc_checks, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_signlinear, fc_where
 
 
 TRAIL_INIT = ["trail", "init", "--no-agents", "--no-global", "--no-build"]  # Claude Code wiring only, nothing outside the repo
@@ -116,45 +116,63 @@ def herdr_loud():
             if cfg.get(key, default) != quiet]
     return (False, ", ".join(f"{k}={v}" for k, v in loud)) if loud else (True, "")
 
-def key_states(kinds=("openrouter", "linear")):
-    """{"openrouter": (state, HTTP status or None), "linear": ...} for the workspace's keys named in `kinds`, found with a call that costs nothing:
-    OpenRouter's key-info endpoint and Linear's `viewer` query. state: `missing` (none set), `ok`, `rejected`, `no_credit`, or
-    `unchecked` (no answer, another status, a body of another shape, or COMPOSE_NO_PREFLIGHT=1, which makes no call)."""
-    def ask(req):
-        """(HTTP status or None, parsed JSON or {}) of one request; None when nothing answered."""
+def linear_sign_in():
+    """(workspace that holds it, its record) of the browser sign-in the active workspace uses for Linear, a lost one too; None for a pasted key or nothing."""
+    found = fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, "linear")
+    return found[1:] if found and found[0] == "link" else None
+
+def check_key(kind):
+    """(state, HTTP status or None, the reply's JSON or {}) of the workspace's `openrouter` or `linear` connection, found with a call
+    that costs nothing: OpenRouter's key-info endpoint and Linear's `viewer` query. state: `missing` (none set), `ok`, `rejected` (a
+    sign-in that has ended too, without a call), `no_credit`, or `unchecked` (no answer, another status, a body of another shape, or
+    COMPOSE_NO_PREFLIGHT=1, which makes no call). Asking with a sign-in may renew it, which writes auth.json."""
+    link = linear_sign_in() if kind == "linear" else None
+    if link and not link[1].get("access"):
+        return "rejected", None, {}
+    key = link or (fc_config.OPENROUTER_KEY if kind == "openrouter" else fc_config.LINEAR_KEY)
+    if not key or os.environ.get("COMPOSE_NO_PREFLIGHT"):
+        return "unchecked" if key else "missing", None, {}
+    def ask(refused=None):
+        """(HTTP status or None, parsed JSON or {}, the Authorization value sent) of one request; status None when nothing answered."""
+        sent = None
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
-                return r.status, json.load(r)
+            if kind == "openrouter":
+                r = urllib.request.urlopen(urllib.request.Request("https://openrouter.ai/api/v1/auth/key", headers={"Authorization": "Bearer " + key}), timeout=15)
+            else:
+                sent = fc_signlinear.header(fc_config.AUTH_PATH, fc_config.WORKSPACE, refused=refused) if link else key
+                r = fc_signlinear.post(sent, "{ viewer { id name organization { name } } }", {}, seconds=15)
+            with r:
+                status, out = r.status, json.load(r)
+            if link and isinstance(out, dict) and "AUTHENTICATION_ERROR" in json.dumps(out.get("errors")):
+                return 401, {}, sent
+            return status, out, sent
+        except fc_signlinear.SignInNeeded:  # it ended just now
+            return 401, {}, None
         except urllib.error.HTTPError as e:
             e.close()
-            return e.code, {}
-        except (OSError, ValueError, http.client.HTTPException):  # no network, a timeout, a body cut off or not JSON
-            return None, {}
-    requests = {
-        "openrouter": fc_config.OPENROUTER_KEY and urllib.request.Request("https://openrouter.ai/api/v1/auth/key", headers={"Authorization": "Bearer " + fc_config.OPENROUTER_KEY}),
-        "linear": fc_config.LINEAR_KEY and urllib.request.Request("https://api.linear.app/graphql", data=b'{"query": "{ viewer { id } }"}',
-                                                                  headers={"Content-Type": "application/json", "Authorization": fc_config.LINEAR_KEY})}
-    states = {}
-    for kind in kinds:
-        req = requests[kind]
-        if not req or os.environ.get("COMPOSE_NO_PREFLIGHT"):
-            states[kind] = ("unchecked" if req else "missing", None)
-            continue
-        status, out = ask(req)
-        left, odd = None, not isinstance(out, dict)
-        if kind == "openrouter" and not odd:
-            data = out.get("data") or {}
-            left = data.get("limit_remaining") if isinstance(data, dict) else None
-            odd = not isinstance(data, dict) or not isinstance(left, (int, float, type(None)))
-        state = ("rejected" if status in (400, 401, 403) else "unchecked" if status != 200 or odd
-                 else "no_credit" if left is not None and left <= 0 else "ok")
-        states[kind] = (state, status)
-    return states
+            return e.code, {}, sent
+        except (OSError, ValueError, RuntimeError, http.client.HTTPException):  # no network, a timeout, a renewal not answered, a body cut off or not JSON
+            return None, {}, sent
+    status, out, sent = ask()
+    if link and sent and status in (400, 401):
+        status, out, _ = ask(refused=sent)
+    left, odd = None, not isinstance(out, dict)
+    if kind == "openrouter" and not odd:
+        data = out.get("data") or {}
+        left = data.get("limit_remaining") if isinstance(data, dict) else None
+        odd = not isinstance(data, dict) or not isinstance(left, (int, float, type(None)))
+    state = ("rejected" if status in (400, 401, 403) else "unchecked" if status != 200 or odd
+             else "no_credit" if left is not None and left <= 0 else "ok")
+    return state, status, {} if odd else out
+
+def key_states(kinds=("openrouter", "linear")):
+    """{"openrouter": (state, HTTP status or None), "linear": ...} for the workspace's connections named in `kinds` (check_key)."""
+    return {kind: check_key(kind)[:2] for kind in kinds}
 
 def key_problems():
     """(problems, warnings) for the workspace's OpenRouter and Linear keys (key_states). A key its service turns away (or an
-    OpenRouter key whose credit is used up) is a problem with its fix; a key that is not set is the setup row's business, and a
-    service that does not answer is a warning, never a verdict. COMPOSE_NO_PREFLIGHT=1 makes no call (offline work)."""
+    OpenRouter key whose credit is used up), or a Linear sign-in that has ended, is a problem with its fix; a key that is
+    not set is the setup row's business, and a service that does not answer is a warning, never a verdict. COMPOSE_NO_PREFLIGHT=1 makes no call (offline work)."""
     if os.environ.get("COMPOSE_NO_PREFLIGHT"):
         return [], []
     swap = lambda where, flag="": f"get a new key at {where}, then: pbpaste | compose workspace key {fc_config.WORKSPACE}{flag}"
@@ -162,12 +180,15 @@ def key_problems():
     problems, warnings = [], []
     for kind, (state, status) in key_states().items():
         name, fix = named[kind]
-        if state == "rejected":
+        link = linear_sign_in() if kind == "linear" else None
+        if state == "rejected" and link:
+            problems.append(f"the Linear sign-in has ended or is refused: sign in again: compose workspace connect {link[0]} --linear")
+        elif state == "rejected":
             problems.append(f"the {name} key is rejected (HTTP {status}): {fix}")
         elif state == "no_credit":
             problems.append(f"the {name} key has no credit left: raise its limit or add credit at openrouter.ai/settings/credits")
         elif state == "unchecked":
-            warnings.append(f"WARNING: could not check the {name} key ({'no answer' if status is None else 'HTTP ' + str(status)}): the work may stop later if it is bad")
+            warnings.append(f"WARNING: could not check the {name} {'sign-in' if link else 'key'} ({'no answer' if status is None else 'HTTP ' + str(status)}): the work may stop later if it is bad")
     return problems, warnings
 
 def text_model_problems():

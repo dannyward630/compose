@@ -332,7 +332,7 @@ class Preflight(unittest.TestCase):
             self.requests.append(req)
             what = answers[urllib.parse.urlparse(req.full_url).hostname.split(".")[-2]]
             if isinstance(what, int):
-                raise urllib.error.HTTPError(req.full_url, what, "no", {}, None)
+                raise urllib.error.HTTPError(req.full_url, what, "no", {}, io.BytesIO())
             if isinstance(what, Exception):
                 raise what
             return what
@@ -539,6 +539,52 @@ class Json(unittest.TestCase):
                          {"openrouter": "no_credit", "linear": "unchecked"})
         with mock.patch.object(fc.fc_config, "OPENROUTER_KEY", None), mock.patch.dict(os.environ, {"COMPOSE_NO_PREFLIGHT": "1"}):
             self.assertEqual(states(), {"openrouter": "missing", "linear": "unchecked"})
+
+    def test_json_says_how_linear_and_openrouter_are_connected_from_the_one_call_that_checked_them(self):
+        signlinear, path = fc.fc_init.fc_signlinear, self.home / "auth.json"
+        ann = {"data": {"viewer": {"id": "u", "name": "Ann\x1b Lee", "organization": {"name": "Acme"}}}}
+        refused = lambda: urllib.error.HTTPError("https://api.linear.app/graphql", 401, "no", {}, io.BytesIO())
+        coded = lambda: Answer({"errors": [{"extensions": {"code": "AUTHENTICATION_ERROR"}}]})
+        link, lost, ended = {"access": "t1", "refresh": "r"}, {"client_id": "c", "lost_at": 1800000000}, signlinear.SignInNeeded("x")
+        def shown(kind, ws, signed_in=False, needs=False, lost_at=None, who=(None, None)):
+            return {"kind": kind, "signed_in": signed_in, "needs_sign_in": needs, "lost_at": lost_at, "workspace": ws, "as": who[0], "org": who[1]}
+        who = ("Ann Lee", "Acme")
+        def stuck(*a, **kw):
+            time.sleep(1)
+            raise RuntimeError("late")  # its thread outlives the mocks: it must not go on to a call
+        for what, own, default, headers, replies, state, expected in (
+                ("missing", None, None, [], [], "missing", shown(None, None)),
+                ("key", "lin-key", link, [], [Answer(ann)], "ok", shown("key", "work", who=who)),
+                ("signed in", link, None, ["Bearer t1"], [Answer(ann)], "ok", shown("link", "work", True, who=who)),
+                ("inherited", None, link, ["Bearer t1"], [Answer(ann)], "ok", shown("link", "default", True, who=who)),
+                ("lost, and the default's is not used", lost, link, [], [], "rejected", shown("link", "work", needs=True, lost_at=1800000000)),
+                ("renewed", link, None, ["Bearer t1", "Bearer t2"], [refused(), Answer(ann)], "ok", shown("link", "work", True, who=who)),
+                ("refused twice", link, None, ["Bearer t1", "Bearer t2"], [coded(), refused()], "rejected", shown("link", "work", needs=True)),
+                ("ended while asked", link, None, ["Bearer t1", ended], [refused()], "rejected", shown("link", "work", needs=True)),
+                ("no answer to the renewal", link, None, [RuntimeError("x")], [], "unchecked", shown("link", "work", True)),
+                ("stuck", link, None, stuck, [], "unchecked", shown("link", "work", True))):
+            auth = {"workspaces": {}, "oauth": {}}
+            for ws, value in (("work", own), ("default", default)):
+                if value:
+                    auth["oauth" if isinstance(value, dict) else "workspaces"][ws] = {"linear": value}
+            fc_auth.write_auth(path, auth)
+            with self.subTest(what), mock.patch.object(fc.fc_config, "AUTH_PATH", path), mock.patch.object(fc.fc_config, "LINEAR_KEY", own if own == "lin-key" else None), \
+                    mock.patch.object(fc_steps, "STEPS", ()), mock.patch.object(fc.fc_ready, "LIMIT", 0.5 if what == "stuck" else 30), \
+                    mock.patch.object(fc.fc_ready, "GRACE", 0.1), self.serve(openrouter=Answer({})), \
+                    mock.patch.object(signlinear, "header", side_effect=headers) as header, mock.patch.object(signlinear, "post", side_effect=replies) as post:
+                out = fc.fc_ready.report()
+                self.assertEqual((out["keys"]["linear"], out["accounts"]["linear"], post.call_count), (state, expected, len(replies)))
+                if what == "renewed":
+                    self.assertEqual([c.kwargs["refused"] for c in header.call_args_list], [None, "Bearer t1"])
+                if what in ("signed in", "inherited"):
+                    with mock.patch.dict(os.environ, {"COMPOSE_NO_PREFLIGHT": "1"}):
+                        self.assertEqual((fc.fc_init.check_key("linear")[0], header.call_count), ("unchecked", 1))
+                if what == "lost, and the default's is not used":
+                    self.assertEqual(fc.fc_init.key_problems()[0], ["the Linear sign-in has ended or is refused: sign in again: compose workspace connect work --linear"])
+        for spaces, kind, ws in (({"default": {"openrouter": "sk-d"}}, "key", "default"), ({"default": {"openrouter": "sk-d"}, "work": {"openrouter": ""}}, None, None)):
+            fc_auth.write_auth(path, {"workspaces": spaces})
+            with self.subTest(spaces=spaces), mock.patch.object(fc.fc_config, "AUTH_PATH", path):
+                self.assertEqual(fc.fc_ready.account("openrouter", "ok", {"data": {}}), shown(kind, ws))
 
     def test_a_reply_cut_off_or_of_another_shape_is_unchecked(self):
         for reply in (http.client.IncompleteRead(b"{"), Answer({"data": [1]}), Answer({"data": {"limit_remaining": "0"}})):

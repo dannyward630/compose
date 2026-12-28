@@ -720,7 +720,9 @@ class Workspaces(unittest.TestCase):
                      "default          openrouter key …r0t8, linear key set"):
             self.assertIn(line, listing)
         self.assertFalse(any(w in listing + self.path.read_text() for w in ("-test-", "api_key")))  # no key printed, none in config.json
+        copy = fc.fc_config.key_file("sk-or-test-c1c1")
         ws("remove", "client-x")
+        self.assertFalse(copy.exists())
         self.assertFalse({"client-x"} & {*json.loads(self.auth.read_text())["workspaces"], *fc.fc_config.read_config()["workspaces"]})
 
     def test_an_empty_key_exits_instead_of_billing_default_and_names_are_checked(self):

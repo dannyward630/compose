@@ -1,5 +1,5 @@
 """Linear by a browser sign-in: signing in and out, and the Authorization value every Linear call sends."""
-import sys
+import json, os, sys, urllib.request
 import fc_auth, fc_core, fc_signin
 
 
@@ -21,6 +21,12 @@ def header(path, workspace, refused=None):
     if held and held[0] == "key":
         return held[2]
     raise fc_signin.NotConnected("Linear cannot be connected in the browser yet.")
+
+def post(authorization, query, variables, seconds=20):
+    """The open reply of one GraphQL request to Linear; raises what urlopen raises."""
+    return urllib.request.urlopen(urllib.request.Request(
+        os.environ.get("LINEAR_URL") or "https://api.linear.app/graphql", data=json.dumps({"query": query, "variables": variables}).encode(),
+        headers={"Content-Type": "application/json", "Authorization": authorization}), timeout=seconds)
 
 def command(action, path, workspace, linear, provider=None):
     """`compose workspace connect|disconnect`. What went wrong is one plain sentence on stderr, with exit 1."""
