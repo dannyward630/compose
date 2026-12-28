@@ -65,6 +65,8 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
         return "skipped", fc_keys.skipped_line(kind, fc_config.WORKSPACE) or install
     if level == "designer" and yes:
         return "skipped", "designer extra, skipped"
+    if mode == "trust" and yes and fc_steps.asks_trust():  # nobody was asked, and it would stop every start of Codex
+        return "skipped", fc_steps.TRUST_LATER
     if mode == "interactive" and not terminal:
         return "skipped", f"run by hand: {hand}"
     if dry:
@@ -77,7 +79,7 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
     if mode == "write":
         got = WRITERS[name](checkout)
         said = "; ".join(got) if isinstance(got, list) else got
-    elif mode == "run":
+    elif mode in ("run", "trust"):
         # a row's `herdr` is the one compose runs, whichever PATH finds first
         p = subprocess.run(f'herdr() {{ command {shlex.quote(fc_host.herdr_bin())} "$@"; }}; {install}', shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         said = "\n".join(l.strip() for l in (p.stdout or "").splitlines() if l.strip())
@@ -87,7 +89,9 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
     again = f"by hand: {hand}" if hand == install else f"try again with {hand}"  # inside setup itself, setup is no other way
     if ok:
         return "done", said if mode == "write" else ""
-    if mode == "run" and said:
+    if detail in fc_steps.REMEDY:
+        return "manual", fc_steps.REMEDY[detail]
+    if mode in ("run", "trust") and said:
         return "failed", f"{fc_steps.plain(said.splitlines()[-1])}; {again}"
     if mode != "write":
         return "failed", again

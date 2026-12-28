@@ -104,6 +104,15 @@ class Walk(unittest.TestCase):
         self.assertEqual(self.runs, [("brew", CHECKOUT, False, True, True, None), ("figma", CHECKOUT, False, True, True, "figma")])
         self.assertEqual(got, ([("gh", "skipped"), ("git", "ok"), ("brew", "done"), ("figma", "failed"), ("pi", "skipped")], True))
 
+    def test_a_link_codex_would_ask_about_is_a_question_in_quick_start_too_and_says_so_first(self):
+        for custom, ok, detail, asks, asked in ((False, False, "not installed", True, 1), (True, False, "not installed", True, 1), (True, False, "outdated", False, 1),
+                                                (False, False, "outdated", False, 0), (False, False, fc_steps.UNTRUSTED, True, 0), (False, True, "", False, 0)):
+            link = ("herdr codex integration", lambda c: (ok, detail), "install it", "default", False, "trust")
+            with self.subTest(custom=custom, detail=detail, asks=asks), mock.patch(f"{__name__}.ROWS", (link,)), \
+                    mock.patch.object(fc_steps, "asks_trust", return_value=asks), mock.patch.object(fc_prompt, "bars") as said:
+                self.walk(custom, False, {"Set up Codex's link to the terminals?": False})
+                self.assertEqual((len(self.asks), [c.args[0] for c in said.call_args_list if c.args[0] == fc_steps.TRUST_FIRST]), (asked, [fc_steps.TRUST_FIRST] * (asked and asks)))
+
     def test_custom_with_the_designer_row_declined_is_no_designer(self):
         got = self.walk(True, False, {"Set up gh?": True, "Set up brew?": True, "Set up figma?": False, "Set up pi?": True})
         self.assertEqual((got[1], ("figma", "skipped", []) in self.steps, [r[0] for r in self.runs]), (False, True, ["gh", "brew", "pi"]))

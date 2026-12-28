@@ -1,5 +1,6 @@
 """The setup steps table: one row per step, read by doctor and the setup flow.
-A row is (name, check, install, level, needs_claude, mode); level is required, default, or designer; mode is run, interactive,
+A row is (name, check, install, level, needs_claude, mode); level is required, default, or designer; mode is run, trust (run, but only
+on a yes of its own while the program would ask the person to trust what it installs), interactive,
 manual (never run), write (compose's own writer; install is `compose setup`), key, or perms (rules for the user's Claude Code settings,
 written by fc_perms.offer only on the user's yes)."""
 import json, re, shutil, subprocess
@@ -47,7 +48,9 @@ def key_ok(kind):
     return (True, "") if status[kind] else (False, f"no {kind} key")
 
 TOO_OLD = "needs a newer version of the terminals"
-REMEDY = {TOO_OLD: "update the Compose app, or the terminals if they came without it"}  # what setup's install cannot cure, by the check's detail
+UNTRUSTED = "not trusted: Codex asks at its start whether to trust the hooks, and agents on Codex wait at that question"
+REMEDY = {TOO_OLD: "update the Compose app, or the terminals if they came without it",
+          UNTRUSTED: "open Codex once and choose to trust the hooks; until then agents on Codex wait at that question"}  # what setup's install cannot cure, by the check's detail
 
 def remedy(row, detail):
     """(what cures the row, whether only the person can do it)."""
@@ -66,8 +69,22 @@ def herdr_integration(agent):
 
 def herdr_link(key):
     """The row of a harness's herdr integration, the hook by which herdr knows which conversation a pane holds; ok when the harness is not on this machine."""
-    exe = fc_harness.HARNESSES[key]["exe"]
-    return (f"herdr {key} integration", lambda co: herdr_integration(key) if shutil.which(exe) else (True, ""), f"herdr integration install {key}", "default", False, "run")
+    row = fc_harness.HARNESSES[key]
+    def linked(checkout):
+        if not shutil.which(row["exe"]):
+            return True, ""
+        ok, detail = herdr_integration(key)
+        return (False, UNTRUSTED) if ok and row.get("trust_file") and asks_trust(key) else (ok, detail)
+    return (f"herdr {key} integration", linked, f"herdr integration install {key}", "default", False, "trust" if row.get("trust_file") else "run")
+
+def asks_trust(key="codex"):
+    """Whether the program would ask the person at its next start before it runs herdr's hook: it has no trust record that fits.
+    compose writes none: the answer is the person's."""
+    return not fc_checks.marked_trusted(key, "herdr-agent-state")
+
+TRUST_FIRST = ("Next is Codex's link to the terminals. Once it is there, Codex asks at its next start whether to trust the hooks: open Codex once and choose to trust them.",
+               "Until you do, every agent on Codex waits at that question.")
+TRUST_LATER = "not set up: Codex would ask whether to trust it, and agents on Codex would wait at that question; run compose setup in a terminal to choose"
 
 NO_ANSWER = "did not answer"
 
@@ -77,6 +94,11 @@ def check(row, checkout):
         return _check(row, checkout)
     except subprocess.TimeoutExpired:
         return False, NO_ANSWER
+
+def installs(row, checkout):
+    """Whether running the row's install is what it needs now."""
+    ok, detail = check(row, checkout)
+    return not ok and detail != NO_ANSWER and detail not in REMEDY
 
 def _check(row, checkout):
     how = row[1]

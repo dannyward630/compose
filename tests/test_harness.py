@@ -1031,6 +1031,34 @@ class CodexHooksRow(unittest.TestCase):
         self.assertEqual(len(self.records()), 4)
         self.assertEqual((fc_steps.check(self.row, self.co), self.run_row()), ((True, ""), ("ok", "")))
 
+    def link(self, yes=False):
+        """Run the step before this one, with a herdr that puts its hook first in the file."""
+        add = ("import json,os,pathlib as p; d=p.Path(os.environ['HOME'])/'.codex'; f=d/'hooks.json'; h=json.loads(f.read_text()) if f.exists() else {'hooks': {}}; "
+               "h['hooks'].setdefault('SessionStart', []).insert(0, {'hooks': [{'type': 'command', 'command': 'bash herdr-agent-state.sh session', 'timeout': 10}]}); "
+               "d.mkdir(exist_ok=True); f.write_text(json.dumps(h)); (d/'linked').touch()")
+        (self.bin / "herdr").write_text(f'#!/bin/sh\nif [ "$2" = install ]; then exec "{sys.executable}" -c "{add}"; fi\n'
+                                        '[ -e "$HOME/.codex/linked" ] && echo "codex: current (v1)" || echo "codex: not installed (x)"\n')
+        (self.bin / "herdr").chmod(stat.S_IRWXU)
+        self.before = fc_steps.STEPS[fc_steps.STEPS.index(self.row) - 1]
+        return fc_steprun.run_step(self.before, self.co, yes, False, not yes)
+
+    def test_the_link_is_ok_only_once_the_person_trusted_it(self):
+        self.tool()
+        self.assertEqual(self.link(yes=True), ("skipped", fc_steps.TRUST_LATER))  # nobody was asked
+        self.assertFalse(self.file.exists())
+        self.assertEqual(self.link(), ("manual", fc_steps.REMEDY[fc_steps.UNTRUSTED]))
+        self.assertEqual(fc_steps.check(self.before, self.co), (False, fc_steps.UNTRUSTED))
+        [(_, key, good)] = fc_checks.marked_records("codex", "herdr-agent-state")
+        for kept, want in (("sha256:old", (False, fc_steps.UNTRUSTED)), (good, (True, ""))):
+            self.trust.write_text(f"[hooks.state.{json.dumps(key)}]\ntrusted_hash = {json.dumps(kept)}\n")
+            self.assertEqual(fc_steps.check(self.before, self.co), want)
+
+    def test_composes_own_trust_fits_after_the_link_moved_its_hooks_and_the_links_is_left_to_the_person(self):
+        self.tool(); self.run_row(); self.link()
+        self.assertFalse(fc_steps.check(self.row, self.co)[0])  # its record goes by position, and names the other hook now
+        self.assertEqual(self.run_row()[0], "done")
+        self.assertEqual((fc_steps.check(self.row, self.co), fc_steps.check(self.before, self.co)), ((True, ""), (False, fc_steps.UNTRUSTED)))
+
 
 class ReservedNames(unittest.TestCase):
     apply, exits = HarnessBlock.apply, HarnessBlock.exits

@@ -54,6 +54,28 @@ def hook_records(key, checkout):
             out += [(sub, f"{path.resolve()}:{snake}:{i}:{j}", row["hash"](ev, g)) for j in range(len(g["hooks"]))]
     return out
 
+def marked_records(key, marker):
+    """[(marker, trust key, hash)] as `hook_records`, for each handler in the row's hooks file whose command names `marker`: another
+    program's hooks, whose trust compose reads and never writes (fc_links.trust_hooks is for its own)."""
+    row = fc_harness.HARNESSES[key]
+    path = fc_harness.home_dir(key) / row["hooks_file"]
+    have, out = json.loads(path.read_text()).get("hooks", {}) if path.exists() else {}, []
+    for ev, groups in have.items():
+        snake = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", ev).lower()
+        out += [(marker, f"{path.resolve()}:{snake}:{i}:{j}", row["hash"](ev, {**g, "hooks": [h]}))
+                for i, g in enumerate(groups) for j, h in enumerate(g.get("hooks") or ()) if marker in h.get("command", "")]
+    return out
+
+def marked_trusted(key, marker):
+    """Whether the hooks file has hooks that name `marker` and the trust file a record that fits each. A file that does not parse is no trust."""
+    try:
+        recs = marked_records(key, marker)
+        trust = fc_harness.home_dir(key) / fc_harness.HARNESSES[key]["trust_file"]
+        state = trust_state(trust.read_text()) if trust.exists() else {}
+        return bool(recs) and all(state.get(k, {}).get("trusted_hash") == h for _, k, h in recs)
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        return False
+
 def hooks_ok(key, checkout):
     """(ok, detail): (True, "") for a row without hooks or without its exe on PATH; else the first hook the hooks file lacks or
     the first hook with no trust record (a wrong hash counts as none) in the trust file; a file that does not parse is named

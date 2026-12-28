@@ -16,10 +16,12 @@ def walk_steps(checkout, custom, yes, dry=False):
         shown = fc_steps.shown(name)
         if mode in ("key", "perms"):  # asked for after the steps: fc_keys.ask_keys, fc_perms.offer
             continue
-        lines = []
+        lines, asks = [], custom
+        if mode == "trust" and not yes and (asks := fc_steps.installs(row, checkout) and (custom or fc_steps.asks_trust())) and fc_steps.asks_trust():
+            fc_prompt.bars(fc_steps.TRUST_FIRST)  # said before the question, in quick start too: it is one more question at every start of Codex
         if custom and fc_steps.check(row, checkout)[0]:
             state = "ok"
-        elif custom and not fc_prompt.confirm(f"Set up {shown}?", level != "designer"):
+        elif asks and not fc_prompt.confirm(f"Set up {shown}?", level != "designer"):
             state = "skipped"
             if fc_steps.required(row, other):
                 lines = [f"compose stops working without it; by hand: {fc_steps.by_hand(install)}"]
