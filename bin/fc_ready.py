@@ -11,9 +11,10 @@ GRACE = 1  # seconds past LIMIT for a command ended at LIMIT to be reaped and it
 
 
 def entry(row, other, ok, detail):
-    name, _, install, level, _, mode = row
+    name, level = row[0], row[3]
+    fix, by_person = fc_steps.remedy(row, detail)
     level = "required" if fc_steps.required(row, other) else "designer" if level == "designer" else "optional"
-    return {"name": name, "level": level, "ok": ok, "detail": detail, "fix": install, "by": "you" if mode == "manual" else "setup"}
+    return {"name": name, "level": level, "ok": ok, "detail": detail, "fix": fix, "by": "you" if by_person else "setup"}
 
 def step(row, checkout, other):
     try:

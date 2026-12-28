@@ -46,13 +46,22 @@ def key_ok(kind):
     status = fc_keys.key_status(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, FRAMELINK_ENV)
     return (True, "") if status[kind] else (False, f"no {kind} key")
 
+TOO_OLD = "needs a newer version of the terminals"
+REMEDY = {TOO_OLD: "update the Compose app, or the terminals if they came without it"}  # what setup's install cannot cure, by the check's detail
+
+def remedy(row, detail):
+    """(what cures the row, whether only the person can do it)."""
+    return (REMEDY[detail], True) if detail in REMEDY else (row[2], row[5] == "manual")
+
 def herdr_integration(agent):
-    """(ok, detail) for one herdr integration: `herdr integration status` shows it current."""
+    """(ok, detail) for one herdr integration: `herdr integration status` shows it current; TOO_OLD when it lists others but not this one."""
     try:
         p = fc_core.sh([fc_host.herdr_bin(), "integration", "status"], None, timeout=20, check=False)
     except FileNotFoundError:
         return False, ""
     line = next((l for l in p.stdout.splitlines() if l.startswith(f"{agent}:")), "")
+    if not line and p.stdout.strip():  # it lists the others
+        return False, TOO_OLD
     return ("current" in line, "" if not line or "current" in line else line[len(agent) + 1:].strip())
 
 def herdr_link(key):

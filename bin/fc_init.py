@@ -64,12 +64,14 @@ def check_deps(role=None, app=False):
     claude = bool(shutil.which("claude"))
     other = fc_steps.other_harness(checkout)
     for row in step_rows():
-        name, _, install, needed, needs_claude, mode = row
+        name, _, _, needed, needs_claude, mode = row
         if role and needed != role:
             continue
-        label, fix = (fc_steps.shown(name), fc_steps.by_hand(install)) if app else (name, install)
         required = fc_steps.required(row, other) or (role is not None and needed == role)
         ok, detail = fc_steps.check(row, checkout)
+        label, fix = name, fc_steps.remedy(row, detail)[0]
+        if app:
+            label, fix = fc_steps.shown(name), fc_steps.by_hand(fix)
         if not ok:
             if needed == "designer" and role is None:
                 designer = True

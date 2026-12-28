@@ -129,6 +129,7 @@ class RowFixes(unittest.TestCase):
         self.assertEqual(fc_steps.herdr_integration("pi"), (False, "not installed (x)"))
         self.assertEqual(fc_steps.herdr_integration("claude"), (False, "outdated (claude: 1.0 < 1.1)"))
         self.assertEqual(fc_steps.check(self.rows["herdr pi integration"], Path(".")), (False, "not installed (x)"))
+        self.assertEqual(fc_steps.herdr_integration("grok"), (False, fc_steps.TOO_OLD))  # an old herdr lists the others only
         self.status("pi: current", "claude: not installed")
         self.assertEqual(fc_steps.herdr_integration("pi"), (True, ""))
         self.assertEqual(fc_steps.check(self.rows["herdr claude integration"], Path(".")), (False, "not installed"))

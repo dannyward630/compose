@@ -120,6 +120,13 @@ class HerdrInsideAnApp(unittest.TestCase):
         state, line = self.step(self.inside, ("herdr pi integration", hangs, f"touch {out}", "default", False, "run"))
         self.assertEqual((state, line.split(";")[0], out.exists()), ("failed", "did not answer", False))
 
+    def test_what_no_install_cures_is_the_persons_and_runs_none(self):
+        for detail, cure in fc_steps.REMEDY.items():
+            out = self.tmp / "ran"
+            row = ("herdr grok integration", lambda c: (False, detail), f"touch {out}", "default", False, "run")
+            self.assertEqual((self.step(self.inside, row), out.exists()), (("manual", cure), False))
+            self.assertEqual(fc_steps.remedy(row, detail), (cure, True))
+
     def test_a_rows_command_runs_that_herdr(self):
         out = self.tmp / "said"
         self.step(self.inside, ("herdr skill", lambda c: (False, ""), f"true && herdr --skill > {out}", "required", False, "run"))
