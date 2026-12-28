@@ -4,6 +4,7 @@ import json, re, threading, time, urllib.error, urllib.request
 import fc_signin
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")  # the first is asked for, each is one compose can go on with
+NEWEST = "2026-07-28"  # the form without a handshake, in which a tool is called
 CLIENT = {"name": "compose", "version": "1"}
 LIMIT = 8 * 1024 * 1024
 SECONDS = 60  # for a whole answer
@@ -37,13 +38,35 @@ def _message(text, id):
     ours = isinstance(out, dict) and "method" not in out and (out.get("id") == id and "result" in out or out.get("id") in (id, None) and "error" in out)
     return out if ours else None
 
-def _streamed(reply, id):
+def newest(method, params, name=None):
+    """(params, headers) of one request in the NEWEST form; `name` is the tool's when one is called."""
+    meta = {"protocolVersion": NEWEST, "clientInfo": CLIENT, "clientCapabilities": {}}
+    return {**params, "_meta": {"io.modelcontextprotocol/" + k: v for k, v in meta.items()}}, \
+        {"MCP-Protocol-Version": NEWEST, "Mcp-Method": method, **({"Mcp-Name": name} if name else {})}
+
+def data(result):
+    """The object a tool's result holds: its structuredContent, else its first text when that is one. Trouble when the tool failed, or gave none."""
+    if result.get("isError"):
+        raise Trouble("ran the tool, and it failed", "the tool failed")
+    if isinstance(result.get("structuredContent"), dict):
+        return result["structuredContent"]
+    blocks = result.get("content") if isinstance(result.get("content"), list) else []
+    text = next((b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)), "")
+    try:
+        out = json.loads(text)
+    except (ValueError, RecursionError):
+        out = None
+    if not isinstance(out, dict):
+        raise Trouble("gave a tool's answer without data", "no object")
+    return out
+
+def _streamed(reply, id, came):
     """The answer to the request `id` in an event stream, read no further than that; None when the stream ended without it."""
     # shortcut: lines end with \n or \r\n; a stream with the lone \r the standard also allows reads as lost, split on it when a server sends one
     data, size = [], 0
     while True:
         line = reply.readline(LIMIT - size + 1)
-        size += len(line)
+        came["bytes"] = size = size + len(line)
         if size > LIMIT:
             raise _long()
         text = (line[3:] if size == len(line) and line.startswith(b"\xef\xbb\xbf") else line).rstrip(b"\r\n")
@@ -67,8 +90,8 @@ class Server:
             raise ValueError("only https is spoken")
         self.url, self.authorization = url, authorization
         self.last, self.agreed = 0, {}  # the last request's id, and the version and session headers of every request after the handshake
-        self.until = float("inf")
-        self.came = {}  # `status` and `headers` of the last reply, there as soon as they are, also when its answer is lost then
+        self.until, self.seconds = float("inf"), None  # `seconds` for a whole answer, when it is not SECONDS
+        self.came = {}  # `status`, `headers` and `bytes` of the last reply, there as soon as they are, also when its answer is lost then
         self.said, self.end = {}, None  # the server's answer to the handshake, and why the last list of pages() ended
 
     def _ask(self, verb, body, headers, id, seconds):
@@ -90,15 +113,18 @@ class Server:
                     came.update(status=r.code, headers=r.headers)
                     if r.code >= 300:
                         try:
-                            answer = json.loads(r.read(LIMIT))
+                            text = r.read(LIMIT)
+                            came["bytes"] = len(text)
+                            answer = json.loads(text)
                         except Exception:  # noqa: BLE001  the status says it
                             answer = None
                     elif id is None:
                         answer = None
                     elif r.headers.get_content_type() == "text/event-stream":
-                        answer = _streamed(r, id)
+                        answer = _streamed(r, id, came)
                     else:
                         text = r.read(LIMIT + 1)
+                        came["bytes"] = len(text)
                         if len(text) > LIMIT:
                             raise _long()
                         try:
@@ -122,7 +148,7 @@ class Server:
     def exchange(self, method, params, headers, id=None):
         """(status, reply headers, answer) of one JSON-RPC message, whatever the status: the one place that sends one. Without `id` it is a notification."""
         message = {"jsonrpc": "2.0", **({} if id is None else {"id": id}), "method": method, **({} if params is None else {"params": params})}
-        return self._ask("POST", json.dumps(message).encode(), headers, id, SECONDS)
+        return self._ask("POST", json.dumps(message).encode(), headers, id, self.seconds or SECONDS)
 
     def request(self, method, params=None, headers=None):
         """The result of one request. `headers` stand in for those the handshake agreed on."""
@@ -170,6 +196,14 @@ class Server:
     def tools(self):
         """Every tool the server lists, as it gave them, in its order."""
         return [t for page in self.pages() for t in page["tools"]]
+
+    def result(self, tool, arguments):
+        """What one call of a tool gave, as it came. It needs no handshake."""
+        return self.request("tools/call", *newest("tools/call", {"name": tool, "arguments": arguments}, tool))
+
+    def call(self, tool, arguments):
+        """The object one call of a tool gave (data)."""
+        return data(self.result(tool, arguments))
 
     def close(self):
         """End the session, as far as the server lets a client do that."""

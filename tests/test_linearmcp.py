@@ -92,6 +92,19 @@ class Server(unittest.TestCase):
         self.trouble(self.server.start)
         self.assertEqual((self.reason, self.kit.calls), ("out of time", []))
 
+    def test_a_tool_is_called_without_a_handshake_and_its_object_is_read(self):
+        text = lambda t: {"content": [{"type": "image"}, {"type": "text", "text": t}]}
+        for got, value, reason in (({"structuredContent": {"a": 1}, **text('{"b": 1}')}, {"a": 1}, None), (text('{"b": 1}'), {"b": 1}, None), (text("Done."), None, "no object"),
+                                   (text("[1]"), None, "no object"), ({"isError": True, "structuredContent": {}}, None, "the tool failed"), ("not for you", None, "refused")):
+            with self.subTest(got=got):
+                self.kit.tool = lambda name, arguments: got if (name, arguments) == ("X", {"n": 1}) else None
+                if reason:
+                    self.assertEqual(self.trouble(lambda: self.server.call("X", {"n": 1}))[1], -32602 if reason == "refused" else None)
+                    self.assertEqual(self.reason, reason)
+                else:
+                    self.assertEqual(self.server.call("X", {"n": 1}), value)
+        self.assertEqual({m for m, _, _ in self.kit.calls}, {"tools/call"})
+
     def test_only_https_is_spoken(self):
         for url in ("http://mcp.example/mcp", self.kit.url + "0/mcp"):
             with self.assertRaises(ValueError):

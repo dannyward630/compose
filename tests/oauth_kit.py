@@ -10,11 +10,12 @@ class Kit:
     Its server for agents, /mcp, takes a live Authorization value only. `calls` is every request to it as (JSON-RPC method, or DELETE; headers;
     body). A test may set `stream` (answers come as an event stream), `cut` (the method whose stream ends inside the answer), `refuse`
     ({method: HTTP status}, "tools/list 2" for the second page), `newest` (takes the form without a handshake), `raw` ({method: the bytes answered}),
-    `last` (more keys of the last page) and `tools`, its two pages."""
+    `last` (more keys of the last page), `tools`, its two pages, and `tool`: what a call of a tool gives, `tool(name, arguments)`, a result or the
+    message of a refusal."""
     def __init__(self):
         self.lock, self.seen, self.clients, self.codes, self.refreshes, self.live = threading.Lock(), [], {}, {}, set(), set()
         self.refresh_answer, self.slow, self.scope, self.refuse_viewer = None, 0, "read write", False
-        self.calls, self.session, self.stream, self.cut, self.refuse, self.newest, self.last, self.raw = [], None, False, None, {}, False, {}, {}
+        self.calls, self.session, self.stream, self.cut, self.refuse, self.newest, self.last, self.raw, self.tool = [], None, False, None, {}, False, {}, {}, None
         self.tools = [[{"name": "b_tool", "title": "B", "description": "Reads.", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}, "icons": []}],
                       [{"name": "a_tool", "inputSchema": {}, "outputSchema": {"type": "object"}}]]
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Handler", (_Handler,), {"kit": self}))
@@ -96,6 +97,9 @@ class Kit:
             meta = sent["params"]["_meta"]
             fits = (headers["Mcp-Method"], meta["io.modelcontextprotocol/protocolVersion"]) == (method, version) and "Mcp-Session-Id" not in headers \
                 and {"io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"} < set(meta)
+            if self.tool and fits and method == "tools/call" and headers["Mcp-Name"] == sent["params"]["name"]:
+                got = self.tool(sent["params"]["name"], sent["params"]["arguments"])
+                return (200, of(result=got) if isinstance(got, dict) else of(error={"code": -32602, "message": got}), limits)
             return (200, of(result={**listed, "resultType": "complete", "ttlMs": 5, "cacheScope": "private"}), limits) if self.newest and fits else no(400, -32022)
         if method == "initialize":
             self.session = secrets.token_hex(16)

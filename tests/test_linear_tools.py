@@ -10,6 +10,8 @@ sys.path.insert(0, str(ROOT / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 import fc_linearmcp, fc_signin, fc_signlinear
 import oauth_kit
+sys.path.insert(0, str(ROOT / "scripts"))
+import linear_once
 
 SCRIPT = ROOT / "scripts" / "linear_tools.py"
 _spec = importlib.util.spec_from_file_location("linear_tools", SCRIPT)
@@ -24,7 +26,7 @@ class Script(unittest.TestCase):
         self.file = Path(tempfile.mkdtemp()) / "tools.json"
         self.home, self.homes = os.environ["HOME"], []
         p = mock.patch.object(fc_signlinear, "MCP", self.kit.url + "/mcp"); p.start(); self.addCleanup(p.stop)
-        for s in linear_tools.SIGNALS:
+        for s in linear_once.SIGNALS:
             self.addCleanup(signal.signal, s, signal.getsignal(s))
 
     def run_it(self, ended=True):
@@ -111,13 +113,13 @@ class Script(unittest.TestCase):
         self.assertEqual((code, len(out["tools"]), out["server"]["newest"]["taken"], len(out["server"]["requests"])), (0, 2, True, 5))
 
     def test_a_signal_ends_it_cleanly(self):
-        ask, ignore = fc_signin.request, linear_tools.ignore
+        ask, ignore = fc_signin.request, linear_once.ignore
         raising = lambda sent, then=lambda *a, **kw: None: lambda *a, **kw: (signal.raise_signal(sent), then(*a, **kw))[1]
         late = iter((raising(signal.SIGTERM, ignore),))
         for sent, on, name, does, tools in (
                 (signal.SIGTERM, fc_linearmcp.Server, "pages", raising(signal.SIGTERM), 0), (signal.SIGQUIT, fc_signin, "open_page", raising(signal.SIGQUIT), None),
-                (signal.SIGINT, linear_tools, "revoke", raising(signal.SIGINT, linear_tools.revoke), 2),
-                ("before the revocation", linear_tools, "ignore", lambda: next(late, ignore)(), 2)):
+                (signal.SIGINT, linear_once, "revoke", raising(signal.SIGINT, linear_once.revoke), 2),
+                ("before the revocation", linear_once, "ignore", lambda: next(late, ignore)(), 2)):
             with self.subTest(sent), mock.patch.object(on, name, does):
                 self.homes.clear(); self.file.unlink(missing_ok=True)
                 _, shown, out = self.run_it()
@@ -165,15 +167,15 @@ class Script(unittest.TestCase):
         self.assertEqual((code, out, shown.splitlines()[-1]), (1, "", "This did not work (TypeError), so no file was written."))
 
     def test_a_file_that_cannot_be_written_in_the_end_is_printed(self):
-        with mock.patch.object(linear_tools.os, "replace", side_effect=OSError):
+        with mock.patch.object(linear_once.os, "replace", side_effect=OSError):
             code, shown, out = self.run_it()
         self.assertEqual((code, out), (1, ""))
         self.assertIn('"name": "a_tool"', shown)
 
     def test_any_other_method_is_refused_before_it_is_sent(self):
-        server = linear_tools.reader("Bearer x", set())
+        server = linear_once.reader("Bearer x", set(), linear_tools.Tools().allowed, 90)
         for method in ("tools/call", "resources/list"):
-            with self.assertRaisesRegex(ValueError, "no such method"):
+            with self.assertRaisesRegex(ValueError, "no such thing"):
                 server.request(method, {})
         self.assertEqual(self.kit.calls, [])
 
