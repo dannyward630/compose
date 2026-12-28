@@ -55,6 +55,11 @@ def herdr_integration(agent):
     line = next((l for l in p.stdout.splitlines() if l.startswith(f"{agent}:")), "")
     return ("current" in line, "" if not line or "current" in line else line[len(agent) + 1:].strip())
 
+def herdr_link(key):
+    """The row of a harness's herdr integration, the hook by which herdr knows which conversation a pane holds; ok when the harness is not on this machine."""
+    exe = fc_harness.HARNESSES[key]["exe"]
+    return (f"herdr {key} integration", lambda co: herdr_integration(key) if shutil.which(exe) else (True, ""), f"herdr integration install {key}", "default", False, "run")
+
 def check(row, checkout):
     """(ok, detail) for one row: detail names a floor miss, a dangling link, or a key's absence, never a key value."""
     how = row[1]
@@ -132,6 +137,8 @@ STEPS = (  # the rows, in setup order
     ("Chromium", lambda co: (fc_checks.chromium_installed(), ""), "npx playwright install chromium", "default", False, "run"),
     ("herdr pi integration", lambda co: herdr_integration("pi"), "herdr integration install pi", "default", False, "run"),
     ("herdr claude integration", lambda co: herdr_integration("claude"), "herdr integration install claude", "default", True, "run"),
+    herdr_link("codex"),
+    herdr_link("grok"),
     ("TEXT_MODEL lines", lambda co: (fc_pi.text_model_set(fc_config.ENV_FILE), ""), "compose setup", "default", False, "write"),
     ("git rerere", lambda co: (fc_checks.rerere_set(), ""), "git config --global rerere.enabled true", "default", False, "run"),
     ("pi auth.json override", lambda co: (not fc_pi.pi_auth_overrides(fc_pi.PI_AUTH), ""), f"remove the openrouter and openrouter-fast entries from {fc_pi.PI_AUTH}: pi reads those entries before the workspace key, so they override the workspace key", "default", False, "manual"),

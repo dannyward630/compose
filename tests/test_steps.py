@@ -133,6 +133,13 @@ class RowFixes(unittest.TestCase):
         self.assertEqual(fc_steps.herdr_integration("pi"), (True, ""))
         self.assertEqual(fc_steps.check(self.rows["herdr claude integration"], Path(".")), (False, "not installed"))
 
+    def test_a_harness_without_its_program_needs_no_herdr_integration(self):
+        self.status("codex: not installed (x)")
+        row = self.rows["herdr codex integration"]
+        self.assertEqual(fc_steps.check(row, Path(".")), (True, ""))
+        (self.bin / "codex").write_text("#!/bin/sh\n"); (self.bin / "codex").chmod(stat.S_IRWXU)
+        self.assertEqual(fc_steps.check(row, Path(".")), (False, "not installed (x)"))
+
     def test_pi_auth_override_names_the_file_entries_and_reason(self):
         install = self.rows["pi auth.json override"][2]
         self.assertIn(str(fc_pi.PI_AUTH), install)

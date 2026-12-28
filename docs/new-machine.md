@@ -41,6 +41,7 @@ Without `claude` on the PATH it runs every step that does not need it, skips the
 | Models and `.env` | default | adds the default model choices to `~/.compose/config.json` and the `TEXT_MODEL` lines to `~/.compose/.env`, never overwriting what is there (but a `TEXT_MODEL` that names a model OpenRouter dropped, `inception/mercury-2.5`, is replaced by the default) | no |
 | git rerere, Claude Code permissions | default | sets `rerere.enabled` globally when it is unset; shows the narrow Claude Code permission rules `compose` needs and writes them to `~/.claude/settings.json` only on your yes (never with `--yes` or `--dry-run`) | no |
 | herdr claude integration | default | installs herdr's claude integration | yes |
+| herdr codex integration, herdr grok integration | default | installs herdr's integration for each: a hook in the program's own settings, by which herdr knows the pane's conversation; ok when the program is not on the PATH | no |
 | Framelink | opt-in, designer | adds the `framelink-figma` MCP server and your Figma token, for the designer only | yes |
 
 Setup ends with a model probe against `models.implementer`, unless you skipped the OpenRouter key or ran with `--yes`.
