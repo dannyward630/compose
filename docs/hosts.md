@@ -6,7 +6,7 @@ Three hosts are supported, and compose tells them apart by the variables each se
 
 | Host | How compose knows | The session's id | The CLI compose drives |
 |---|---|---|---|
-| [herdr](https://herdr.dev/tui/), the TUI | `HERDR_ENV=1` with `HERDR_SOCKET_PATH` | `HERDR_PANE_ID` | `herdr` ([herdr.md](herdr.md)) |
+| [herdr](https://herdr.dev/tui/), the TUI | `HERDR_ENV=1` with `HERDR_SOCKET_PATH` | `HERDR_PANE_ID` | `herdr` (the one `HERDR_BIN_PATH` names, which herdr sets, else on PATH; [herdr.md](herdr.md)) |
 | the [Herdr app](https://herdr.dev) | `HC_TERMINAL_ID` with `HC_TERMINAL_SOCKET` | `HC_TERMINAL_ID` | `hc` (herdr-core runs the terminals) and `herdr-app` (the window) |
 | [Rex](https://www.superlogical.com/rex) | `REX_BLOCK` (`REX_SESSION` is not needed) | `REX_BLOCK` | `rex` (in `REX_BIN_DIR`, which Rex sets, else on PATH, else the copy Rex.app keeps for its server, so a command run outside a Rex terminal still reaches it) |
 

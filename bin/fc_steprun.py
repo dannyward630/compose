@@ -1,6 +1,6 @@
 """Run one setup step: the setup flow goes through run_step."""
-import subprocess
-import fc_core, fc_config, fc_checks, fc_keys, fc_steps, fc_links, fc_pi, fc_harness
+import shlex, subprocess
+import fc_core, fc_config, fc_checks, fc_host, fc_keys, fc_steps, fc_links, fc_pi, fc_harness
 
 
 # The write rows' writers: each compose link row makes its own owned link, pi gets its openrouter-fast provider, the .env its TEXT_MODEL lines.
@@ -73,7 +73,8 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
         got = WRITERS[name](checkout)
         said = "; ".join(got) if isinstance(got, list) else got
     elif mode == "run":
-        p = subprocess.run(install, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        # a row's `herdr` is the one compose runs, whichever PATH finds first
+        p = subprocess.run(f'herdr() {{ command {shlex.quote(fc_host.herdr_bin())} "$@"; }}; {install}', shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         said = "\n".join(l.strip() for l in (p.stdout or "").splitlines() if l.strip())
     else:  # interactive with a terminal: the installer keeps the terminal
         subprocess.run(install, shell=True)

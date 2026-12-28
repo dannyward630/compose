@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-import fc_core, fc_config, fc_worktree, fc_crew
+import fc_core, fc_config, fc_host, fc_worktree, fc_crew
 
 
 # ---------- `tool-bug`: a failure of compose itself becomes a scrubbed issue on prodoxx/compose ----------
@@ -25,8 +25,9 @@ def environment():
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=fc_crew.CLI_REPO, capture_output=True, text=True).stdout.strip()
     lines = [f"- compose: {commit}", f"- OS: {platform.platform()}", f"- Python: {platform.python_version()}"]
     for tool in ("claude", "herdr", "trail", "gh"):
-        if shutil.which(tool):
-            out = subprocess.run([tool, "--version"], capture_output=True, text=True).stdout.splitlines()
+        exe = fc_host.herdr_bin() if tool == "herdr" else tool
+        if shutil.which(exe):
+            out = subprocess.run([exe, "--version"], capture_output=True, text=True).stdout.splitlines()
             lines.append(f"- {tool}: {(out or [''])[0].strip()}")
         else:
             lines.append(f"- {tool}: not installed")

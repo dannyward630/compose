@@ -89,6 +89,35 @@ class Dry(unittest.TestCase):
             self.assertEqual((got[0] != "would", got), (True, self.step(**kw, dry=False)))
         self.assertFalse(self.ran.exists())
 
+class HerdrInsideAnApp(unittest.TestCase):
+    """The herdr of the pane (HERDR_BIN_PATH) while another comes first on PATH."""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
+        self.tmp = Path(t.name)
+        self.inside, self.link, other = self.tmp / "Compose.app/Contents/Helpers/herdr", self.tmp / "link", self.tmp / "bin/herdr"
+        for f, says in ((self.inside, "0.9.2"), (other, "0.9.9"), (self.tmp / "bin/curl", f"touch {self.tmp}/installed")):
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_text(f"#!/bin/sh\necho '{says}'\n")
+            hermetic._chmod(f, 0o755)  # the real one: a shared stub is a symlink, which would resolve out of the app
+        self.link.symlink_to(self.inside)
+        p = mock.patch.dict(os.environ, {"PATH": f"{self.tmp / 'bin'}:/usr/bin:/bin"}); p.start(); self.addCleanup(p.stop)
+
+    def step(self, path, row=None):
+        with mock.patch.dict(os.environ, {"HERDR_BIN_PATH": str(path)}):
+            return fc_steprun.run_step(row or fc_steps.herdr_row(), self.tmp, True, True, False)
+
+    def test_a_too_old_copy_is_never_installed_over(self):
+        for path in (self.inside, self.link):
+            self.assertEqual(self.step(path), ("manual", "run by hand: update the Compose app"))
+        self.assertFalse((self.tmp / "installed").exists())
+        old = self.tmp / "herdr"; old.write_text(self.inside.read_text()); old.chmod(0o755)  # not in an app: the installer runs as ever
+        self.step(old)
+        self.assertTrue((self.tmp / "installed").exists())
+
+    def test_a_rows_command_runs_that_herdr(self):
+        out = self.tmp / "said"
+        self.step(self.inside, ("herdr skill", lambda c: (False, ""), f"true && herdr --skill > {out}", "required", False, "run"))
+        self.assertEqual(out.read_text(), "0.9.2\n")
+
 class StepDetail(unittest.TestCase):
     """A step's line never repeats the step's name, nor only its state: the ◇ header above it shows both."""
     setUp, step = RunStep.setUp, RunStep.step

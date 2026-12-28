@@ -14,6 +14,12 @@ SESSION_VARS = {HERDR: "HERDR_PANE_ID", HC: "HC_TERMINAL_ID", REX: "REX_BLOCK"}
 def which(name):
     return shutil.which(name)
 
+def herdr_bin():
+    """The herdr every call runs: HERDR_BIN_PATH (herdr sets it in every pane to the program its server runs from, and the server refuses
+    a client of another protocol), else `herdr` from PATH, also when that program is gone (the app holding it was moved)."""
+    path = os.environ.get("HERDR_BIN_PATH")
+    return path if path and which(path) else "herdr"
+
 # The copy of the rex CLI that Rex.app keeps for its server (macOS): what REX_BIN_DIR names in a Rex terminal.
 REX_BUNDLED = Path.home() / "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
 
@@ -68,7 +74,7 @@ def installed():
     out = []
     if which("hc") and which("herdr-app"):
         out.append(HC)
-    if which("herdr"):
+    if which(herdr_bin()):
         out.append(HERDR)
     if rex_bin():
         out.append(REX)

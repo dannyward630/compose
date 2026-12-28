@@ -31,7 +31,7 @@ def herdr_argv(args):
     args = [str(a) for a in args]
     if tuple(args[:2]) in PANE_MAKERS:
         args += [x for k, v in fc_host.pane_env().items() for x in ("--env", f"{k}={v}")]
-    return ["herdr", *args]
+    return [fc_host.herdr_bin(), *args]
 
 def herdr(*args, check=False, timeout=120):
     """One herdr CLI call. Returns the JSON `result`, or None when not inside herdr or the call failed (raises if check).
@@ -434,7 +434,8 @@ def herdr_space_is(space, name):
 def herdr_attach():
     """Bare `compose` on a terminal outside any host, with herdr installed (fc_fleet.attach): print the hint and exec
     `herdr session attach compose` in this directory; exits 1 when herdr is not installed."""
-    if not shutil.which("herdr"):
+    exe = fc_host.herdr_bin()
+    if not shutil.which(exe):
         sys.exit("herdr is not installed: curl -fsSL https://herdr.dev/install.sh | sh\nor run compose setup")
     print("opening herdr session compose: run claude in a pane and type /compose", flush=True)
-    os.execvp("herdr", ["herdr", "session", "attach", "compose"])
+    os.execvp(exe, [exe, "session", "attach", "compose"])

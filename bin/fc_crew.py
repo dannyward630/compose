@@ -1,6 +1,6 @@
 import ast, json, os, re, shlex, shutil, subprocess, sys, time
 from pathlib import Path
-import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_where, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_background, fc_manager, fc_crewbrief, fc_blocks, fc_crewname, fc_testrule, fc_screens, fc_waiting
+import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_host, fc_fleet, fc_where, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_background, fc_manager, fc_crewbrief, fc_blocks, fc_crewname, fc_testrule, fc_screens, fc_waiting
 
 
 # ---------- `crew`: teammates, the Claude sessions in the project's space, reporting upward ----------
@@ -514,7 +514,7 @@ def close_after_turn(proj, name):
     c = crew_record(proj, name)
     if not c or not c.get("tab") or not fc_fleet.inside():
         return
-    me = shutil.which("herdr") or "herdr"
+    me = fc_host.herdr_bin()
     subprocess.Popen(["sh", "-c", f'"$0" agent wait "$1" --timeout 900000; "$0" tab close "$2"', me, name, c["tab"]],
                      start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     scratch = scratch_dir(proj, name)
@@ -534,7 +534,7 @@ def finish_clean_after_turn(proj, name):
         print(f"clean  {proj.name}: run `compose clean --repo {main} --project {proj.name}` from outside {wt} to remove it and its branch")
         return
     subprocess.Popen(["sh", "-c", '"$0" agent wait "$1" --timeout 900000; "$2" clean --repo "$3" --project "$4"',
-                      shutil.which("herdr") or "herdr", c.get("agent", name), str(CLI_REPO / "bin" / "compose"), str(main), proj.name],
+                      fc_host.herdr_bin(), c.get("agent", name), str(CLI_REPO / "bin" / "compose"), str(main), proj.name],
                      cwd=main, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print(f"clean  {proj.name}: {wt} and its branch go once this turn ends")
 

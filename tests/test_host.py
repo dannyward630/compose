@@ -122,3 +122,12 @@ class SpaceNames(unittest.TestCase):
         self.assertFalse(fc_host.is_space_of("dtt › supercart", "cart"))
         self.assertEqual(fc_host.after_group(["a", "dtt", "dtt › x", "b", "dtt › y"], "dtt › x"), 4)
         self.assertIsNone(fc_host.after_group(["a"], "dtt"))
+
+    def test_herdr_bin_is_the_servers_own_program_then_path(self):
+        d = Path(tempfile.mkdtemp())
+        for name, mode in (("herdr", 0o755), ("plain", 0o644)):
+            (d / name).write_text("#!/bin/sh\n")
+            os.chmod(d / name, mode)
+        for path, want in ((d / "herdr", str(d / "herdr")), (d / "gone", "herdr"), (d / "plain", "herdr"), (d, "herdr"), ("", "herdr")):
+            with self.subTest(path=path), mock.patch.dict(os.environ, {"HERDR_BIN_PATH": str(path)}):
+                self.assertEqual(fc_host.herdr_bin(), want)

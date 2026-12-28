@@ -4,7 +4,7 @@ manual (never run), write (compose's own writer; install is `compose setup`), ke
 written by fc_perms.offer only on the user's yes)."""
 import json, re, shutil
 from pathlib import Path
-import fc_core, fc_auth, fc_config, fc_worktree, fc_checks, fc_harness, fc_pi, fc_keys, fc_perms
+import fc_core, fc_auth, fc_config, fc_worktree, fc_checks, fc_harness, fc_host, fc_pi, fc_keys, fc_perms
 
 
 FRAMELINK_ENV = Path.home() / ".config" / "figma-context-mcp" / ".env"
@@ -49,7 +49,7 @@ def key_ok(kind):
 def herdr_integration(agent):
     """(ok, detail) for one herdr integration: `herdr integration status` shows it current."""
     try:
-        p = fc_core.sh(["herdr", "integration", "status"], None, timeout=20, check=False)
+        p = fc_core.sh([fc_host.herdr_bin(), "integration", "status"], None, timeout=20, check=False)
     except FileNotFoundError:
         return False, ""
     line = next((l for l in p.stdout.splitlines() if l.startswith(f"{agent}:")), "")
@@ -67,11 +67,12 @@ def check(row, checkout):
             return False, ""
     if "/" in how:  # a file under home, or a glob there
         return (any(Path.home().glob(how)) if "*" in how else (Path.home() / how).exists()), ""
-    if not shutil.which(how):
+    tool = fc_host.herdr_bin() if how == "herdr" else how
+    if not shutil.which(tool):
         return False, ""
     floor = FLOORS.get(how)
     if floor:
-        v = version_of(how)
+        v = version_of(tool)
         if v and v < tuple(map(int, floor.split("."))):
             return False, f"{'.'.join(map(str, v))} is older than {floor}"
     return True, ""
@@ -92,6 +93,13 @@ def required(row, other):
     """Whether the row must be set up: level required, unless it feeds only Claude Code and another harness is set up."""
     return row[3] == "required" and not (other and row[0] in CLAUDE_ONLY)
 
+def herdr_row():
+    """The herdr row. The copy inside an app comes with the app, so a too old one is the person's to update: installing would only put a second herdr beside it."""
+    found = shutil.which(fc_host.herdr_bin())
+    if found and str(Path(found).resolve()).endswith(".app/Contents/Helpers/herdr"):
+        return ("herdr", "herdr", "update the Compose app", "required", False, "manual")
+    return ("herdr", "herdr", "curl -fsSL https://herdr.dev/install.sh | sh", "required", False, "run")
+
 STEPS = (  # the rows, in setup order
     ("Homebrew", "brew", '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"', "default", False, "interactive"),
     ("git", "git", "xcode-select --install", "required", False, "manual"),
@@ -100,7 +108,7 @@ STEPS = (  # the rows, in setup order
     ("gh auth", lambda co: (fc_checks.gh_authed(), ""), "gh auth login", "required", False, "interactive"),
     ("gh stack", ["gh", "stack", "--version"], "gh extension install github/gh-stack", "required", False, "run"),
     ("claude", "claude", "curl -fsSL https://claude.ai/install.sh | bash", "required", False, "manual"),
-    ("herdr", "herdr", "curl -fsSL https://herdr.dev/install.sh | sh", "required", False, "run"),
+    herdr_row(),
     ("herdr skill", ".claude/skills/herdr/SKILL.md", "mkdir -p ~/.claude/skills/herdr && herdr --skill > ~/.claude/skills/herdr/SKILL.md", "required", False, "run"),
     ("superpowers", ".claude/plugins/cache/*/superpowers/*/skills/brainstorming/SKILL.md", "claude plugin install superpowers@claude-plugins-official", "required", True, "run"),
     ("pi", "pi", "npm install -g --ignore-scripts @earendil-works/pi-coding-agent", "required", False, "run"),
