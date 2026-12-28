@@ -721,6 +721,12 @@ class Workspaces(unittest.TestCase):
             self.assertIn(line, listing)
         self.assertFalse(any(w in listing + self.path.read_text() for w in ("-test-", "api_key")))  # no key printed, none in config.json
         copy = fc.fc_config.key_file("sk-or-test-c1c1")
+        before = self.path.read_bytes(), self.auth.read_bytes()
+        copy.chmod(0)
+        with self.assertRaisesRegex(SystemExit, "could not read or delete .*openrouter.key"):
+            ws("remove", "client-x")
+        self.assertEqual((self.path.read_bytes(), self.auth.read_bytes()), before)
+        copy.chmod(0o600)
         ws("remove", "client-x")
         self.assertFalse(copy.exists())
         self.assertFalse({"client-x"} & {*json.loads(self.auth.read_text())["workspaces"], *fc.fc_config.read_config()["workspaces"]})

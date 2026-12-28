@@ -259,7 +259,7 @@ def fleet_settings(fleet):
 def apply_config(move=True, harness=None, report=False):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it.
-    `report` (doctor --json) reads a damaged access record as none, and leaves out what `env` may not set, instead of exiting: the app's setup screen is where it gets repaired."""
+    `report` (doctor --json) reads a damaged access record as none, and leaves out what `env` may not set, instead of exiting: the app's setup screen is where it gets repaired. It goes on with an empty OpenRouter key too."""
     global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, REVIEW_EFFORT, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS, ACCESS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
@@ -348,7 +348,7 @@ def apply_config(move=True, harness=None, report=False):
     auth = fc_auth.read_auth(AUTH_PATH)
     held = auth.get("workspaces", {})
     own = held.get(name, {}).get("openrouter")
-    if own is not None and not own:  # the workspace's own empty key must not bill default's account
+    if own is not None and not own and not report:  # the workspace's own empty key must not bill default's account
         sys.exit(f"{AUTH_PATH}: workspace {name!r} has an empty openrouter key")
     OPENROUTER_KEY = own if own is not None else held.get("default", {}).get("openrouter")
     LINEAR_KEY = fc_signlinear.token(auth, name)  # the CLI moves Linear states with it (full path only)
@@ -562,7 +562,10 @@ def cmd_workspace(a):
             sys.exit("default always exists; clear its key in the config's top level instead")
         del spaces[name]
         with fc_auth.change(AUTH_PATH) as auth:
-            fc_signin.drop_copy(AUTH_PATH, auth.get("workspaces", {}).get(name, {}).get("openrouter"))
+            try:
+                fc_signin.drop_copy(AUTH_PATH, auth.get("workspaces", {}).get(name, {}).get("openrouter"))
+            except fc_signin.NotConnected as e:  # leaves the block, so nothing is written
+                sys.exit(str(e))
             _, gone = [auth.get(part, {}).pop(name, None) for part in ("workspaces", "oauth")]
         if cfg.get("workspace") == name:
             cfg["workspace"] = "default"

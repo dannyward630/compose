@@ -4,7 +4,7 @@ status and an `error` word."""
 import base64, hashlib, http.client, http.server, ipaddress, json, re, secrets, socket, subprocess, threading
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
-import fc_auth
+import fc_auth, fc_core
 
 PORT = 28417  # OpenBot's: a service that registers the return address finds the same one next time
 BODY_LIMIT = 1024 * 1024
@@ -16,10 +16,14 @@ class NotConnected(RuntimeError):
 
 
 def drop_copy(path, key):
-    """Delete openrouter.key beside the auth.json at `path`, the copy compose writes for OpenCode (fc_config.key_file), when it holds `key`."""
+    """Delete openrouter.key beside the auth.json at `path`, the copy compose writes for OpenCode (fc_config.key_file), when it holds `key`.
+    NotConnected when that cannot be told or done: call it before anything is changed."""
     copy = Path(path).with_name("openrouter.key")
-    if key and copy.is_file() and copy.read_bytes() == key.encode():
-        copy.unlink()
+    try:
+        if key and copy.is_file() and copy.read_bytes() == key.encode():
+            copy.unlink()
+    except OSError:
+        raise NotConnected(f"Compose could not read or delete {fc_core.tilde(copy)}, its copy of an OpenRouter key, so nothing was changed. Check that the file is yours.") from None
 
 def remove_key(path, workspace, kind, service):
     """Remove the pasted key `workspace` itself holds from the auth.json at `path`, and print one line. NotConnected, with nothing

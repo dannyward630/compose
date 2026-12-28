@@ -6,7 +6,7 @@ import fc_core, fc_auth, fc_config, fc_prompt, fc_signlinear
 
 def key_status(auth, workspace, framelink_env):
     """{"openrouter": bool, "linear": bool, "figma": bool}: whether a non-empty key is set, or for Linear a sign-in held."""
-    keys = {"openrouter": bool(fc_auth.workspace_key(auth, workspace, "openrouter")), "linear": bool(fc_signlinear.token(auth, workspace))}
+    keys = {"openrouter": bool(fc_auth.held(auth, workspace, "openrouter")), "linear": bool(fc_signlinear.token(auth, workspace))}
     try:
         lines = Path(framelink_env).read_text().splitlines()
     except OSError:

@@ -106,6 +106,11 @@ class RemoveKey(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 fc_signin.remove_key(path, "acme", "openrouter", "OpenRouter")
             self.assertEqual(copy.exists(), held == "sk-other")
+        fc_auth.write_auth(path, {"workspaces": {"acme": {"openrouter": "sk-a"}}})
+        copy.chmod(0)
+        with self.assertRaisesRegex(fc_signin.NotConnected, "openrouter.key, .* nothing was changed"):
+            fc_signin.remove_key(path, "acme", "openrouter", "OpenRouter")
+        self.assertEqual(fc_auth.read_auth(path)["workspaces"]["acme"], {"openrouter": "sk-a"})
 
 
 class Request(unittest.TestCase):
