@@ -1018,7 +1018,7 @@ class CodexHooksRow(unittest.TestCase):
         self.file, self.trust = self.home / ".codex/hooks.json", self.home / ".codex/config.toml"
         names = [r[0] for r in fc_steps.STEPS]
         self.row = fc_steps.STEPS[names.index(self.NAME)]
-        self.assertEqual(names[names.index(self.NAME) - 1], "Codex commands")
+        self.assertEqual(names[names.index(self.NAME) - 1], "herdr codex integration")
 
     def tool(self, name="codex"): (self.bin / name).write_text("#!/bin/sh\n"); (self.bin / name).chmod(stat.S_IRWXU)
     def run_row(self): return fc_steprun.run_step(self.row, self.co, True, False, False)

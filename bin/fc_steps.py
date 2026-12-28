@@ -158,6 +158,7 @@ STEPS = (  # the rows, in setup order
          lambda co, r=r: owned_link(f"{r['name']} skill link", co) if shutil.which(r["exe"]) else (True, ""),
          "compose setup", "default", False, "write"),
         (f"{r['name']} commands", lambda co, k=k: fc_checks.commands_ok(k, co), "compose setup", "default", False, "write"),
+        *((herdr_link(k),) if r.get("trust_file") else ()),  # after the skill link, which makes the folder it needs, and before compose writes its own trust records: those go by position
         *(((f"{r['name']} hooks", lambda co, k=k: fc_checks.hooks_ok(k, co), "compose setup", "default", False, "write"),) if r.get("hooks") else ()))],
     ("~/.local/bin on PATH", lambda co: (fc_checks.local_bin_on_path(), ""), 'put `export PATH="$HOME/.local/bin:$PATH"` in your shell profile', "required", False, "manual"),
     ("OpenRouter key", lambda co: key_ok("openrouter"), "get one at openrouter.ai/keys; compose setup stores it", "required", False, "key"),
@@ -170,7 +171,6 @@ STEPS = (  # the rows, in setup order
     ("Chromium", lambda co: (fc_checks.chromium_installed(), ""), "npx playwright install chromium", "default", False, "run"),
     ("herdr pi integration", lambda co: herdr_integration("pi"), "herdr integration install pi", "default", False, "run"),
     ("herdr claude integration", lambda co: herdr_integration("claude"), "herdr integration install claude", "default", True, "run"),
-    herdr_link("codex"),
     herdr_link("grok"),
     ("TEXT_MODEL lines", lambda co: (fc_pi.text_model_set(fc_config.ENV_FILE), ""), "compose setup", "default", False, "write"),
     ("git rerere", lambda co: (fc_checks.rerere_set(), ""), "git config --global rerere.enabled true", "default", False, "run"),
