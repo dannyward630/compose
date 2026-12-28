@@ -188,7 +188,7 @@ def _person(authorization):
     except (ValueError, RecursionError):
         out = None
     if turned_away(status, out):
-        raise fc_signin.NotConnected("Linear signed you in, but its ordinary service did not take the sign-in, so nothing was changed. A pasted key works.")
+        raise fc_signin.NotConnected("Linear signed you in, but Compose cannot use that sign-in yet, so nothing was changed. A key you already use keeps working.")
     try:
         viewer = out["data"]["viewer"]
         return fc_signin.plain(viewer["name"]), fc_signin.plain(viewer["organization"]["name"])

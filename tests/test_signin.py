@@ -45,7 +45,19 @@ class SignIn(unittest.TestCase):
     def test_a_no_ends_it(self):
         with self.assertRaisesRegex(fc_signin.NotConnected, "was not allowed, so"):
             self.sign_in("no")
-        self.assertEqual([p[0] for p in self.browser.done()], [500])
+        [(status, _, text)] = self.browser.done()
+        self.assertEqual(status, 500)
+        self.assertIn("The sign-in to Linear was not allowed, so nothing was changed. You can close this page.", text)
+
+    def test_the_page_says_why_only_in_compose_s_own_words(self):
+        for error, said in ((fc_signin.NotConnected("No <b> & such."), "No &lt;b&gt; &amp; such. You can close this page."),
+                            (OSError("/secret/path"), "Go back to Compose to see why.")):
+            with self.subTest(said), self.assertRaises(type(error)):
+                self.sign_in(finish=mock.Mock(side_effect=error))
+            [(status, headers, text)] = self.browser.done()
+            self.assertEqual((status, headers["Cache-Control"], headers["Referrer-Policy"]), (500, "no-store", "no-referrer"))
+            self.assertIn(said, text)
+            self.assertNotIn("/secret", text)
 
     def test_an_idle_connection_ends_while_the_answer_waits(self):
         def finish(*a):
@@ -193,7 +205,7 @@ class Linear(unittest.TestCase):
         self.assertEqual(self.kit.count("register"), 2)
 
     def test_what_is_refused_is_revoked_and_the_key_stays(self):
-        for setting, value, said in (("refuse_viewer", True, "ordinary service.*A pasted key works.$"), ("scope", "read", "read only")):
+        for setting, value, said in (("refuse_viewer", True, "Linear signed you in, but Compose cannot use that sign-in yet, so nothing was changed. A key you already use keeps working.$"), ("scope", "read", "read only")):
             with self.subTest(setting), mock.patch.object(self.kit, setting, value):
                 fc_auth.write_auth(self.path, {"workspaces": {"acme": {"linear": "lin_old"}}})
                 revoked = self.kit.count("revoke")

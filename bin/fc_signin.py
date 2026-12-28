@@ -1,7 +1,7 @@
 """Signing in to a service in the person's browser: the page is opened, its answer comes back to a listener on this Mac (PKCE, state),
 and the caller's `finish` exchanges and stores it. Nothing of a request or a reply is logged or put in an error, beyond an HTTP
 status and an `error` word."""
-import base64, hashlib, http.client, http.server, ipaddress, json, re, secrets, socket, subprocess, threading
+import base64, hashlib, html, http.client, http.server, ipaddress, json, re, secrets, socket, subprocess, threading
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 import fc_auth, fc_core
@@ -64,7 +64,7 @@ def open_page(url):
 class _Turn:
     """One sign-in: what the browser's answer and the waiting command tell each other."""
     def __init__(self, state):
-        self.state, self.query, self.saved, self.lock = state, None, False, threading.Lock()
+        self.state, self.query, self.saved, self.why, self.lock = state, None, False, None, threading.Lock()
         self.came, self.ended, self.answered = threading.Event(), threading.Event(), threading.Event()
 
     def take(self, query):
@@ -113,7 +113,8 @@ class _Page(http.server.BaseHTTPRequestHandler):
             if turn.saved:
                 self.page(200, "Compose is signed in. You can close this page.")
             else:
-                self.page(500, "The sign-in was not saved. Go back to Compose to see why. You can close this page.")
+                why = html.escape(turn.why) if turn.why else "The sign-in was not saved. Go back to Compose to see why."
+                self.page(500, why + " You can close this page.")
         finally:
             turn.answered.set()
 
@@ -152,6 +153,9 @@ def sign_in(service, address, finish, seconds=600):
         out = finish(turn.query["code"], verifier, redirect_uri, turn.query)
         turn.saved = True
         return out
+    except NotConnected as e:
+        turn.why = str(e)  # only these are written for a person; another error could hold a path or a value
+        raise
     finally:
         turn.ended.set()
         if turn.query is not None:
