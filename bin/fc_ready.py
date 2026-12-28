@@ -1,8 +1,9 @@
-"""`compose doctor --json`: what compose finds on this Mac, for the app's setup screen. It changes no file, prints no key and no
-account detail, and makes no paid call."""
+"""`compose doctor --json`: what compose finds on this Mac, for the app's setup screen. It prints no key and
+makes no paid call. It names the person and the Linear workspace of the Linear connection, and no other account. It changes no
+file but one: checking a Linear sign-in may renew it, or find it ended, which writes auth.json."""
 import json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
-import fc_access, fc_browser, fc_config, fc_core, fc_harness, fc_init, fc_pi, fc_steps
+import fc_access, fc_auth, fc_browser, fc_config, fc_core, fc_harness, fc_init, fc_pi, fc_signin, fc_steps
 
 SIGN_IN_LIMIT = 10  # seconds a program gets to say whether it is signed in
 LIMIT = 30  # seconds for the whole report: the app gives up at 45
@@ -91,6 +92,23 @@ def tailscale():
         return {"state": "off", "macs": []}
     return {"state": "on", "macs": [{"name": m["name"], "online": m["online"]} for m in fc_browser.tailnet_macs(status)]}
 
+def account(kind, state, reply):
+    """How the workspace is connected to `kind`, from auth.json as it is after the check that gave `state` and `reply`: that check may
+    have renewed or ended the sign-in."""
+    auth = fc_auth.read_auth(fc_config.AUTH_PATH)
+    empty = kind == "openrouter" and auth.get("workspaces", {}).get(fc_config.WORKSPACE, {}).get(kind) == ""  # apply_config stops there: default's account is not billed
+    how, holder, value = (None if empty else fc_auth.held(auth, fc_config.WORKSPACE, kind)) or (None, None, None)
+    record = value if how == "link" else {}
+    needs = how == "link" and (not record.get("access") or state == "rejected")
+    def name(*path):
+        found = reply if how else None
+        for part in path:
+            found = found.get(part) if isinstance(found, dict) else None
+        return fc_signin.plain(found) or None
+    return {"kind": how, "signed_in": how == "link" and not needs, "needs_sign_in": needs,
+            "lost_at": None if record.get("access") else record.get("lost_at"), "workspace": holder,
+            "as": name("data", "viewer", "name"), "org": name("data", "viewer", "organization", "name")}
+
 def report():
     """The JSON object, within LIMIT seconds. The checks run side by side, and each has a fallback for when it fails or is late."""
     fc_core.DEADLINE = time.monotonic() + LIMIT
@@ -99,7 +117,7 @@ def report():
         other = begin(None, fc_steps.other_harness, checkout)()
         rows = [r for r in fc_init.step_rows() if not r[0].startswith("local provider ")]  # pinging one is not this screen's business
         steps = [begin(entry(r, other, False, "did not answer"), step, r, checkout, other) for r in rows]
-        keys = {k: begin({k: ("unchecked", None)}, fc_init.key_states, (k,)) for k in ("openrouter", "linear")}
+        checks = {k: begin(("unchecked", None, {}), fc_init.check_key, k) for k in ("openrouter", "linear")}
         agents = []
         for key, name, signed_in in (("claude", "Claude Code", claude_signed_in), ("codex", "Codex", codex_signed_in),
                                     ("grok", "Grok", grok_signed_in), ("pi", "pi", pi_signed_in)):
@@ -108,10 +126,12 @@ def report():
         tail = begin({"state": "off", "macs": []}, tailscale)
         host = begin((None, "error"), fc_browser.browser_state)
         access = begin(None, fc_access.show)
+        checked = {k: get() for k, get in checks.items()}
         return {"workspace": fc_config.WORKSPACE,
                 "access": access(),
                 "steps": [get() for get in steps],
-                "keys": {k: get()[k][0] for k, get in keys.items()},
+                "keys": {k: state for k, (state, _, _) in checked.items()},
+                "accounts": {k: account(k, state, reply) for k, (state, _, reply) in checked.items()},
                 "agents": [{"id": key, "name": name, "installed": installed, "signed_in": get()} for key, name, installed, get in agents],
                 "tailscale": tail(),
                 "browser_host": dict(zip(("machine", "state"), host()))}

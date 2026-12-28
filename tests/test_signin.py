@@ -97,6 +97,16 @@ class RemoveKey(unittest.TestCase):
                 self.assertRegex(out.getvalue().strip(), said)
                 self.assertEqual(fc_auth.read_auth(path)["workspaces"], left or spaces)
 
+    def test_the_copy_of_a_removed_key_goes_too_and_another_keys_copy_stays(self):
+        path = Path(tempfile.mkdtemp()) / "auth.json"
+        copy = path.with_name("openrouter.key")
+        for held in ("sk-a", "sk-other"):
+            fc_auth.write_auth(path, {"workspaces": {"acme": {"openrouter": "sk-a"}}})
+            copy.write_text(held)
+            with redirect_stdout(io.StringIO()):
+                fc_signin.remove_key(path, "acme", "openrouter", "OpenRouter")
+            self.assertEqual(copy.exists(), held == "sk-other")
+
 
 class Request(unittest.TestCase):
     def test_only_https_to_public_addresses_is_asked(self):

@@ -3,6 +3,7 @@ and the caller's `finish` exchanges and stores it. Nothing of a request or a rep
 status and an `error` word."""
 import base64, hashlib, http.client, http.server, ipaddress, json, re, secrets, socket, subprocess, threading
 import urllib.error, urllib.parse, urllib.request
+from pathlib import Path
 import fc_auth
 
 PORT = 28417  # OpenBot's: a service that registers the return address finds the same one next time
@@ -14,6 +15,12 @@ class NotConnected(RuntimeError):
     """The sign-in did not happen; the text is one plain sentence, fit to show a person."""
 
 
+def drop_copy(path, key):
+    """Delete openrouter.key beside the auth.json at `path`, the copy compose writes for OpenCode (fc_config.key_file), when it holds `key`."""
+    copy = Path(path).with_name("openrouter.key")
+    if key and copy.is_file() and copy.read_bytes() == key.encode():
+        copy.unlink()
+
 def remove_key(path, workspace, kind, service):
     """Remove the pasted key `workspace` itself holds from the auth.json at `path`, and print one line. NotConnected, with nothing
     changed, when it holds none."""
@@ -23,6 +30,8 @@ def remove_key(path, workspace, kind, service):
             if own.get(kind) is None and fc_auth.held(auth, workspace, kind):  # an empty key of its own keeps the default's out
                 raise NotConnected(f"Workspace {workspace} has no {service} key of its own and uses the default workspace's, so nothing was changed.")
             raise NotConnected(f"Workspace {workspace} has no {service} key, so nothing was changed.")
+        if kind == "openrouter":
+            drop_copy(path, own[kind])
         del own[kind]
         left = fc_auth.held(auth, workspace, kind)
     print(f"Removed the {service} key of workspace {workspace}." + (f" It uses the default workspace's {service} connection from now on." if left and left[1] != workspace else ""))
