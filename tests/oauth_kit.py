@@ -9,11 +9,12 @@ class Kit:
     every request as (name, what was sent), and count(name) how many there were.
     Its server for agents, /mcp, takes a live Authorization value only. `calls` is every request to it as (JSON-RPC method, or DELETE; headers;
     body). A test may set `stream` (answers come as an event stream), `cut` (the method whose stream ends inside the answer), `refuse`
-    ({method: HTTP status}), `newest` (takes the form without a handshake), `last` (more keys of the last page) and `tools`, its two pages."""
+    ({method: HTTP status}, "tools/list 2" for the second page), `newest` (takes the form without a handshake), `raw` ({method: the bytes answered}),
+    `last` (more keys of the last page) and `tools`, its two pages."""
     def __init__(self):
         self.lock, self.seen, self.clients, self.codes, self.refreshes, self.live = threading.Lock(), [], {}, {}, set(), set()
         self.refresh_answer, self.slow, self.scope, self.refuse_viewer = None, 0, "read write", False
-        self.calls, self.session, self.stream, self.cut, self.refuse, self.newest, self.last = [], None, False, None, {}, False, {}
+        self.calls, self.session, self.stream, self.cut, self.refuse, self.newest, self.last, self.raw = [], None, False, None, {}, False, {}, {}
         self.tools = [[{"name": "b_tool", "title": "B", "description": "Reads.", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}, "icons": []}],
                       [{"name": "a_tool", "inputSchema": {}, "outputSchema": {"type": "object"}}]]
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Handler", (_Handler,), {"kit": self}))
@@ -82,11 +83,12 @@ class Kit:
     def mcp(self, method, headers, sent):
         """(status, JSON-RPC answer, more headers) of one request to /mcp."""
         of = lambda **more: {"jsonrpc": "2.0", "id": sent.get("id"), **more}
-        no = lambda status, code: (status, of(error={"code": code, "message": f"not for {headers['Authorization']}"}), ())
+        no = lambda status, code: (status, of(error={"code": code, "message": f"not for {headers['Authorization']}", "data": {"supported": ["2025-06-18", "x y"]}}), ())
         if headers["Authorization"] not in self.live:
             return 401, {"error": "invalid_token"}, [("WWW-Authenticate", 'Bearer error="invalid_token"')]
-        if method in self.refuse:
-            return (*no(self.refuse[method], -32000)[:2], [("Location", self.url + "/elsewhere")])
+        step = method + (" 2" if "cursor" in (sent.get("params") or {}) else "")
+        if step in self.refuse:
+            return (*no(self.refuse[step], -32000)[:2], [("Location", self.url + "/elsewhere"), ("Retry-After", "9")])
         page = self.tools[0] if "cursor" not in (sent.get("params") or {}) else self.tools[1]
         listed = {"tools": page, **({"nextCursor": ""} if page is self.tools[0] else self.last)}  # an empty cursor is one too
         version, limits = headers["MCP-Protocol-Version"], [("X-RateLimit-Requests-Remaining", "7")]
@@ -94,7 +96,7 @@ class Kit:
             meta = sent["params"]["_meta"]
             fits = (headers["Mcp-Method"], meta["io.modelcontextprotocol/protocolVersion"]) == (method, version) and "Mcp-Session-Id" not in headers \
                 and {"io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"} < set(meta)
-            return (200, of(result={**listed, "resultType": "complete"}), limits) if self.newest and fits else no(400, -32022)
+            return (200, of(result={**listed, "resultType": "complete", "ttlMs": 5, "cacheScope": "private"}), limits) if self.newest and fits else no(400, -32022)
         if method == "initialize":
             self.session = secrets.token_hex(16)
             return 200, of(result={"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "Linear", "version": "1.2"}, "instructions": "Be kind."}), \
@@ -146,7 +148,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             kit.calls.append((method, self.headers, sent))
             status, out, headers = kit.mcp(method, self.headers, sent)
         kind = "application/json"
-        if out is None:
+        if method in kit.raw:
+            out, kind = kit.raw[method], "text/event-stream" if kit.stream else kind
+        elif out is None:
             out = b""
         elif kit.stream and status == 200:
             kind, lines = "text/event-stream; charset=utf-8", [f"data: {l}\n" for l in json.dumps(out, indent=1).split("\n")]

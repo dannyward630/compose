@@ -21,7 +21,7 @@ class Server(unittest.TestCase):
         with self.assertRaises(fc_linearmcp.Trouble) as e:
             do()
         self.assertNotRegex(str(e.exception), f"{self.token}|not for|invalid_token")
-        self.text = str(e.exception)
+        self.text, self.reason = str(e.exception), e.exception.reason
         return e.exception.status, e.exception.code
 
     def test_a_session_from_the_handshake_to_its_end(self):
@@ -36,9 +36,9 @@ class Server(unittest.TestCase):
                 self.assertEqual({h["Accept"] for _, h, _ in self.kit.calls}, {"application/json, text/event-stream"})
 
     def test_a_cursor_seen_before_ends_the_list(self):
-        self.kit.last = {"nextCursor": ""}
         self.server.start()
-        self.assertEqual(len(self.server.tools()), 2)
+        for self.kit.last, end in (({}, "no cursor"), ({"nextCursor": ""}, "a cursor seen before"), ({"nextCursor": 5}, "a cursor that is no string"), ({"nextCursor": None}, "a null cursor")):
+            self.assertEqual((len(self.server.tools()), self.server.end), (2, end))
 
     def test_a_lost_a_late_and_a_long_answer(self):
         self.server.start()
@@ -63,6 +63,34 @@ class Server(unittest.TestCase):
         self.assertEqual(self.kit.count("metadata"), 0)
         self.kit.live.clear()
         self.assertEqual(self.trouble(self.server.start), (401, None))
+
+    def test_a_byte_order_mark_a_null_id_and_no_json(self):
+        self.server.start()
+        for self.kit.stream in (False, True):
+            wrap = (lambda text: b"\xef\xbb\xbfdata: " + text + b"\n\n") if self.kit.stream else (lambda text: b"\xef\xbb\xbf" + text)
+            with self.subTest(stream=self.kit.stream):
+                self.kit.raw = {"x": wrap(b'{"id": %d, "result": {}}' % (self.server.last + 1))}
+                self.assertEqual(self.server.request("x"), {})
+                self.kit.raw = {"x": wrap(b'{"id": null, "error": {"code": -32700}}')}
+                self.assertEqual((self.trouble(lambda: self.server.request("x")), self.reason), ((200, -32700), "error with a null id"))
+                self.kit.raw = {"x": b"<html>"}
+                self.trouble(lambda: self.server.request("x"))
+                self.assertEqual(self.reason, "lost" if self.kit.stream else "not JSON")
+
+    def test_a_handshake_without_a_usable_session_or_version(self):
+        self.kit.raw = {"initialize": b'{"id": 1, "result": {"protocolVersion": "1999-01-01"}}'}
+        self.trouble(self.server.start)
+        self.assertEqual((self.reason, self.server.said["protocolVersion"]), ("unknown version", "1999-01-01"))
+        with mock.patch.object(oauth_kit.secrets, "token_hex", return_value=""):
+            self.kit.raw = {}
+            with self.assertRaises(fc_linearmcp.Trouble):  # the stand-in wants its id; none was sent
+                self.server.start()
+        self.assertNotIn("Mcp-Session-Id", self.kit.calls[-1][1])
+
+    def test_the_deadline_of_the_whole_use(self):
+        self.server.until = 0
+        self.trouble(self.server.start)
+        self.assertEqual((self.reason, self.kit.calls), ("out of time", []))
 
     def test_only_https_is_spoken(self):
         for url in ("http://mcp.example/mcp", self.kit.url + "0/mcp"):
