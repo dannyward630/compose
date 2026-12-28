@@ -195,16 +195,12 @@ def _person(authorization):
     except (KeyError, TypeError):
         raise _trouble(status) from None
 
-def connect(path, workspace):
-    """Sign `workspace` in to Linear in the browser, store it in the auth.json at `path`, and print one line. fc_signin.NotConnected when it did not work."""
+def sign_in(workspace, keep, registered=dict):
+    """What `keep(record)` returns, called with the finished sign-in, which nothing has stored yet; when it raises, the sign-in is revoked.
+    `registered()` is what is held of an earlier registration, whose client is used again when it fits. fc_signin.NotConnected when it did not work."""
     meta = _discover()
-    kept = fc_auth.read_auth(path).get("oauth", {}).get(workspace, {}).get("linear") or {}
+    kept = registered()
     client = []
-    if not kept.get("access"):  # Linear may have forgotten a registration no sign-in uses: it is tried once more, and kept only with a finished sign-in
-        with fc_auth.change(path) as auth:
-            record = auth.get("oauth", {}).get(workspace, {}).get("linear") or {}
-            for name in ("client_id", "redirect_uri") if not record.get("access") else ():
-                record.pop(name, None)
 
     def address(redirect_uri, state, challenge):
         same = kept.get("client_id") and (kept.get("redirect_uri"), kept.get("token_endpoint")) == (redirect_uri, meta["token_endpoint"])
@@ -228,16 +224,32 @@ def connect(path, workspace):
         try:
             if out.get("scope") is not None and "write" not in re.findall(r"[\w:]+", str(out["scope"])):
                 raise fc_signin.NotConnected("Linear allowed Compose to read only, and it must write too, so nothing was changed. Sign in again and allow both.")
-            who = _person("Bearer " + record["access"])
-            with fc_auth.change(path) as auth:
-                auth.get("workspaces", {}).get(workspace, {}).pop("linear", None)
-                auth.setdefault("oauth", {}).setdefault(workspace, {})["linear"] = record
+            return keep(record)
         except Exception:
             revoke(record)
             raise
+
+    return fc_signin.sign_in("Linear", address, finish)
+
+def connect(path, workspace):
+    """Sign `workspace` in to Linear in the browser, store it in the auth.json at `path`, and print one line. fc_signin.NotConnected when it did not work."""
+    def registered():
+        kept = fc_auth.read_auth(path).get("oauth", {}).get(workspace, {}).get("linear") or {}
+        if not kept.get("access"):  # Linear may have forgotten a registration no sign-in uses: it is tried once more, and kept only with a finished sign-in
+            with fc_auth.change(path) as auth:
+                record = auth.get("oauth", {}).get(workspace, {}).get("linear") or {}
+                for name in ("client_id", "redirect_uri") if not record.get("access") else ():
+                    record.pop(name, None)
+        return kept
+
+    def store(record):
+        who = _person("Bearer " + record["access"])
+        with fc_auth.change(path) as auth:
+            auth.get("workspaces", {}).get(workspace, {}).pop("linear", None)
+            auth.setdefault("oauth", {}).setdefault(workspace, {})["linear"] = record
         return who
 
-    name, org = fc_signin.sign_in("Linear", address, finish)
+    name, org = sign_in(workspace, store, registered)
     print(f"Connected Linear workspace {org} as {name}")
 
 def revoke(record):

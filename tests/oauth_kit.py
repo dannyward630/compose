@@ -6,10 +6,16 @@ from unittest import mock
 class Kit:
     """What a test may set: `refresh_answer` (status, dict) in place of a renewal's, `slow` (seconds before each tenth of a POST's answer),
     `scope` as granted, `refuse_viewer`, and `metadata`. `live` holds the Authorization values the GraphQL viewer takes; `seen` is
-    every request as (name, what was sent), and count(name) how many there were."""
+    every request as (name, what was sent), and count(name) how many there were.
+    Its server for agents, /mcp, takes a live Authorization value only. `calls` is every request to it as (JSON-RPC method, or DELETE; headers;
+    body). A test may set `stream` (answers come as an event stream), `cut` (the method whose stream ends inside the answer), `refuse`
+    ({method: HTTP status}), `newest` (takes the form without a handshake), `last` (more keys of the last page) and `tools`, its two pages."""
     def __init__(self):
         self.lock, self.seen, self.clients, self.codes, self.refreshes, self.live = threading.Lock(), [], {}, {}, set(), set()
         self.refresh_answer, self.slow, self.scope, self.refuse_viewer = None, 0, "read write", False
+        self.calls, self.session, self.stream, self.cut, self.refuse, self.newest, self.last = [], None, False, None, {}, False, {}
+        self.tools = [[{"name": "b_tool", "title": "B", "description": "Reads.", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}, "icons": []}],
+                      [{"name": "a_tool", "inputSchema": {}, "outputSchema": {"type": "object"}}]]
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Handler", (_Handler,), {"kit": self}))
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.metadata = {"issuer": self.url, "authorization_endpoint": self.url + "/authorize", "token_endpoint": self.url + "/token",
@@ -73,19 +79,45 @@ class Kit:
             return 200, {"data": {"viewer": {"id": "u1", "name": "Ann Lee", "organization": {"name": "Acme"}}}}
         return 404, {}
 
+    def mcp(self, method, headers, sent):
+        """(status, JSON-RPC answer, more headers) of one request to /mcp."""
+        of = lambda **more: {"jsonrpc": "2.0", "id": sent.get("id"), **more}
+        no = lambda status, code: (status, of(error={"code": code, "message": f"not for {headers['Authorization']}"}), ())
+        if headers["Authorization"] not in self.live:
+            return 401, {"error": "invalid_token"}, [("WWW-Authenticate", 'Bearer error="invalid_token"')]
+        if method in self.refuse:
+            return (*no(self.refuse[method], -32000)[:2], [("Location", self.url + "/elsewhere")])
+        page = self.tools[0] if "cursor" not in (sent.get("params") or {}) else self.tools[1]
+        listed = {"tools": page, **({"nextCursor": ""} if page is self.tools[0] else self.last)}  # an empty cursor is one too
+        version, limits = headers["MCP-Protocol-Version"], [("X-RateLimit-Requests-Remaining", "7")]
+        if version == "2026-07-28":
+            meta = sent["params"]["_meta"]
+            fits = (headers["Mcp-Method"], meta["io.modelcontextprotocol/protocolVersion"]) == (method, version) and "Mcp-Session-Id" not in headers \
+                and {"io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"} < set(meta)
+            return (200, of(result={**listed, "resultType": "complete"}), limits) if self.newest and fits else no(400, -32022)
+        if method == "initialize":
+            self.session = secrets.token_hex(16)
+            return 200, of(result={"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "Linear", "version": "1.2"}, "instructions": "Be kind."}), \
+                [("Mcp-Session-Id", self.session), *limits]
+        if (headers["Mcp-Session-Id"], version) != (self.session, "2025-06-18"):
+            return no(400, -32000)
+        if method in ("notifications/initialized", "DELETE"):
+            return 405 if method == "DELETE" else 202, None, ()
+        return (200, of(result=listed), limits) if method == "tools/list" else no(200, -32601)
+
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status, out, headers=(), pause=0):
-        body = json.dumps(out).encode()
+    def reply(self, status, out, headers=(), pause=0, kind="application/json"):
+        body = out if isinstance(out, bytes) else json.dumps(out).encode()
         try:
             self.send_response(status)
-            for h in (("Content-Type", "application/json"), ("Content-Length", str(len(body))), *headers):
+            for h in (("Content-Type", kind), ("Content-Length", str(len(body))), *headers):
                 self.send_header(*h)
             self.end_headers()
-            step = len(body) // 10 + 1 if pause else len(body)
+            step = len(body) // 10 + 1 if pause else len(body) or 1
             for i in range(0, len(body), step):
                 time.sleep(pause)
                 self.wfile.write(body[i:i + step]); self.wfile.flush()
@@ -105,10 +137,29 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                "/.well-known/oauth-authorization-server": kit.metadata}.get(path)
         self.reply(200 if out else 400 if name != "metadata" else 404, out or {})
 
+    def do_DELETE(self):
+        self.mcp("DELETE", {})
+
+    def mcp(self, method, sent):
+        kit = self.kit
+        with kit.lock:
+            kit.calls.append((method, self.headers, sent))
+            status, out, headers = kit.mcp(method, self.headers, sent)
+        kind = "application/json"
+        if out is None:
+            out = b""
+        elif kit.stream and status == 200:
+            kind, lines = "text/event-stream; charset=utf-8", [f"data: {l}\n" for l in json.dumps(out, indent=1).split("\n")]
+            lines = lines[:len(lines) // 2] if method == kit.cut else [*lines, "\n"]
+            out = "".join([': hello\n\nevent: message\ndata: {"jsonrpc": "2.0", "method": "notifications/progress"}\n\ndata:\n\n', *lines]).encode()
+        self.reply(status, out, headers, kit.slow, kind)
+
     def do_POST(self):
         raw, kit = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode(), self.kit
         sent = json.loads(raw) if self.headers.get_content_type() == "application/json" else dict(urllib.parse.parse_qsl(raw))
         name = self.path.strip("/")
+        if name == "mcp":
+            return self.mcp(sent.get("method"), sent)
         name = "refresh" if name == "token" and sent.get("grant_type") == "refresh_token" else name
         with kit.lock:
             kit.seen.append((name, sent))
