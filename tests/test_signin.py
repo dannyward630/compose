@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, os, socket, sys, tempfile, unittest
+import io, os, socket, sys, tempfile, threading, time, unittest
 import urllib.parse
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -8,7 +8,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_auth, fc_signin
+import fc_auth, fc_config, fc_core, fc_hooks, fc_linearapi, fc_signin, fc_signlinear
 import oauth_kit
 
 
@@ -102,7 +102,8 @@ class Request(unittest.TestCase):
     def test_only_https_to_public_addresses_is_asked(self):
         for url, addresses, proxy, asked in (("https://a.test/x", ["8.8.8.8", "2606:4700::1"], {}, True), ("https://a.test/x", ["8.8.8.8", "10.0.0.1"], {}, False),
                                              ("https://a.test/x", ["::1"], {}, False), ("http://a.test/x", ["8.8.8.8"], {}, False),
-                                             ("https://a.test/x", None, PROXY, True), ("https://localhost./x", None, PROXY, False), ("https://127.1/x", ["127.0.0.1"], PROXY, False)):
+                                             ("https://a.test/x", None, PROXY, True), ("https://localhost./x", None, PROXY, False), ("https://127.1/x", ["127.0.0.1"], PROXY, False),
+                                             ("https://%31%32%37.0.0.1/x", None, PROXY, False), ("https://%6cocalhost/x", None, PROXY, False), ("https://10.0.0.1./x", ["10.0.0.1"], PROXY, False)):
             with self.subTest(url=url, addresses=addresses, proxy=proxy), mock.patch.object(fc_signin.urllib.request, "build_opener") as opener, \
                     mock.patch.object(fc_signin.urllib.request, "getproxies", return_value=proxy), mock.patch.object(fc_signin.urllib.request, "proxy_bypass", return_value=False), \
                     mock.patch.object(fc_signin.socket, "getaddrinfo", side_effect=None if addresses else socket.gaierror, return_value=[(0, 0, 0, "", (a, 443)) for a in addresses or ()]):
@@ -125,3 +126,167 @@ class Request(unittest.TestCase):
         self.assertEqual(fc_signin.request(kit.url + "/graphql", body={}, seconds=0.4), (None, {}))
         kit.close()
         self.assertEqual(fc_signin.request(meta), (None, {}))
+
+
+class Linear(unittest.TestCase):
+    """fc_signlinear against the stand-in, and the senders in fc_linearapi that use it."""
+    def setUp(self):
+        self.kit, self.browser = oauth_kit.use(self, fc_signin)
+        self.path = Path(tempfile.mkdtemp()) / "auth.json"
+        for p in (mock.patch.object(fc_signlinear, "MCP", self.kit.url + "/mcp"), mock.patch.dict(os.environ, {"LINEAR_URL": self.kit.url + "/graphql"}),
+                  mock.patch.object(fc_config, "AUTH_PATH", self.path), mock.patch.object(fc_config, "WORKSPACE", "acme"), mock.patch.object(fc_config, "LINEAR_KEY", None),
+                  mock.patch.object(fc_signlinear, "TOKENS", set())):
+            p.start(); self.addCleanup(p.stop)
+
+    def record(self, ws="acme"):
+        return fc_auth.read_auth(self.path).get("oauth", {}).get(ws, {}).get("linear")
+
+    def run_it(self, do, ws="acme"):
+        """What `do` printed or was refused with; never a token."""
+        with redirect_stdout(io.StringIO()) as out:
+            try:
+                do(self.path, ws)
+            except fc_signin.NotConnected as e:
+                print(e)
+        for secret in [a[7:] for a in self.kit.live] + list(self.kit.refreshes):
+            self.assertNotIn(secret, out.getvalue())
+        return out.getvalue().strip()
+
+    def signed_in(self, left=3600, **more):
+        """A sign-in the stand-in knows, with `left` seconds to go, as stored for acme; default has a key."""
+        got = self.kit.tokens()[1]
+        record = {"client_id": "c", "redirect_uri": "r", "token_endpoint": self.kit.url + "/token", "revocation_endpoint": self.kit.url + "/revoke",
+                  "access": got["access_token"], "refresh": got["refresh_token"], "expires_at": time.time() + left, **more}
+        fc_auth.write_auth(self.path, {"workspaces": {"default": {"linear": "lin_default"}}, "oauth": {"acme": {"linear": record}}})
+        fc_config.LINEAR_KEY = fc_signlinear.token(fc_auth.read_auth(self.path), "acme")
+        return record
+
+    def viewer(self):
+        return fc_linearapi.linear_gql("mutation { viewer { name } }", {})["viewer"]["name"]
+
+    def test_connect_replaces_a_key_and_a_second_one_uses_the_registration_again(self):
+        fc_auth.write_auth(self.path, {"workspaces": {"acme": {"linear": "lin_old", "openrouter": "sk"}}})
+        self.assertEqual(self.run_it(fc_signlinear.connect), "Connected Linear workspace Acme as Ann Lee")
+        first = self.record()
+        self.assertEqual(fc_auth.read_auth(self.path)["workspaces"], {"acme": {"openrouter": "sk"}})
+        self.assertIn("Bearer " + first["access"], self.kit.live)
+        with mock.patch.object(fc_signin, "PORT", urllib.parse.urlsplit(first["redirect_uri"]).port):
+            self.run_it(fc_signlinear.connect)
+        self.assertNotEqual(self.record()["access"], first["access"])
+        self.assertEqual((self.record()["client_id"], self.kit.count("register"), self.kit.count("revoke")), (first["client_id"], 1, 0))
+        self.run_it(fc_signlinear.connect, "other")  # Linear ties the choice of its workspace to a registration
+        self.assertEqual(self.kit.count("register"), 2)
+
+    def test_what_is_refused_is_revoked_and_the_key_stays(self):
+        for setting, value, said in (("refuse_viewer", True, "ordinary service.*compose workspace key acme --linear"), ("scope", "read", "read only")):
+            with self.subTest(setting), mock.patch.object(self.kit, setting, value):
+                fc_auth.write_auth(self.path, {"workspaces": {"acme": {"linear": "lin_old"}}})
+                revoked = self.kit.count("revoke")
+                self.assertRegex(self.run_it(fc_signlinear.connect), said)
+                self.assertEqual(fc_auth.read_auth(self.path), {"workspaces": {"acme": {"linear": "lin_old"}}})
+                self.assertEqual((self.kit.count("revoke") - revoked, self.kit.live), (2, set()))
+
+    def test_metadata_or_an_answer_of_another_server_is_refused(self):
+        for change in ({"issuer": "https://evil.test"}, {"code_challenge_methods_supported": ["plain"]}, {"token_endpoint": "http://evil.test/token"}):
+            with self.subTest(change), mock.patch.object(self.kit, "metadata", {**self.kit.metadata, **change}):
+                self.assertIn("cannot use", self.run_it(fc_signlinear.connect))
+        with mock.patch.object(fc_signin, "sign_in", side_effect=lambda s, address, finish: finish("c", "v", "r", {"iss": "https://evil.test"})):
+            self.assertIn("did not come from Linear", self.run_it(fc_signlinear.connect))
+        self.assertEqual((self.kit.count("authorize"), self.kit.count("token")), (0, 0))
+
+    def test_what_each_answer_to_a_renewal_does(self):
+        gone, lost = {"access", "refresh", "expires_at"}, fc_signlinear.SignInNeeded
+        for answer, left, dropped, raises in (
+                (None, 30, set(), None), ((200, {"access_token": "new", "expires_in": 99}), 30, set(), None),
+                ((400, {"error": "invalid_grant"}), 30, gone, lost), ((401, {"error": "invalid_client"}), 30, gone | {"client_id", "redirect_uri"}, lost),
+                ((400, {"error": "unauthorized_client"}), 30, gone | {"client_id", "redirect_uri"}, lost),
+                ((500, {"error": "invalid_grant"}), 30, None, None), ((429, {}), -1, None, ConnectionError), ((200, {"access_token": "a\nb"}), -1, None, ConnectionError)):
+            with self.subTest(answer=answer, left=left):
+                old, self.kit.refresh_answer = self.signed_in(left), answer
+                if raises:
+                    with self.assertRaises(raises):
+                        fc_signlinear.header(self.path, "acme")
+                else:
+                    self.assertEqual(fc_signlinear.header(self.path, "acme"), "Bearer " + self.record()["access"])
+                now = self.record()
+                if dropped is None:
+                    self.assertEqual(now, old)
+                    continue
+                self.assertEqual((set(old) - set(now), "lost_at" in now), (dropped, bool(dropped)))
+                if not dropped:
+                    self.assertNotEqual(now["access"], old["access"])
+                    self.assertEqual(now["refresh"] == old["refresh"], answer is not None)  # none came: the old one stays
+                    self.assertLessEqual({now["access"], now["refresh"]}, fc_core.SECRET_VALUES)
+
+    def test_two_at_once_make_one_renewal(self):
+        self.signed_in(-1)
+        self.kit.slow, got = 0.02, []
+        both = [threading.Thread(target=lambda: got.append(fc_signlinear.header(self.path, "acme"))) for _ in range(2)]
+        for t in both: t.start()
+        for t in both: t.join()
+        self.assertEqual((got, self.kit.count("refresh")), (["Bearer " + self.record()["access"]] * 2, 1))
+
+    def test_who_cannot_write_never_spends_the_refresh_token(self):
+        for left in (30, -1):
+            with self.subTest(left), mock.patch.object(fc_auth.fcntl, "flock", side_effect=PermissionError):
+                old = self.signed_in(left)
+                if left > 0:
+                    self.assertEqual(fc_signlinear.header(self.path, "acme"), "Bearer " + old["access"])
+                else:
+                    with self.assertRaisesRegex(OSError, "could not write"):
+                        fc_signlinear.header(self.path, "acme")
+        self.assertEqual(self.kit.count("refresh"), 0)
+
+    def test_a_refused_token_is_renewed_and_a_write_goes_through(self):
+        old = self.signed_in()
+        self.kit.live.clear()
+        self.assertEqual(self.viewer(), "Ann Lee")
+        self.assertEqual((self.kit.count("refresh"), self.kit.count("graphql")), (1, 2))
+        self.assertEqual(fc_config.LINEAR_KEY, self.record()["access"])
+        self.assertNotEqual(fc_config.LINEAR_KEY, old["access"])
+        self.kit.refuse_viewer = True  # refused again after the renewal: said, not tried without end
+        with self.assertRaisesRegex(RuntimeError, "^no$"):
+            self.viewer()
+        self.assertEqual((self.kit.count("refresh"), self.kit.count("graphql")), (2, 4))
+
+    def test_a_refused_pasted_key_is_sent_once(self):
+        fc_config.LINEAR_KEY = "lin_bad"
+        with self.assertRaisesRegex(RuntimeError, "^no$"):
+            self.viewer()
+        self.assertEqual(self.kit.count("graphql"), 1)
+
+    def test_a_running_command_stops_at_a_lost_sign_in_and_goes_on_with_the_next(self):
+        self.signed_in(-1)
+        self.kit.refresh_answer = (400, {"error": "invalid_grant"})
+        for _ in range(2):
+            with self.assertRaisesRegex(fc_signlinear.SignInNeeded, "compose workspace connect acme --linear"):
+                self.viewer()
+        auth = fc_auth.read_auth(self.path)
+        self.assertEqual((self.kit.count("refresh"), self.kit.count("graphql"), fc_config.LINEAR_KEY, fc_signlinear.token(auth, "acme")), (1, 0, None, None))
+        self.assertIn("sign in again", fc_config.needs_linear_key("sync"))
+        with mock.patch.object(fc_config, "CONFIG_PATH", self.path.with_name("config.json")):
+            fc_config.CONFIG_PATH.write_text('{"workspace": "acme"}')
+            self.assertFalse(fc_hooks.linear_key_set())  # the guard lets the connector through, as with no key
+        self.kit.live.add("lin_pasted")
+        fc_auth.set_key(self.path, "acme", "linear", "lin_pasted")
+        self.assertEqual(self.viewer(), "Ann Lee")
+        self.signed_in()
+        self.assertEqual(self.viewer(), "Ann Lee")
+
+    def test_disconnect_deletes_before_it_revokes_and_ends_a_key_left_beside(self):
+        old, seen = self.signed_in(), []
+        with fc_auth.change(self.path) as auth:
+            auth["workspaces"]["acme"] = {"linear": "lin_beside"}
+        ask = fc_signin.request
+        with mock.patch.object(fc_signin, "request", side_effect=lambda url, form, seconds: (seen.append((form["token"], seconds, self.record())), ask(url, form=form))[1]):
+            self.assertRegex(self.run_it(fc_signlinear.disconnect), "^Signed workspace acme out of Linear. It uses the default")
+        self.assertEqual(seen, [(old["refresh"], 5, None), (old["access"], 5, None)])
+        self.assertEqual(fc_auth.read_auth(self.path)["workspaces"], {"default": {"linear": "lin_default"}, "acme": {}})
+        self.assertIn("uses the default workspace's, so nothing", self.run_it(fc_signlinear.disconnect))
+
+    def test_a_damaged_file_is_one_sentence(self):
+        for text in ("[]", '{"workspaces": []}', '{"oauth": {"acme": {"linear": "x"}}}', "[" * 200000):
+            for action in ("connect", "disconnect"):
+                with self.subTest(text=text[:40], action=action), self.assertRaisesRegex(SystemExit, "not damaged"):
+                    self.path.write_text(text)
+                    fc_signlinear.command(action, self.path, "acme", True)

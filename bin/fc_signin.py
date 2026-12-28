@@ -157,14 +157,14 @@ def _allowed(url):
     if LOCAL and url.startswith(LOCAL + "/"):
         return True
     parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname:
+    name = (parts.hostname or "").rstrip(".")  # with its last dot an address reads as a name
+    if parts.scheme != "https" or not name or "%" in name:  # urllib unquotes the host later, so what is checked here must hold no quoting
         return False
     proxied = "https" in urllib.request.getproxies() and not urllib.request.proxy_bypass(parts.netloc)
     try:
         # shortcut: the connection looks the name up again, so an answer that changes in between is not seen; connect to the address checked here when that matters
-        found = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST if proxied else 0)
+        found = socket.getaddrinfo(name, parts.port or 443, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST if proxied else 0)
     except socket.gaierror:  # behind a proxy: a name, not an address, and the proxy's to look up, since this Mac may not be able to
-        name = parts.hostname.rstrip(".")
         return proxied and name != "localhost" and not name.endswith(".localhost")
     return bool(found) and all(ipaddress.ip_address(f[4][0]).is_global for f in found)
 

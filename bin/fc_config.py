@@ -81,7 +81,7 @@ COMPACT_DEFAULTS = {"judged": True, "minimum": 40000, "budget": 150000, "ceiling
 COMPACT = dict(COMPACT_DEFAULTS)  # `compact` from the config over COMPACT_DEFAULTS: when a session is compacted at a task boundary
 FLEET_DEFAULTS = {"background": "auto", "foreground": ["orchestrator"]}
 FLEET = dict(FLEET_DEFAULTS)  # `fleet` from the config: which agents run in the background, with no pane drawn (fc_fleet.background)
-LINEAR_KEY = None  # the active workspace's Linear API key, set by apply_config; never printed or passed in argv
+LINEAR_KEY = None  # the active workspace's Linear API key, or its sign-in's access token, set by apply_config; never printed or passed in argv
 LINEAR_SKIP_QA = {}  # `linear_skip_qa` from the config: the Skip QA label and the labels that always take it (fc_labels.skip_qa reads and checks it)
 EVIDENCE_TARGETS = ("linear", "github")
 EVIDENCE = "linear"  # `evidence` from the config: where the `## Evidence` tables are written, Linear issues or the stack's GitHub PRs (the rows always stay in results/evidence.jsonl); a project's verify.json `evidence` beats it (fc_evidence.target)
@@ -351,7 +351,7 @@ def apply_config(move=True, harness=None, report=False):
     if own is not None and not own:  # the workspace's own empty key must not bill default's account
         sys.exit(f"{AUTH_PATH}: workspace {name!r} has an empty openrouter key")
     OPENROUTER_KEY = own if own is not None else held.get("default", {}).get("openrouter")
-    LINEAR_KEY = fc_auth.workspace_key(auth, name, "linear") or None  # the CLI moves Linear states with it (full path only)
+    LINEAR_KEY = fc_signlinear.token(auth, name)  # the CLI moves Linear states with it (full path only)
     models = st.get("models", {})
     crew = models.get("crew") or {}  # an entry is "claude:<id>" or {"model": "claude:<id>", "effort": "high"}
     CREW_MODELS = {k: (v.get("model") if isinstance(v, dict) else v) for k, v in crew.items()}
@@ -449,6 +449,8 @@ def needs_linear_key(what):
     if fc_core.is_scratch(CONFIG_PATH):
         return (f"{what} needs a Linear key, but runs on a scratch config with no workspace and no keys, as every command under "
                 f"`compose timed` does: run compose's own commands directly")
+    if ended := fc_signlinear.ended(AUTH_PATH, WORKSPACE):
+        return f"{what} cannot run: {ended}"
     return f"{what} needs a Linear key for workspace {WORKSPACE!r}: pbpaste | compose workspace key {WORKSPACE} --linear"
 
 # The commands that need the real workspace: they spend its keys, start implementers or teammates, or write its Linear and its
@@ -560,8 +562,7 @@ def cmd_workspace(a):
             sys.exit("default always exists; clear its key in the config's top level instead")
         del spaces[name]
         with fc_auth.change(AUTH_PATH) as auth:
-            for part in ("workspaces", "oauth"):
-                auth.get(part, {}).pop(name, None)
+            _, gone = [auth.get(part, {}).pop(name, None) for part in ("workspaces", "oauth")]
         if cfg.get("workspace") == name:
             cfg["workspace"] = "default"
             print(f"removed the active workspace {name}; now on default")
@@ -569,16 +570,16 @@ def cmd_workspace(a):
         cfg["workspace"] = name
     if action or name:
         write_config(cfg)
+    if action == "remove":
+        fc_signlinear.revoke((gone or {}).get("linear") or {})
     auth = fc_auth.read_auth(AUTH_PATH)
     held = auth.get("workspaces", {})
-    dlin = held.get("default", {}).get("linear")
     current = cfg.get("workspace") or "default"
     for n in ["default", *spaces]:
         entry = held.get(n, {})
         key = entry.get("openrouter")
         state = "…" + key[-4:] if key else "not set" if "openrouter" in entry else "harness auth stores" if n == "default" else "inherits default"
-        lin = "set" if entry.get("linear") else "inherits default" if n != "default" and dlin else "not set"
-        print(f"{'*' if n == current else ' '} {n:16} openrouter key {state}, linear key {lin}")
+        print(f"{'*' if n == current else ' '} {n:16} openrouter key {state}, {fc_signlinear.listed(auth, n)}")
     _, st = settings(cfg)
     for ours, own in (st.get("linear_states") or {}).items() if isinstance(st.get("linear_states"), dict) else ():
         print(f"linear state {ours} is {' or '.join(own) if isinstance(own, list) else own} in {current}")

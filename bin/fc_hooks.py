@@ -1,7 +1,7 @@
 import hashlib, json, os, re, shlex, sys, time
 from datetime import datetime
 from pathlib import Path
-import fc_auth, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
+import fc_auth, fc_core, fc_config, fc_harness, fc_signlinear, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
 
 # ---------- Claude Code hooks: `guard` keeps the planner out of code, `skillcheck` names changed skill files ----------
 
@@ -234,11 +234,11 @@ LINEAR_SAME = {"create_issue": "save_issue", "update_issue": "save_issue", "list
                "update_comment": "save_comment", "list_issue_comments": "list_comments", "get_issue_comments": "list_comments", "create_document": "save_document", "update_document": "save_document"}
 
 def linear_key_set():
-    """Whether the active workspace (its own Linear key, else default's) has a key: the one thing `compose linear` needs. Read from the files,
+    """Whether the active workspace (its own Linear key or sign-in, else default's) has one that works: the one thing `compose linear` needs. Read from the files,
     not through apply_config, which moves keys and exits on a bad config: a hook never stops a tool call for compose's own trouble."""
     try:
         cfg = json.loads(fc_config.CONFIG_PATH.read_text()) if fc_config.CONFIG_PATH.exists() else {}
-        return bool(fc_auth.workspace_key(fc_auth.read_auth(fc_config.AUTH_PATH), cfg.get("workspace") or "default", "linear"))
+        return bool(fc_signlinear.token(fc_auth.read_auth(fc_config.AUTH_PATH), cfg.get("workspace") or "default"))
     except (OSError, ValueError, AttributeError):
         return False
 

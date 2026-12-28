@@ -39,6 +39,7 @@ Type `! pbpaste | compose workspace key <name>` instead.
 Its shape is `{"workspaces": {"default": {"openrouter": ..., "linear": ..., "provider:<name>": ...}, "<name>": {...}}}`.
 A workspace without its own OpenRouter key bills `default`'s, unless it was added with an empty key.
 Jev runs through OpenRouter, so its calls bill to the active workspace's OpenRouter key too; there is no separate TypeSafe key.
+A Linear sign-in is stored beside them, under `"oauth"`, by workspace.
 A `typesafe` entry an older `auth.json` still holds is never read, and you can delete it.
 The first `compose` command after an upgrade moves any key still in `config.json` or `~/.compose/.env` into `auth.json` and prints one line per key.
 Keys reach pi and jev through the environment, and OpenCode through a key file `compose` writes from `auth.json`, never through a command line.
@@ -164,6 +165,20 @@ It lets the CLI keep Linear's states true.
 It moves tasks to In Progress and In Review, rolls up the stories and the feature, and moves the feature to In Review on verify PASS.
 Without the key, `compose doctor` fails and `compose linear` stops with the line that stores one.
 A Linear error never stops a run.
+
+### Signing in to Linear instead of a key
+
+`compose workspace connect <name> --linear` opens Linear's page in the browser, waits up to ten minutes for your answer, and prints the Linear workspace and the person it connected.
+Allow both reading and writing: with reading only, nothing is saved.
+Changes compose makes in Linear then appear as that person.
+compose registers itself with Linear, so there is no application to set up.
+
+- A workspace has a key or a sign-in, never both: each replaces the other, once the new one is saved.
+- compose renews the sign-in by itself, and a running command uses a renewed or a new sign-in at its next call.
+- When the sign-in has ended, because it was withdrawn in Linear for example, compose works as it does without a key and says to sign in again.
+  It never uses the `default` workspace's connection in its place.
+- `compose workspace disconnect <name> --linear` deletes the sign-in here first, then tells Linear, and so does `compose workspace remove <name>`.
+- On a machine with no browser, use a key.
 
 ## Linear state names
 

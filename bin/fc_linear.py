@@ -1,7 +1,7 @@
 import json, re, sys, time
 from pathlib import Path
 from typing import Callable, Optional
-import fc_ac, fc_core, fc_config, fc_labels, fc_layout, fc_linearapi, fc_linearlock, fc_plan, fc_repos, fc_states, fc_tasks
+import fc_ac, fc_core, fc_config, fc_labels, fc_layout, fc_linearapi, fc_linearlock, fc_plan, fc_repos, fc_signlinear, fc_states, fc_tasks
 
 
 # A connection costs its `first` times what it holds, and the API key's hour is 3,000,000 points shared by the whole fleet: 50 relations and 20
@@ -150,7 +150,7 @@ def linear_ready():
         return True
     if not _linear_warned:
         _linear_warned.append(1)
-        fc_core.say(f"linear skipped: workspace {fc_config.WORKSPACE!r} has no Linear key; set it: pbpaste | compose workspace key {fc_config.WORKSPACE} --linear")
+        fc_core.say("linear skipped: " + (fc_signlinear.ended(fc_config.AUTH_PATH, fc_config.WORKSPACE) or f"workspace {fc_config.WORKSPACE!r} has no Linear key; set it: pbpaste | compose workspace key {fc_config.WORKSPACE} --linear"))
     return False
 
 def linear_note(meta, body):

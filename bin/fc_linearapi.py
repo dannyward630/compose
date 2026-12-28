@@ -1,10 +1,10 @@
 """The one way the CLI calls Linear's GraphQL API: every call is paced with every other compose process on the machine (fc_pace),
 learns the hour's budget from Linear's reply headers, and a rate limit one call runs into holds the whole fleet as long as Linear says.
-The key is the active workspace's `linear_api_key`; it goes in a header, never argv or a results file."""
+The key is the active workspace's, pasted or from a browser sign-in (fc_signlinear); it goes in a header, never argv or a results file."""
 import collections, http.client, json, os, re, socket, sys, threading, time, urllib.error, urllib.parse, urllib.request
-import fc_config, fc_core, fc_pace, fc_states
+import fc_auth, fc_config, fc_core, fc_pace, fc_signlinear, fc_states
 
-LINEAR_URL = "https://api.linear.app/graphql"
+LINEAR_URL = fc_signlinear.LINEAR_URL
 
 LINEAR_RETRIES = 5     # waits before a rate-limited call gives up
 LINEAR_MAX_WAIT = 300  # the doubling pause stops growing here
@@ -89,26 +89,43 @@ def _in_transit(e):
         return e.code >= 500
     return isinstance(e, (socket.timeout, TimeoutError, ConnectionError, urllib.error.URLError, http.client.HTTPException))
 
-def _linear_post(query, variables, attempt):
-    req = urllib.request.Request(os.environ.get("LINEAR_URL") or LINEAR_URL, data=json.dumps({"query": query, "variables": variables}).encode(),
-                                 headers={"Content-Type": "application/json", "Authorization": fc_config.LINEAR_KEY})
+def _authorization(refused=None):
+    """The Authorization value of the next call. A pasted key is the one this command began with; a sign-in is read again each time, so a
+    renewed, a new and an ended one count at once. `refused` is the value Linear just turned away."""
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        held = fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, "linear")
+    except (OSError, ValueError):
+        held = None
+    began = fc_signlinear.TOKENS and (fc_config.LINEAR_KEY is None or fc_config.LINEAR_KEY in fc_signlinear.TOKENS)  # this command has been using a sign-in
+    if not began and not (held and held[0] == "link"):
+        return fc_config.LINEAR_KEY
+    try:
+        value = fc_signlinear.header(fc_config.AUTH_PATH, fc_config.WORKSPACE, refused)
+    except fc_signlinear.SignInNeeded:
+        fc_config.LINEAR_KEY = None  # what can go on without Linear does from here
+        raise
+    fc_config.LINEAR_KEY = value.removeprefix("Bearer ")
+    return value
+
+def _linear_post(query, variables, attempt, refused=None):
+    authorization, failed = _authorization(refused), None
+    try:
+        with fc_signlinear.post(authorization, query, variables) as r:
             out, headers = json.load(r), getattr(r, "headers", None)
     except urllib.error.HTTPError as e:
         try:
             out = json.loads(e.read().decode(errors="replace"))
         except ValueError:
             out = None
-        headers = e.headers
+        headers, failed = e.headers, e
         e.close()
-        _learn(headers)
-        if not (isinstance(out, dict) and out.get("errors")):
-            if e.code == 429:
-                raise LinearRateLimited("Linear rate limit (HTTP 429)", _rate_limit_wait(headers, attempt))
-            raise
-    else:
-        _learn(headers)
+    _learn(headers)
+    if refused is None and fc_signlinear.turned_away(failed and failed.code, out) and _authorization(authorization) != authorization:
+        return _linear_post(query, variables, attempt, authorization)  # once more, a write too: what was turned away did not run
+    if failed and not (isinstance(out, dict) and out.get("errors")):
+        if failed.code == 429:
+            raise LinearRateLimited("Linear rate limit (HTTP 429)", _rate_limit_wait(headers, attempt))
+        raise failed
     if out.get("errors"):
         message = "; ".join(x.get("message", "?") for x in out["errors"])[:300]
         if any((x.get("extensions") or {}).get("code") == "RATELIMITED" for x in out["errors"]):
@@ -279,8 +296,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def fetch_upload(url):
     """(bytes, content type) of a Linear upload. The key goes to uploads.linear.app only, as the Authorization header (never in argv,
     a url, or a file); a redirect, which Linear answers with for a signed copy, is followed without it."""
-    key = fc_config.LINEAR_KEY
-    opener, hop, headers = urllib.request.build_opener(_NoRedirect), 0, {"Authorization": key}
+    opener, hop, headers, again = urllib.request.build_opener(_NoRedirect), 0, {"Authorization": _authorization()}, True
     while True:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme != "https" or (hop == 0 and parts.hostname != UPLOAD_HOST):
@@ -294,6 +310,11 @@ def fetch_upload(url):
         except urllib.error.HTTPError as e:
             where = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
             e.close()
+            if e.code == 401 and hop == 0 and again:
+                again, sent = False, headers["Authorization"]
+                headers = {"Authorization": _authorization(sent)}
+                if headers["Authorization"] != sent:
+                    continue
             if not where or hop == UPLOAD_HOPS:
                 raise RuntimeError(f"Linear answered HTTP {e.code} for the upload"
                                    + (": the link has expired or the key of this workspace cannot see it; read the issue again for a fresh link" if e.code in (400, 401, 403, 404) else "")) from None

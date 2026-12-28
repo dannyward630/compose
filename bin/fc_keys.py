@@ -1,12 +1,12 @@
 """Key presence (never values), and saving entered keys."""
 import os
 from pathlib import Path
-import fc_core, fc_auth, fc_config, fc_prompt
+import fc_core, fc_auth, fc_config, fc_prompt, fc_signlinear
 
 
 def key_status(auth, workspace, framelink_env):
-    """{"openrouter": bool, "linear": bool, "figma": bool}: whether a non-empty key is set."""
-    keys = {k: bool(fc_auth.workspace_key(auth, workspace, k)) for k in ("openrouter", "linear")}
+    """{"openrouter": bool, "linear": bool, "figma": bool}: whether a non-empty key is set, or for Linear a sign-in held."""
+    keys = {"openrouter": bool(fc_auth.workspace_key(auth, workspace, "openrouter")), "linear": bool(fc_signlinear.token(auth, workspace))}
     try:
         lines = Path(framelink_env).read_text().splitlines()
     except OSError:

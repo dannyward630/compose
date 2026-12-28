@@ -1,6 +1,6 @@
 ---
-description: List compose workspaces, switch (`personal`), or manage them (`add <name>`, `key <name>`, `remove <name>`)
-argument-hint: "[name | add <name> | key <name> | remove <name>]"
+description: List compose workspaces, switch (`personal`), or manage them (`add <name>`, `key <name>`, `connect <name>`, `disconnect <name>`, `remove <name>`)
+argument-hint: "[name | add <name> | key <name> | connect <name> --linear | disconnect <name> [--linear] | remove <name>]"
 allowed-tools: Bash(compose workspace:*)
 ---
 Run `compose workspace $ARGUMENTS < /dev/null` and show its output as is.
