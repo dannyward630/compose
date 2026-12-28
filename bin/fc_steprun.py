@@ -82,10 +82,11 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
     else:  # interactive with a terminal: the installer keeps the terminal
         subprocess.run(install, shell=True)
     ok, detail = fc_steps.check(row, checkout)
+    again = f"by hand: {hand}" if hand == install else f"try again with {hand}"  # inside setup itself, setup is no other way
     if ok:
         return "done", said if mode == "write" else ""
     if mode == "run" and said:
-        return "failed", f"{fc_steps.plain(said.splitlines()[-1])}; by hand: {hand}"
+        return "failed", f"{fc_steps.plain(said.splitlines()[-1])}; {again}"
     if mode != "write":
-        return "failed", f"by hand: {hand}"
+        return "failed", again
     return "failed", said or detail
