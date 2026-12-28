@@ -1,7 +1,7 @@
 import hashlib, json, os, re, shlex, sys, time
 from datetime import datetime
 from pathlib import Path
-import fc_auth, fc_core, fc_config, fc_harness, fc_signlinear, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
+import fc_auth, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
 
 # ---------- Claude Code hooks: `guard` keeps the planner out of code, `skillcheck` names changed skill files ----------
 
@@ -234,17 +234,17 @@ LINEAR_SAME = {"create_issue": "save_issue", "update_issue": "save_issue", "list
                "update_comment": "save_comment", "list_issue_comments": "list_comments", "get_issue_comments": "list_comments", "create_document": "save_document", "update_document": "save_document"}
 
 def linear_key_set():
-    """Whether the active workspace (its own Linear key or sign-in, else default's) has one that works: the one thing `compose linear` needs. Read from the files,
+    """Whether the active workspace (its own, else default's) has a Linear key or a sign-in, an ended one too: a Linear MCP has an account of its own, which may be another Linear's. Read from the files,
     not through apply_config, which moves keys and exits on a bad config: a hook never stops a tool call for compose's own trouble."""
     try:
         cfg = json.loads(fc_config.CONFIG_PATH.read_text()) if fc_config.CONFIG_PATH.exists() else {}
-        return bool(fc_signlinear.token(fc_auth.read_auth(fc_config.AUTH_PATH), cfg.get("workspace") or "default"))
+        return bool(fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), cfg.get("workspace") or "default", "linear"))
     except (OSError, ValueError, AttributeError):
         return False
 
 def linear_decision(tool, tool_input=None):
     """None to allow, else why not: a tool of a Linear MCP server (the claude.ai connector `mcp__claude_ai_Linear__*`, `mcp__linear__*`, a plugin's) in any
-    session, with or without a role, where the workspace has a Linear key, so `compose linear` can do the work. Without a key, or with
+    session, with or without a role, where the workspace has a Linear key or sign-in (linear_key_set), so the work is `compose linear`'s. Without one, or with
     COMPOSE_ALLOW_LINEAR_MCP set in the session's environment, it stands. The reason names the equivalent command."""
     m = re.fullmatch(r"mcp__(.+?)__(.+)", tool or "")
     if not m or "linear" not in m.group(1).lower() or os.environ.get("COMPOSE_ALLOW_LINEAR_MCP") or not linear_key_set():

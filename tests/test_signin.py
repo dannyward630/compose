@@ -1,7 +1,7 @@
 import hermetic  # first: no test sees the real home
 import http.server, io, os, socket, subprocess, sys, tempfile, threading, time, unittest
 import urllib.parse
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -282,7 +282,7 @@ class Linear(unittest.TestCase):
         self.assertIn("sign in again", fc_config.needs_linear_key("sync"))
         with mock.patch.object(fc_config, "CONFIG_PATH", self.path.with_name("config.json")):
             fc_config.CONFIG_PATH.write_text('{"workspace": "acme"}')
-            self.assertFalse(fc_hooks.linear_key_set())  # the guard lets the connector through, as with no key
+            self.assertTrue(fc_hooks.linear_key_set())  # the guard still holds the connector back: it has an account of its own, maybe of another Linear
         with mock.patch.object(fc_reroute.fc_tasks, "load_tasks", return_value=[{"id": "001", "linear": "X-1"}]), mock.patch.object(fc_reroute.fc_tasks, "linear_cache", return_value={}), \
                 mock.patch.object(fc_reroute.fc_worktree, "stack_order", return_value=["t-001"]), mock.patch.object(fc_reroute.fc_worktree, "task_prefix", return_value="t-"), \
                 mock.patch.object(fc_reroute.fc_ledger, "run_id", return_value="r"), redirect_stdout(io.StringIO()):
@@ -311,7 +311,7 @@ class Linear(unittest.TestCase):
             auth["workspaces"]["default"] = {"linear": "lin_other"}
         self.assertEqual(self.viewer(), "Ann Lee")  # a pasted key stays the one it began with
         self.run_it(fc_signlinear.connect)
-        self.assertEqual((self.viewer(), fc_config.LINEAR_KEY), ("Ann Lee", self.record()["access"]))
+        self.assertEqual(fc_linearapi._authorization(), "lin_default")  # its own workspace's sign-in counts from the next command
 
     def test_a_sign_in_with_no_refresh_token_is_used_to_its_end(self):
         old = self.signed_in(30, refresh=None)
@@ -321,16 +321,12 @@ class Linear(unittest.TestCase):
             fc_signlinear.header(self.path, "acme")
         self.assertEqual((self.kit.count("refresh"), "lost_at" in self.record()), (0, True))
 
-    def test_a_renewal_that_cannot_be_saved_serves_this_process_and_is_saved_later(self):
-        old, said = self.signed_in(-1), io.StringIO()
-        with mock.patch.object(fc_signlinear, "UNSAVED", {}), redirect_stderr(said):
-            with mock.patch.object(fc_auth, "write_auth", side_effect=OSError("disk full")):
-                sent = {fc_signlinear.header(self.path, "acme") for _ in range(2)}
-            self.assertEqual((len(sent), sent <= self.kit.live, self.kit.count("refresh"), self.record()), (1, True, 1, old))
-            self.assertEqual(said.getvalue().count("could not be saved"), 1)
-            self.assertNotIn(sent.pop()[7:], said.getvalue())
-            fc_signlinear.header(self.path, "acme", refused="Bearer " + fc_signlinear.UNSAVED["acme"][1]["access"])
-            self.assertEqual((self.kit.count("refresh"), self.record()["access"] != old["access"]), (2, True))
+    def test_a_renewal_that_cannot_be_saved_asks_for_a_new_sign_in(self):
+        self.signed_in(30)
+        with mock.patch.object(fc_auth, "write_auth", side_effect=OSError("disk full")), self.assertRaises(fc_signlinear.SignInNeeded) as e:
+            fc_signlinear.header(self.path, "acme")
+        self.assertRegex(str(e.exception), "could not be saved.*compose workspace connect acme --linear$")
+        self.assertFalse([a for a in self.kit.live if a.split()[-1] in str(e.exception)])
 
     def test_the_end_of_the_process_waits_for_a_renewal(self):
         """In a process of its own: the caller gives up and ends while Linear is still answering."""

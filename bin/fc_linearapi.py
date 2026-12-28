@@ -91,19 +91,13 @@ def _in_transit(e):
 
 def _authorization(refused=None):
     """The Authorization value of the next call. A sign-in is read again each time, from the workspace that held it when this command
-    began, so a renewed, a new and an ended one count at once and no other workspace's credential takes its place. A pasted key is the one
-    the command began with, until its own workspace signs in. `refused` is the value Linear just turned away."""
+    began, so a renewed, a new and an ended one count at once and no other workspace's credential takes its place. A command that
+    began with a pasted key keeps it to its end. `refused` is the value Linear just turned away."""
     key = fc_config.LINEAR_KEY
     holder = fc_signlinear.TOKENS.get(key)
     if not holder:
-        try:
-            held = fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, "linear")
-        except (OSError, ValueError):
-            held = None
-        if not held or held[0] != "link" or (key and held[1] != fc_config.WORKSPACE):
-            return key
-        holder = held[1]
-    value = fc_signlinear.own_header(fc_config.AUTH_PATH, holder, refused)
+        return key
+    value = fc_signlinear.header(fc_config.AUTH_PATH, holder, refused)
     if value.startswith("Bearer "):  # a key pasted since is used and not kept here: LINEAR_KEY goes on naming the holder
         fc_config.LINEAR_KEY = value[len("Bearer "):]
     return value

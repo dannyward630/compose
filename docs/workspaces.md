@@ -157,8 +157,9 @@ Both can be set at the top level or in one workspace, like `parallel`.
 ## Linear key
 
 A workspace's Linear key (`compose workspace key <name> --linear`) is required: every `compose linear` command and the CLI's own Linear writes use it, and compose uses no Linear MCP.
-The plugin's `compose guard` hook enforces that in every Claude Code session on the machine, the engineering manager's and a plain session in a repo included: with a Linear key set for the active workspace, a call to any Linear MCP tool (the claude.ai connector, `mcp__linear__*`) is denied, and the reason names the `compose linear` command that does the same.
-Without the key the hook allows the tool, so a machine without compose's Linear key keeps its connector.
+The plugin's `compose guard` hook enforces that in every Claude Code session on the machine, the engineering manager's and a plain session in a repo included: with a Linear key or sign-in in the active workspace, a call to any Linear MCP tool (the claude.ai connector, `mcp__linear__*`) is denied, and the reason names the `compose linear` command that does the same.
+Without either the hook allows the tool, so a machine where compose is not connected to Linear keeps its connector.
+A sign-in that has ended still holds the connector back, since the connector has an account of its own, which may be in another Linear.
 Set `COMPOSE_ALLOW_LINEAR_MCP=1` in the environment of a session that must use the connector for something `compose linear` cannot do.
 A session gets a workspace's data from `compose linear` with these verbs: `get`, `list`, `create`, `update`, `comment`, `cancel`, `labels`, `project`, `doc`, and for what the connector also served `whoami`, `users`, `teams`, `states`, `projects`, `attachments`, `download`, `assign` and `delete-comment` ([cli.md](cli.md)).
 It lets the CLI keep Linear's states true.
@@ -172,12 +173,14 @@ A Linear error never stops a run.
 Allow both reading and writing: with reading only, nothing is saved.
 Changes compose makes in Linear then appear as that person.
 compose registers itself with Linear, so there is no application to set up.
+Update every compose on the Mac before you connect the first time: an older one does not know sign-ins, and would use the `default` workspace's key in their place.
 
 - A workspace has a key or a sign-in, never both: each replaces the other, once the new one is saved.
-- compose renews the sign-in by itself, and a running command uses a renewed or a new sign-in at its next call.
+- compose renews the sign-in by itself, and a command that began with a sign-in uses a renewed or a new one at its next call.
+- A command that began with a key keeps that key to its end; a sign-in made meanwhile counts from the next command.
 - When the sign-in ends while a command runs, because it was withdrawn in Linear for example, each Linear step of that command fails and says to sign in again.
   Once you have, the command's next step uses the new sign-in.
-- A command that starts after the sign-in has ended works as it does without a key, and says to sign in again.
+- A command that starts after the sign-in has ended works as it does without a key, and says to sign in again; only the connector stays held back.
 - compose never uses the `default` workspace's connection in place of a sign-in that has ended.
   A command that is running stays with the workspace whose connection it began with, also after `disconnect`; a command started after `disconnect` uses `default`'s.
 - `compose workspace disconnect <name> --linear` deletes the sign-in here first, then tells Linear, and so does `compose workspace remove <name>`.

@@ -7,7 +7,6 @@ MCP = "https://mcp.linear.app/mcp"  # what the sign-in is for; its published met
 LINEAR_URL = "https://api.linear.app/graphql"
 RENEW_SECONDS = 60  # a token with less time left is renewed first
 TOKENS = {}  # every access token this process has read -> the workspace that holds it: what tells one from a pasted key in fc_config.LINEAR_KEY
-UNSAVED = {}  # workspace -> (the access token still in auth.json, the sign-in as renewed here) when the renewal could not be saved
 
 
 class SignInNeeded(RuntimeError):
@@ -57,13 +56,11 @@ def turned_away(status, out):
     errors = out.get("errors") if isinstance(out, dict) else None
     return status == 401 or any(isinstance(e, dict) and (e.get("extensions") or {}).get("code") == "AUTHENTICATION_ERROR" for e in (errors if isinstance(errors, list) else ()))
 
-def _ready(auth, workspace, refused, spare, own):
-    """The Authorization value `auth` holds, or None when the token was refused or has `spare` seconds or less left. SignInNeeded when none
-    is held, or with `own` when only the default workspace holds one."""
-    held = fc_auth.held(auth, workspace, "linear")
-    if not held or own and held[1] != workspace:
-        raise SignInNeeded(f"Workspace {workspace} is not connected to Linear: compose workspace connect {workspace} --linear")
-    how, holder, value = held
+def _ready(auth, holder, refused, spare):
+    """The Authorization value `holder` itself holds in `auth`, or None when the token was refused or has `spare` seconds or less left."""
+    how, found, value = fc_auth.held(auth, holder, "linear") or (None, None, None)
+    if found != holder:  # nothing, or only the default workspace's
+        raise SignInNeeded(f"Workspace {holder} is not connected to Linear: compose workspace connect {holder} --linear")
     if how == "key":
         fc_core.SECRET_VALUES.add(value)
         return value
@@ -86,16 +83,6 @@ def _renew(record):
             record.pop(name, None)
         record["lost_at"] = int(time.time())
 
-def _read(path):
-    return _mended(fc_auth.read_auth(path))
-
-def _mended(auth):
-    """`auth` with the renewals this process could not save, while the token each replaced is still the one stored."""
-    for workspace, (old, record) in UNSAVED.items():
-        if ((auth.get("oauth", {}).get(workspace, {}).get("linear") or {}).get("access")) == old:
-            auth["oauth"][workspace]["linear"] = dict(record)
-    return auth
-
 def _waited_for(work):
     """work() in a thread that the end of the process waits for, so a refresh token is not spent and its successor lost; raises what it raised."""
     failed = []
@@ -110,47 +97,36 @@ def _waited_for(work):
     if failed:
         raise failed[0]
 
-def header(path, workspace, refused=None):
-    """The whole Authorization value for `workspace`'s Linear calls, renewed first when it is about to end or is `refused`, the value Linear
-    just turned away. SignInNeeded when the sign-in has ended; an OSError with one sentence when it could not be renewed now."""
-    return _value(path, workspace, refused, False)
-
-def own_header(path, workspace, refused=None):
-    """header, for what `workspace` itself holds: SignInNeeded instead of the default workspace's."""
-    return _value(path, workspace, refused, True)
-
-def _value(path, workspace, refused, own):
-    auth = _read(path)
-    if value := _ready(auth, workspace, refused, RENEW_SECONDS, own):
+def header(path, holder, refused=None):
+    """The whole Authorization value of the Linear connection that the workspace `holder` itself holds (fc_auth.held names the holder),
+    never another workspace's in its place. A token is renewed first when it is about to end or is `refused`, the value Linear just turned
+    away. SignInNeeded when `holder` holds none, or its sign-in has ended; an OSError with one sentence when it could not be renewed now."""
+    auth = fc_auth.read_auth(path)
+    if value := _ready(auth, holder, refused, RENEW_SECONDS):
         return value
-    left = _ready(auth, workspace, refused, 0, own)
-    now, spent = {}, []  # what the thread below read and changed; (workspace, access token in auth.json, record) once Linear answered
+    left = _ready(auth, holder, refused, 0)
+    now = {}  # what the thread below read and changed, and whether Linear took or ended the refresh token
 
     def renew():
         with fc_auth.change(path) as auth:  # the lock first: who cannot write here must not spend the refresh token
-            stored = {ws: (kinds.get("linear") or {}).get("access") for ws, kinds in auth.get("oauth", {}).items()}
-            now.update(auth=_mended(auth))
-            if not _ready(auth, workspace, refused, RENEW_SECONDS, own):  # else another command renewed it meanwhile
-                _, holder, record = fc_auth.held(auth, workspace, "linear")
+            now.update(auth=auth)
+            if not _ready(auth, holder, refused, RENEW_SECONDS):  # else another command renewed it meanwhile
+                record = auth["oauth"][holder]["linear"]
                 old = record["access"]
                 _renew(record)
-                if record.get("access") != old:
-                    spent.append((holder, stored[holder], record))
+                now.update(answered=record.get("access") != old)
     try:
         _waited_for(renew)
     except OSError as e:
-        if spent:
-            holder, old, record = spent[0]
-            UNSAVED[holder] = (old, record)
-            if record.get("access"):
-                print(f"The renewed Linear sign-in of workspace {holder} could not be saved in {fc_core.tilde(path)}, so it lasts for this command only.", file=sys.stderr)
-        elif left:
+        if now.get("answered"):
+            raise SignInNeeded(f"The renewed Linear sign-in of workspace {holder} could not be saved in {fc_core.tilde(path)}, "
+                               f"so sign in again: compose workspace connect {holder} --linear") from None
+        if left:
             return left
-        elif isinstance(e, fc_auth.Busy):
+        if isinstance(e, fc_auth.Busy):
             raise
-        else:
-            raise OSError(f"The Linear sign-in could not be renewed, because Compose could not write {fc_core.tilde(path)}.") from None
-    if value := _ready(now["auth"], workspace, refused, 0, own):
+        raise OSError(f"The Linear sign-in could not be renewed, because Compose could not write {fc_core.tilde(path)}.") from None
+    if value := _ready(now["auth"], holder, refused, 0):
         return value
     raise ConnectionError("Linear did not answer, so its sign-in could not be renewed. Try again in a minute.")
 

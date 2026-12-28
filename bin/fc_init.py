@@ -137,7 +137,7 @@ def check_key(kind):
         sent = key
         if link:
             try:
-                sent = fc_signlinear.header(fc_config.AUTH_PATH, fc_config.WORKSPACE, refused=refused)
+                sent = fc_signlinear.header(fc_config.AUTH_PATH, link[0], refused=refused)
             except fc_signlinear.SignInNeeded:  # it ended just now
                 return 401, {}, None, "HTTP 401"
             except OSError as e:  # it could not be renewed; the text is one sentence that says why
