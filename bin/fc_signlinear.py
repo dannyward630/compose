@@ -1,12 +1,13 @@
 """Linear by a browser sign-in: signing in and out, the Authorization value every Linear call sends, and the one place that sends a
 GraphQL request to Linear. compose registers itself with Linear's own server (MCP), once for each workspace."""
-import http.client, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import http.client, json, os, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 import fc_auth, fc_core, fc_signin
 
 MCP = "https://mcp.linear.app/mcp"  # what the sign-in is for; its published metadata names every other address
 LINEAR_URL = "https://api.linear.app/graphql"
 RENEW_SECONDS = 60  # a token with less time left is renewed first
-TOKENS = set()  # every access token this process has read: what tells one from a pasted key in fc_config.LINEAR_KEY
+TOKENS = {}  # every access token this process has read -> the workspace that holds it: what tells one from a pasted key in fc_config.LINEAR_KEY
+UNSAVED = {}  # workspace -> (the access token still in auth.json, the sign-in as renewed here) when the renewal could not be saved
 
 
 class SignInNeeded(RuntimeError):
@@ -14,16 +15,16 @@ class SignInNeeded(RuntimeError):
 
 
 # ---------- what is held ----------
-def _know(record):
+def _know(record, workspace):
     """Keep a sign-in's tokens out of all output, before they are used."""
     fc_core.SECRET_VALUES.update(t for t in (record.get("access"), record.get("refresh")) if t)
     if record.get("access"):
-        TOKENS.add(record["access"])
+        TOKENS[record["access"]] = workspace
 
 def token(auth, workspace):
     """The pasted key or the access token `workspace` uses, else None: a sign-in that has ended is none, and never the default workspace's."""
-    for kinds in auth.get("oauth", {}).values():
-        _know(kinds.get("linear") or {})
+    for holder, kinds in auth.get("oauth", {}).items():
+        _know(kinds.get("linear") or {}, holder)
     how, _, value = fc_auth.held(auth, workspace, "linear") or ("key", None, None)
     return value if how == "key" else value.get("access")
 
@@ -46,26 +47,30 @@ def listed(auth, workspace):
 # ---------- calls ----------
 def post(authorization, query, variables, seconds=20):
     """The open reply of one GraphQL request to Linear, raising what urlopen raises: the one place that chooses how Linear's API is reached."""
-    return urllib.request.urlopen(urllib.request.Request(
-        os.environ.get("LINEAR_URL") or LINEAR_URL, data=json.dumps({"query": query, "variables": variables}).encode(),
-        headers={"Content-Type": "application/json", "Authorization": authorization}), timeout=seconds)
+    req = urllib.request.Request(os.environ.get("LINEAR_URL") or LINEAR_URL, data=json.dumps({"query": query, "variables": variables}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    req.add_unredirected_header("Authorization", authorization)  # a redirect gets neither the credential nor the query
+    return urllib.request.urlopen(req, timeout=seconds)
 
 def turned_away(status, out):
     """Whether Linear did not take the credential, by the reply's HTTP status and its parsed body: nothing of the call ran then."""
     errors = out.get("errors") if isinstance(out, dict) else None
     return status == 401 or any(isinstance(e, dict) and (e.get("extensions") or {}).get("code") == "AUTHENTICATION_ERROR" for e in (errors if isinstance(errors, list) else ()))
 
-def _ready(auth, workspace, refused, spare):
-    """The Authorization value `auth` holds, or None when the token was refused or has `spare` seconds or less left. SignInNeeded when none is held."""
+def _ready(auth, workspace, refused, spare, own):
+    """The Authorization value `auth` holds, or None when the token was refused or has `spare` seconds or less left. SignInNeeded when none
+    is held, or with `own` when only the default workspace holds one."""
     held = fc_auth.held(auth, workspace, "linear")
-    if not held:
+    if not held or own and held[1] != workspace:
         raise SignInNeeded(f"Workspace {workspace} is not connected to Linear: compose workspace connect {workspace} --linear")
     how, holder, value = held
     if how == "key":
+        fc_core.SECRET_VALUES.add(value)
         return value
     if not value.get("access"):
         raise SignInNeeded(_again(holder))
-    _know(value)
+    _know(value, holder)
+    spare = spare if value.get("refresh") else 0  # nothing can renew it: it is used to its end
     bearer = "Bearer " + value["access"]
     return bearer if bearer != refused and (value.get("expires_at") is None or value["expires_at"] - time.time() > spare) else None
 
@@ -81,24 +86,71 @@ def _renew(record):
             record.pop(name, None)
         record["lost_at"] = int(time.time())
 
+def _read(path):
+    return _mended(fc_auth.read_auth(path))
+
+def _mended(auth):
+    """`auth` with the renewals this process could not save, while the token each replaced is still the one stored."""
+    for workspace, (old, record) in UNSAVED.items():
+        if ((auth.get("oauth", {}).get(workspace, {}).get("linear") or {}).get("access")) == old:
+            auth["oauth"][workspace]["linear"] = dict(record)
+    return auth
+
+def _waited_for(work):
+    """work() in a thread that the end of the process waits for, so a refresh token is not spent and its successor lost; raises what it raised."""
+    failed = []
+    def run():
+        try:
+            work()
+        except BaseException as e:  # noqa: BLE001  re-raised in the caller
+            failed.append(e)
+    t = threading.Thread(target=run, daemon=False)
+    t.start()
+    t.join()
+    if failed:
+        raise failed[0]
+
 def header(path, workspace, refused=None):
     """The whole Authorization value for `workspace`'s Linear calls, renewed first when it is about to end or is `refused`, the value Linear
     just turned away. SignInNeeded when the sign-in has ended; an OSError with one sentence when it could not be renewed now."""
-    auth = fc_auth.read_auth(path)
-    if value := _ready(auth, workspace, refused, RENEW_SECONDS):
+    return _value(path, workspace, refused, False)
+
+def own_header(path, workspace, refused=None):
+    """header, for what `workspace` itself holds: SignInNeeded instead of the default workspace's."""
+    return _value(path, workspace, refused, True)
+
+def _value(path, workspace, refused, own):
+    auth = _read(path)
+    if value := _ready(auth, workspace, refused, RENEW_SECONDS, own):
         return value
-    left = _ready(auth, workspace, refused, 0)
-    try:
+    left = _ready(auth, workspace, refused, 0, own)
+    now, spent = {}, []  # what the thread below read and changed; (workspace, access token in auth.json, record) once Linear answered
+
+    def renew():
         with fc_auth.change(path) as auth:  # the lock first: who cannot write here must not spend the refresh token
-            if not _ready(auth, workspace, refused, RENEW_SECONDS):  # else another command renewed it meanwhile
-                _renew(fc_auth.held(auth, workspace, "linear")[2])
+            stored = {ws: (kinds.get("linear") or {}).get("access") for ws, kinds in auth.get("oauth", {}).items()}
+            now.update(auth=_mended(auth))
+            if not _ready(auth, workspace, refused, RENEW_SECONDS, own):  # else another command renewed it meanwhile
+                _, holder, record = fc_auth.held(auth, workspace, "linear")
+                old = record["access"]
+                _renew(record)
+                if record.get("access") != old:
+                    spent.append((holder, stored[holder], record))
+    try:
+        _waited_for(renew)
     except OSError as e:
-        if left:
+        if spent:
+            holder, old, record = spent[0]
+            UNSAVED[holder] = (old, record)
+            if record.get("access"):
+                print(f"The renewed Linear sign-in of workspace {holder} could not be saved in {fc_core.tilde(path)}, so it lasts for this command only.", file=sys.stderr)
+        elif left:
             return left
-        if isinstance(e, fc_auth.Busy):
+        elif isinstance(e, fc_auth.Busy):
             raise
-        raise OSError(f"The Linear sign-in could not be renewed, because Compose could not write {fc_core.tilde(path)}.") from None
-    if value := _ready(auth, workspace, refused, 0):
+        else:
+            raise OSError(f"The Linear sign-in could not be renewed, because Compose could not write {fc_core.tilde(path)}.") from None
+    if value := _ready(now["auth"], workspace, refused, 0, own):
         return value
     raise ConnectionError("Linear did not answer, so its sign-in could not be renewed. Try again in a minute.")
 
@@ -117,7 +169,7 @@ def _trouble(status, word=""):
     """NotConnected for a reply that does not carry the sign-in on."""
     if status is None or status == 429 or status >= 500:
         return fc_signin.NotConnected("Linear did not answer, so nothing was changed. Try again in a minute.")
-    return fc_signin.NotConnected(f"Linear answered the sign-in in a way Compose cannot use (HTTP {status}{', ' + word if word else ''}), so nothing was changed.")
+    return fc_signin.NotConnected(f"Linear gave an answer Compose cannot use{'' if status < 300 else f' (error {status}' + (f', {word})' if word else ')')}, so nothing was changed. A pasted key works.")
 
 def _https(url):
     return isinstance(url, str) and (url.startswith("https://") or bool(fc_signin.LOCAL) and url.startswith(fc_signin.LOCAL + "/"))
@@ -144,7 +196,7 @@ def _register(meta, redirect_uri):
         raise _trouble(status, fc_signin.error_word(out.get("error")))
     return out["client_id"]
 
-def _person(authorization, workspace):
+def _person(authorization):
     """(name, Linear workspace) of who signed in, as Linear's ordinary API answers it. NotConnected when it does not take the sign-in."""
     try:
         try:
@@ -160,8 +212,7 @@ def _person(authorization, workspace):
     except (ValueError, RecursionError):
         out = None
     if turned_away(status, out):
-        raise fc_signin.NotConnected("Linear signed you in, but its ordinary service did not take the sign-in, so nothing was changed. "
-                                     f"A pasted key works: pbpaste | compose workspace key {workspace} --linear")
+        raise fc_signin.NotConnected("Linear signed you in, but its ordinary service did not take the sign-in, so nothing was changed. A pasted key works.")
     try:
         viewer = out["data"]["viewer"]
         return fc_signin.plain(viewer["name"]), fc_signin.plain(viewer["organization"]["name"])
@@ -173,6 +224,11 @@ def connect(path, workspace):
     meta = _discover()
     kept = fc_auth.read_auth(path).get("oauth", {}).get(workspace, {}).get("linear") or {}
     client = []
+    if not kept.get("access"):  # Linear may have forgotten a registration no sign-in uses: it is tried once more, and kept only with a finished sign-in
+        with fc_auth.change(path) as auth:
+            record = auth.get("oauth", {}).get(workspace, {}).get("linear") or {}
+            for name in ("client_id", "redirect_uri") if not record.get("access") else ():
+                record.pop(name, None)
 
     def address(redirect_uri, state, challenge):
         same = kept.get("client_id") and (kept.get("redirect_uri"), kept.get("token_endpoint")) == (redirect_uri, meta["token_endpoint"])
@@ -192,11 +248,11 @@ def connect(path, workspace):
             raise _trouble(status, fc_signin.error_word(out.get("error")))
         record = {"client_id": client[0], "redirect_uri": redirect_uri, "token_endpoint": meta["token_endpoint"],
                   **({"revocation_endpoint": meta["revocation_endpoint"]} if _https(meta.get("revocation_endpoint")) else {}), **tokens}
-        _know(record)
+        _know(record, workspace)
         try:
             if out.get("scope") is not None and "write" not in re.findall(r"[\w:]+", str(out["scope"])):
                 raise fc_signin.NotConnected("Linear allowed Compose to read only, and it must write too, so nothing was changed. Sign in again and allow both.")
-            who = _person("Bearer " + record["access"], workspace)
+            who = _person("Bearer " + record["access"])
             with fc_auth.change(path) as auth:
                 auth.get("workspaces", {}).get(workspace, {}).pop("linear", None)
                 auth.setdefault("oauth", {}).setdefault(workspace, {})["linear"] = record

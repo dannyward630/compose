@@ -271,7 +271,7 @@ def summary(r, dry_run=False):
 def _reconciled(repo, dry_run=False):
     try:
         return reconcile(repo, dry_run)
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
         sys.exit(f"delivery reconcile: {e}; run it again: it only writes what is still out of step")
 
 def verb_reconcile(a):
@@ -309,7 +309,7 @@ def _write_tracks(a, text, product):
     write_doc(doc, build)
     try:
         return reconcile(a.repo)
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
         sys.exit(f"delivery tracks: tracks and waves are written to {doc['url']}, but the reconcile after them failed: {e}; "
                  "run `compose delivery reconcile` (the factory does it on its next turn) to refresh Start today and Linear's blocks")
 

@@ -6,7 +6,7 @@ fc_linear_cmd's own verbs never call back up into it."""
 import argparse, json, re, subprocess, sys
 from pathlib import Path
 
-import fc_config, fc_core, fc_linear, fc_linear_cmd, fc_linearws, fc_repos, fc_tasks
+import fc_config, fc_core, fc_linear, fc_linear_cmd, fc_linearapi, fc_linearws, fc_repos, fc_tasks
 
 CONTENT = "query($id: String!) { project(id: $id) { content } }"
 PROJECT_UPDATE = "mutation($id: String!, $in: ProjectUpdateInput!) { projectUpdate(id: $id, input: $in) { success } }"
@@ -148,7 +148,7 @@ def ensure(repo):
 def unread(repo):
     """Why the project's list cannot be read from this repo, None when it can: it takes a Linear key and a Linear project in the repo's link."""
     if not fc_config.LINEAR_KEY:
-        return "no Linear key"
+        return fc_linearapi.no_key()
     return None if fc_core.read_link(repo).get("project") else "no Linear project linked"
 
 def found(own, listed):

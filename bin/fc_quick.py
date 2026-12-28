@@ -2,13 +2,13 @@
 import json, re, sys
 from pathlib import Path
 
-import fc_config, fc_core, fc_linear, fc_linearlock, fc_policy, fc_route, fc_tasks
+import fc_config, fc_core, fc_linear, fc_linearapi, fc_linearlock, fc_policy, fc_route, fc_tasks
 
 
 def cmd_quick(a):
     """Pin `route: check-only` on each task `a.ids` names that is not dispatched, protected, or under a policy, then route them."""
     if not fc_config.LINEAR_KEY:
-        sys.exit("quick: no Linear key for this workspace, so no pin was written")
+        sys.exit(f"quick: {fc_linearapi.no_key()} for this workspace, so no pin was written")
     proj = fc_core.project_dir(a)
     repo = Path(a.repo).resolve()
     cache = fc_tasks.linear_cache(proj)

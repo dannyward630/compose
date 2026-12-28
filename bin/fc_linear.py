@@ -510,7 +510,7 @@ def cmd_ready(a):
         fc_core.atomic_write(proj / "results" / "ready.json", json.dumps(items, indent=2))
         print(ready_line(items))
         linear_plan(feature)
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
         sys.exit(f"ready: {e}")
 
 def refresh_ready(proj, feature=None):
@@ -569,7 +569,7 @@ def refresh_tasks(proj, say_stale=True):
         return
     if not fc_config.LINEAR_KEY:
         if stored.exists() and say_stale:
-            fc_core.say(f"no Linear key: run uses the tasks synced at {fc_tasks.linear_cache(proj).get('synced_at')}")
+            fc_core.say(f"{fc_linearapi.no_key()}: run uses the tasks synced at {fc_tasks.linear_cache(proj).get('synced_at')}")
         return
     old = {t["id"]: t["body"] for t in fc_tasks.load_tasks(proj)} if stored.exists() else {}
     for t in fc_tasks.sync_tasks(proj, linear_sync_payload(proj), repo=fc_repos.repo_name(proj), several=fc_repos.listed_count(proj) > 1):

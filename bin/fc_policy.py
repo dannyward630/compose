@@ -3,7 +3,7 @@ project, one `## ` section per policy with a plain-language statement, an option
 
 import fnmatch, os
 
-import fc_config, fc_core, fc_linear, fc_linear_cmd
+import fc_config, fc_core, fc_linear, fc_linear_cmd, fc_linearapi
 
 POLICY_DOC = "Verification policies"
 
@@ -54,7 +54,7 @@ def fix_hint(repo, error):
 def read_policies(repo):
     """(policies, note) read from the repo's Linear project; raises RuntimeError when the document cannot be read."""
     if not fc_config.LINEAR_KEY:
-        return [], "policies unavailable: no Linear key"
+        return [], f"policies unavailable: {fc_linearapi.no_key()}"
     if skipped():
         return [], "policies skipped: COMPOSE_NO_POLICIES is set"
     for _ in range(2):

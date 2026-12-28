@@ -4,7 +4,7 @@ import hashlib, json, re, subprocess, sys, time
 from collections import Counter
 from pathlib import Path
 
-import fc_core, fc_claude, fc_config, fc_linear, fc_linear_cmd, fc_plan, fc_tasks
+import fc_core, fc_claude, fc_config, fc_linear, fc_linear_cmd, fc_linearapi, fc_plan, fc_tasks
 
 PRD_TITLE = "PRD"
 PRD_ID = "PRD"  # what `compose factory plan` and night prep call it
@@ -68,7 +68,7 @@ def _pick(docs):
 def find_prd(repo):
     """The PRD's {id, title, url}, or None when the project has none. Raises when it cannot look (no Linear key or link, Linear down)."""
     if not fc_config.LINEAR_KEY:
-        raise RuntimeError("no LINEAR_API_KEY: the PRD cannot be looked up")
+        raise RuntimeError(f"{fc_linearapi.no_key()}: the PRD cannot be looked up")
     return _pick(_docs(fc_linear_cmd.linear_project(repo)))
 
 def read_prd(repo):

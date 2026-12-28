@@ -1,7 +1,7 @@
 """~/.compose/auth.json, the one secured store for every key: {"workspaces": {"default": {"openrouter": ..., "linear": ...},
 "<name>": {...}}}, every value there a text. A browser sign-in is under "oauth", by workspace and kind. File mode 600 in a
 700 directory, every write under one lock (change). Paths are passed in; this module never imports fc_config."""
-import contextlib, copy, fcntl, json, os, sys, time
+import contextlib, copy, fcntl, json, os, sys, threading, time
 from pathlib import Path
 import fc_core
 
@@ -38,7 +38,7 @@ def change(path):
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if time.monotonic() >= until:
+                if time.monotonic() >= until or not threading.main_thread().is_alive():  # a process that is ending waits for no lock
                     raise Busy("Another compose command is still changing the saved keys. Try again in a minute.") from None
                 time.sleep(0.05)
         data = read_auth(path)

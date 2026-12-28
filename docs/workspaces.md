@@ -175,8 +175,11 @@ compose registers itself with Linear, so there is no application to set up.
 
 - A workspace has a key or a sign-in, never both: each replaces the other, once the new one is saved.
 - compose renews the sign-in by itself, and a running command uses a renewed or a new sign-in at its next call.
-- When the sign-in has ended, because it was withdrawn in Linear for example, compose works as it does without a key and says to sign in again.
-  It never uses the `default` workspace's connection in its place.
+- When the sign-in ends while a command runs, because it was withdrawn in Linear for example, each Linear step of that command fails and says to sign in again.
+  Once you have, the command's next step uses the new sign-in.
+- A command that starts after the sign-in has ended works as it does without a key, and says to sign in again.
+- compose never uses the `default` workspace's connection in place of a sign-in that has ended.
+  A command that is running stays with the workspace whose connection it began with, also after `disconnect`; a command started after `disconnect` uses `default`'s.
 - `compose workspace disconnect <name> --linear` deletes the sign-in here first, then tells Linear, and so does `compose workspace remove <name>`.
 - On a machine with no browser, use a key.
 
