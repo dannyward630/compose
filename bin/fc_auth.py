@@ -1,7 +1,7 @@
 """~/.compose/auth.json, the one secured store for every key: {"workspaces": {"default": {"openrouter": ..., "linear": ...},
 "<name>": {...}}}, every value there a text. A browser sign-in is under "oauth", by workspace and kind. File mode 600 in a
 700 directory, every write under one lock (change). Paths are passed in; this module never imports fc_config."""
-import contextlib, copy, fcntl, json, os, sys, threading, time
+import contextlib, copy, fcntl, hashlib, json, os, sys, threading, time
 from pathlib import Path
 import fc_core
 
@@ -80,6 +80,18 @@ def put_key(auth, workspace, kind, value):
     """Put one key into auth, in place of the workspace's sign-in of that kind."""
     auth.setdefault("workspaces", {}).setdefault(workspace, {})[kind] = value
     auth.get("oauth", {}).get(workspace, {}).pop(kind, None)
+
+def mark_browser(auth, workspace, kind):
+    """Note that the key of kind `workspace` holds came from a browser sign-in: by its hash, so that it is never said of another key,
+    whichever compose stored that one. The note is beside the keys, since every reader takes each value under "workspaces" for a key."""
+    key = auth["workspaces"][workspace][kind]
+    auth.setdefault("oauth", {}).setdefault(workspace, {})[kind] = {"key_sha256": hashlib.sha256(key.encode()).hexdigest()}
+
+def browser_key(auth, workspace, kind):
+    """The workspace that holds the key of kind `workspace` uses, when that very key came from a browser sign-in (mark_browser), else None."""
+    how, holder, key = held(auth, workspace, kind) or (None, None, None)
+    note = (auth.get("oauth", {}).get(holder, {}).get(kind) or {}).get("key_sha256") if how == "key" else None
+    return holder if note and note == hashlib.sha256(key.encode()).hexdigest() else None
 
 def set_key(path, workspace, kind, value):
     """Store one key in the auth.json at path in place of the workspace's sign-in of that kind, keeping every other entry."""

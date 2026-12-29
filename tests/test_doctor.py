@@ -592,6 +592,19 @@ class Json(unittest.TestCase):
             with self.subTest(spaces=spaces), mock.patch.object(fc.fc_config, "AUTH_PATH", path):
                 self.assertEqual(fc.fc_ready.account("openrouter", "ok", {"data": {}}), shown(kind, ws))
 
+    def test_json_says_which_openrouter_key_came_from_a_browser_sign_in(self):
+        path = self.home / "auth.json"
+        for what, holder, pasted, kind in (("its own", "work", None, "link"), ("inherited", "default", None, "link"), ("another pasted over it", "work", "sk-new", "key")):
+            auth = {"workspaces": {holder: {"openrouter": "or-key"}}}
+            fc_auth.mark_browser(auth, holder, "openrouter")
+            auth["workspaces"][holder]["openrouter"] = pasted or "or-key"
+            fc_auth.write_auth(path, auth)
+            with self.subTest(what), mock.patch.object(fc.fc_config, "AUTH_PATH", path), mock.patch.object(fc_steps, "STEPS", ()), self.serve(openrouter=401, linear=Answer({})):
+                out = fc.fc_ready.report()
+                self.assertEqual((out["keys"]["openrouter"], out["accounts"]["openrouter"]), ("rejected", {
+                    "kind": kind, "signed_in": kind == "link", "needs_sign_in": False, "lost_at": None, "workspace": holder, "as": None, "org": None, "can_sign_in": True}))
+                self.assertIn("sign in again: compose workspace connect " + holder if kind == "link" else "| compose workspace key work", fc.fc_init.key_problems()[0][0])
+
     def test_a_reply_cut_off_or_of_another_shape_is_unchecked(self):
         for reply in (http.client.IncompleteRead(b"{"), Answer({"data": [1]}), Answer({"data": {"limit_remaining": "0"}})):
             with self.serve(openrouter=reply, linear=Answer([])):

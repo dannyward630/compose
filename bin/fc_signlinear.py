@@ -1,7 +1,7 @@
 """Linear by a browser sign-in: signing in and out, the Authorization value every Linear call sends, and the one place that sends a
 GraphQL request to Linear. compose registers itself with Linear's own server (MCP), once for each workspace."""
 import http.client, json, os, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
-import fc_auth, fc_core, fc_signin
+import fc_auth, fc_core, fc_signin, fc_signopenrouter
 
 MCP = "https://mcp.linear.app/mcp"  # what the sign-in is for; its published metadata names every other address
 LINEAR_URL = "https://api.linear.app/graphql"
@@ -267,8 +267,6 @@ def command(action, path, workspace, linear, provider=None):
     """`compose workspace connect|disconnect`. What went wrong is one plain sentence on stderr, with exit 1."""
     if provider:
         sys.exit("A provider's key is only set or replaced: pbpaste | compose workspace key <name> --provider <provider>")
-    if action == "connect" and not linear:
-        sys.exit(f"OpenRouter takes a key: copy it at openrouter.ai/keys, then run: pbpaste | compose workspace key {workspace}")
     try:
         with fc_auth.change(path) as auth:  # a file that cannot be read or written is found now, not after the person approved in the browser
             if not _whole(auth):
@@ -276,7 +274,7 @@ def command(action, path, workspace, linear, provider=None):
         if linear:
             (connect if action == "connect" else disconnect)(path, workspace)
         else:
-            fc_signin.remove_key(path, workspace, "openrouter", "OpenRouter")
+            (fc_signopenrouter.connect if action == "connect" else fc_signopenrouter.disconnect)(path, workspace)
     except (fc_signin.NotConnected, fc_auth.Busy) as e:
         sys.exit(str(e))
     except (OSError, ValueError, RecursionError):

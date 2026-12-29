@@ -1,7 +1,7 @@
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import json, os, re, sys
 from pathlib import Path
-import fc_accessfile, fc_auth, fc_core, fc_harness, fc_signin, fc_signlinear
+import fc_accessfile, fc_auth, fc_core, fc_harness, fc_signin, fc_signlinear, fc_signopenrouter
 
 
 # ---------- global config and workspaces ----------
@@ -568,6 +568,7 @@ def cmd_workspace(a):
                 fc_signin.drop_copies(AUTH_PATH, auth.get("workspaces", {}).get(name, {}))
             except fc_signin.NotConnected as e:  # leaves the block, so nothing is written
                 sys.exit(str(e))
+            signed_in = fc_auth.browser_key(auth, name, "openrouter") == name
             _, gone = [auth.get(part, {}).pop(name, None) for part in ("workspaces", "oauth")]
         if cfg.get("workspace") == name:
             cfg["workspace"] = "default"
@@ -578,14 +579,12 @@ def cmd_workspace(a):
         write_config(cfg)
     if action == "remove":
         fc_signlinear.revoke((gone or {}).get("linear") or {})
+        if signed_in:
+            print(fc_signopenrouter.left_there(name))
     auth = fc_auth.read_auth(AUTH_PATH)
-    held = auth.get("workspaces", {})
     current = cfg.get("workspace") or "default"
     for n in ["default", *spaces]:
-        entry = held.get(n, {})
-        key = entry.get("openrouter")
-        state = "…" + key[-4:] if key else "not set" if "openrouter" in entry else "harness auth stores" if n == "default" else "inherits default"
-        print(f"{'*' if n == current else ' '} {n:16} openrouter key {state}, {fc_signlinear.listed(auth, n)}")
+        print(f"{'*' if n == current else ' '} {n:16} {fc_signopenrouter.listed(auth, n)}, {fc_signlinear.listed(auth, n)}")
     _, st = settings(cfg)
     for ours, own in (st.get("linear_states") or {}).items() if isinstance(st.get("linear_states"), dict) else ():
         print(f"linear state {ours} is {' or '.join(own) if isinstance(own, list) else own} in {current}")

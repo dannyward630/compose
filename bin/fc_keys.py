@@ -34,7 +34,9 @@ def skipped_line(kind, workspace):
     later = f"pbpaste | compose workspace key {workspace}"
     if kind == "openrouter":
         return (f"No OpenRouter key: without it run and verify have no model, and Jev cannot check your code. Add one later:\n"
-                f"  {later}")
+                f"  {later}\n"
+                f"or sign in to OpenRouter in the browser:\n"
+                f"  compose workspace connect {workspace}")
     if kind == "linear":
         return (f"No Linear key: without it compose linear, sync, and the CLI's Linear moves cannot run. Add one later:\n"
                 f"  {later} --linear")
@@ -48,13 +50,14 @@ KEYS = (("openrouter", "OpenRouter key", "required", "openrouter.ai/keys"),
 
 def ask_keys(workspace, framelink_env, designer, dry=False):
     """Ask for each key with hidden input after the steps; returns the kinds saved, in order."""
-    set_ = key_status(fc_auth.read_auth(fc_config.AUTH_PATH), workspace, framelink_env)
+    auth = fc_auth.read_auth(fc_config.AUTH_PATH)
+    set_ = key_status(auth, workspace, framelink_env)
     fc_prompt.note(f"Keys for workspace {workspace}", [])
     saved = []
     for kind, label, mark, hint in KEYS:
         if kind == "figma" and not designer:
             continue
-        print(f"│  {label} ({mark}), from {hint} [{'set' if set_[kind] else 'not set'}]")
+        print(f"│  {label} ({mark}), from {hint} [{'signed in' if fc_auth.browser_key(auth, workspace, kind) else 'set' if set_[kind] else 'not set'}]")
         while True:
             value = fc_prompt.password(f"{label} (Enter keeps it)" if set_[kind] else f"{label} (Enter skips)")
             if value:

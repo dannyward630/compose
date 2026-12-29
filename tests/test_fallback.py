@@ -666,8 +666,9 @@ class Workspaces(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, said):
                     ws("connect", "personal", linear=True)
             connect.reset_mock()
-            with self.assertRaisesRegex(SystemExit, "OpenRouter takes a key.*workspace key personal$"):
+            with mock.patch.object(signin.fc_signopenrouter, "connect") as openrouter:
                 ws("connect", "personal")
+            openrouter.assert_called_once_with(self.auth, "personal")
             self.auth.write_text("{damaged")
             with self.assertRaisesRegex(SystemExit, "not damaged"):
                 ws("connect", "personal", linear=True)
@@ -680,6 +681,11 @@ class Workspaces(unittest.TestCase):
         ws("remove", "personal")
         self.assertEqual(json.loads(self.auth.read_text())["oauth"], {"work": {}})
         fc_auth = fc.fc_config.fc_auth
+        with fc_auth.change(self.auth) as auth:
+            fc_auth.mark_browser(auth, "client-x", "openrouter")
+        self.assertIn("client-x         openrouter signed in, key …c1c1, linear key not set", ws())
+        self.assertIn('Its key "Compose (client-x)" still exists at OpenRouter', ws("remove", "client-x"))
+        self.assertNotIn("client-x", self.auth.read_text())
         with mock.patch.object(fc_auth, "change", side_effect=fc_auth.Busy("Busy.")):
             for args in (("add", "y"), ("key", "work"), ("remove", "work"), ("disconnect", "work")):
                 with self.subTest(args=args), self.assertRaisesRegex(SystemExit, "^Busy.$"):

@@ -1,7 +1,7 @@
 """Signing in to a service in the person's browser: the page is opened, its answer comes back to a listener on this Mac (PKCE, state),
 and the caller's `finish` exchanges and stores it. Nothing of a request or a reply is logged or put in an error, beyond an HTTP
 status and an `error` word."""
-import base64, hashlib, html, http.client, http.server, ipaddress, json, re, secrets, socket, subprocess, threading
+import base64, contextlib, hashlib, html, http.client, http.server, ipaddress, json, re, secrets, signal, socket, subprocess, threading
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 import fc_auth, fc_core
@@ -33,8 +33,8 @@ def drop_copies(path, own):
         raise NotConnected(f"Compose could not read or delete {fc_core.tilde(copy)}, its copy of a key, so no saved key was changed. Check that the file is yours.") from None
 
 def remove_key(path, workspace, kind, service):
-    """Remove the pasted key `workspace` itself holds from the auth.json at `path`, and print one line. NotConnected, with nothing
-    changed, when it holds none."""
+    """Remove the key `workspace` itself holds from the auth.json at `path`, and print one line; whether that key came from a browser
+    sign-in. NotConnected, with nothing changed, when it holds none."""
     with fc_auth.change(path) as auth:
         own = auth.get("workspaces", {}).get(workspace, {})
         if not own.get(kind):
@@ -42,9 +42,12 @@ def remove_key(path, workspace, kind, service):
                 raise NotConnected(f"Workspace {workspace} has no {service} key of its own and uses the default workspace's, so nothing was changed.")
             raise NotConnected(f"Workspace {workspace} has no {service} key, so nothing was changed.")
         drop_copies(path, {kind: own[kind]})
+        made = fc_auth.browser_key(auth, workspace, kind) == workspace
         del own[kind]
+        auth.get("oauth", {}).get(workspace, {}).pop(kind, None)
         left = fc_auth.held(auth, workspace, kind)
     print(f"Removed the {service} key of workspace {workspace}." + (f" It uses the default workspace's {service} connection from now on." if left and left[1] != workspace else ""))
+    return made
 
 def plain(text):
     """A name from a reply as it may be printed: no control or invisible characters, 80 characters at most."""
@@ -66,10 +69,49 @@ def open_page(url):
         raise NotConnected("The browser could not be opened, so nothing was changed.") from None
 
 
+class Stop:
+    """Ctrl-C, a SIGTERM (the app's Cancel) or a SIGHUP while somebody signs in. The first one ends it with an exception, so that what was not
+    stored is cleaned up on the way out, and later ones change nothing. While `held` one only waits: it counts at the next `with`, or never when
+    the sign-in was stored by then. `with` lets one in for its block, and holds again before the block's end is acted on."""
+    SIGNALS = signal.SIGINT, signal.SIGTERM, signal.SIGHUP
+
+    def __init__(self):
+        self.held, self.came = False, None
+
+    def __call__(self, sig, frame=None):
+        if self.held:
+            self.came = self.came or sig
+            return
+        self.held = True
+        raise KeyboardInterrupt if sig == signal.SIGINT else SystemExit(128 + sig)
+
+    def __enter__(self):
+        self.held = False
+        if self.came:
+            self(self.came)
+
+    def __exit__(self, *raised):
+        self.held = True
+
+@contextlib.contextmanager
+def stoppable():
+    """A Stop that gets the signals while the block runs."""
+    stop, before = Stop(), {s: signal.getsignal(s) for s in Stop.SIGNALS}
+    try:
+        for s in before:
+            signal.signal(s, stop)
+        yield stop
+    finally:
+        for s, handler in before.items():
+            signal.signal(s, handler)
+
+
 # ---------- the listener ----------
 class _Turn:
-    """One sign-in: what the browser's answer and the waiting command tell each other."""
-    def __init__(self, state):
+    """One sign-in: what the browser's answer and the waiting command tell each other. `secret` is the part of the return address only this
+    sign-in knows, for a service whose no comes back without the state; "" when the state alone tells an answer."""
+    def __init__(self, state, secret=""):
+        self.path, self.secret = "/callback" + (f"/{secret}" if secret else ""), secret
         self.state, self.query, self.saved, self.why, self.lock = state, None, False, None, threading.Lock()
         self.came, self.ended, self.answered = threading.Event(), threading.Event(), threading.Event()
 
@@ -77,7 +119,8 @@ class _Turn:
         """Whether `query` is the answer waited for; only the first one is."""
         state = query.get("state")
         mine = state is not None and secrets.compare_digest(state.encode(), self.state.encode())
-        if not (mine and (query.get("code") or query.get("error"))):
+        no = bool(self.secret) and state is None and not query.get("code")  # only who knows the address gets here (do_GET), and it can only end the sign-in
+        if not (no or mine and (query.get("code") or query.get("error"))):
             return False
         with self.lock:
             if self.query is not None:
@@ -110,7 +153,7 @@ class _Page(http.server.BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if self.headers.get("Host", "").partition(":")[0].lower() not in ("127.0.0.1", "localhost"):  # another site's name pointed at this Mac
             return self.send_error(403)
-        if path != "/callback":
+        if not secrets.compare_digest(path.encode(), turn.path.encode()):
             return self.send_error(404)
         if not turn.take(dict(urllib.parse.parse_qsl(query, keep_blank_values=True))):
             return self.send_error(400)
@@ -140,21 +183,22 @@ def _listen(turn):
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
     return server
 
-def sign_in(service, address, finish, seconds=600):
+def sign_in(service, address, finish, seconds=600, stateless_no=False):
     """What `finish(code, verifier, redirect_uri, query)` returns, called here once the person said yes at the page that
     `address(redirect_uri, state, challenge)` names. `finish` exchanges and stores; the browser's page waits for it and says how it
-    went. `query` is the whole answer, as a dict. NotConnected when it was not allowed or not answered in time."""
+    went. `query` is the whole answer, as a dict. `stateless_no`: the service sends no state back with a no, so the return address holds a
+    secret of its own, by which a no is told from a stray request. NotConnected when it was not allowed or not answered in time."""
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    turn = _Turn(state)
+    turn = _Turn(state, secrets.token_urlsafe(32) if stateless_no else "")
     server = _listen(turn)
     try:
-        redirect_uri = f"http://127.0.0.1:{server.server_address[1]}/callback"
+        redirect_uri = f"http://127.0.0.1:{server.server_address[1]}{turn.path}"
         open_page(address(redirect_uri, state, challenge))
         if not turn.came.wait(seconds):
             raise NotConnected(f"Nobody finished the sign-in to {service} in time, so nothing was changed.")
-        if turn.query.get("error"):
-            word = error_word(turn.query["error"])
+        if turn.query.get("error") or not turn.query.get("code"):
+            word = error_word(turn.query.get("error"))
             raise NotConnected(f"The sign-in to {service} was not allowed{f' ({word})' if word not in ('', 'access_denied') else ''}, so nothing was changed.")
         out = finish(turn.query["code"], verifier, redirect_uri, turn.query)
         turn.saved = True

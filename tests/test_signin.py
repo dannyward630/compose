@@ -1,14 +1,14 @@
 import hermetic  # first: no test sees the real home
-import http.server, io, os, socket, subprocess, sys, tempfile, threading, time, unittest
+import http.server, io, os, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 import urllib.parse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_auth, fc_config, fc_core, fc_hooks, fc_linear, fc_linearapi, fc_reroute, fc_signin, fc_signlinear
+import fc_auth, fc_config, fc_core, fc_hooks, fc_linear, fc_linearapi, fc_reroute, fc_signin, fc_signlinear, fc_signopenrouter
 import oauth_kit
 
 
@@ -170,6 +170,118 @@ class Request(unittest.TestCase):
         self.assertEqual(fc_signin.request(kit.url + "/graphql", body={}, seconds=0.4), (None, {}))
         kit.close()
         self.assertEqual(fc_signin.request(meta), (None, {}))
+
+
+class OpenRouter(unittest.TestCase):
+    """fc_signopenrouter against the stand-in, through the command."""
+    def setUp(self):
+        self.kit, self.browser = oauth_kit.use(self, fc_signin, service=oauth_kit.OpenRouter)
+        self.path = Path(tempfile.mkdtemp()) / "auth.json"
+        for name, at in (("PAGE", "/authorize"), ("EXCHANGE", "/api/v1/auth/keys")):
+            p = mock.patch.object(fc_signopenrouter, name, self.kit.url + at); p.start(); self.addCleanup(p.stop)
+
+    def run_it(self, action="connect", ws="acme"):
+        """(exit code, what was printed) of the command; never a key."""
+        code = 0
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(out):
+            try:
+                fc_signlinear.command(action, self.path, ws, False)
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else print(e.code) or 1
+        for key in self.kit.made:
+            self.assertNotIn(key, out.getvalue())
+        return code, out.getvalue().strip()
+
+    def held(self, ws="acme"):
+        """(the key `ws` uses, the workspace whose sign-in gave it)."""
+        auth = fc_auth.read_auth(self.path)
+        return fc_auth.workspace_key(auth, ws, "openrouter"), fc_auth.browser_key(auth, ws, "openrouter")
+
+    def test_the_key_is_stored_as_a_pasted_one_and_known_as_signed_in_until_another_is_there(self):
+        fc_auth.write_auth(self.path, {"workspaces": {"acme": {"openrouter": "sk-old", "linear": "lin"}}})
+        self.assertEqual(self.run_it(), (0, "Connected workspace acme to OpenRouter."))
+        self.assertEqual(fc_auth.read_auth(self.path)["workspaces"], {"acme": {"openrouter": self.kit.made[0], "linear": "lin"}})
+        self.assertEqual((self.held(), self.held("other")[1]), ((self.kit.made[0], "acme"), None))
+        [asked] = [q for name, q in self.kit.seen if name == "authorize"]
+        self.assertEqual((asked["key_label"], set(asked)), ("Compose (acme)", {"callback_url", "code_challenge", "code_challenge_method", "state", "key_label"}))
+        self.assertIn(self.kit.made[0], fc_core.SECRET_VALUES)
+        self.assertIn("The key of the sign-in before still exists there", self.run_it()[1])
+        self.assertEqual(self.held(), (self.kit.made[1], "acme"))
+        with fc_auth.change(self.path) as auth:  # as a compose does that knows no sign-ins
+            auth["workspaces"]["acme"]["openrouter"] = "sk-pasted"
+        self.assertEqual(self.held(), ("sk-pasted", None))
+        self.assertNotIn("sign-in before", self.run_it("connect")[1])
+        fc_auth.set_key(self.path, "acme", "openrouter", self.kit.made[2])
+        self.assertEqual(self.held(), (self.kit.made[2], None))
+
+    def test_a_sign_in_of_the_default_workspace_is_inherited_and_ended_only_there(self):
+        self.run_it(ws="default")
+        self.assertEqual(self.held(), (self.kit.made[0], "default"))
+        self.assertIn("uses the default workspace's, so nothing", self.run_it("disconnect")[1])
+        self.path.with_name("openrouter.key").write_text(self.kit.made[0])
+        self.assertEqual(self.run_it("disconnect", "default"), (0, "Removed the OpenRouter key of workspace default.\n"
+                         'Its key "Compose (default)" still exists at OpenRouter: delete it at openrouter.ai/settings/keys.'))
+        self.assertEqual((self.held("default"), self.path.with_name("openrouter.key").exists()), ((None, None), False))
+        fc_auth.set_key(self.path, "acme", "openrouter", "sk-pasted")
+        self.assertEqual(self.run_it("disconnect"), (0, "Removed the OpenRouter key of workspace acme."))
+
+    def test_a_no_ends_it_and_who_guesses_the_port_neither_ends_nor_wins_it(self):
+        self.browser.does = "no"
+        self.assertEqual(self.run_it(), (1, "The sign-in to OpenRouter was not allowed, so nothing was changed."))
+        self.assertEqual([p[0] for p in self.browser.done()], [500])
+        def visit(url, state):
+            secret = self.browser.back.path
+            for target in ("/callback", f"/callback?code=x&state={state}", secret + "x", secret + "?code=x", secret + "?code=x&state=wrong", secret + "?error=no&state=wrong"):
+                self.browser.ask("GET", target)
+            oauth_kit.Browser.visit(self.browser, url, state)
+        self.browser.does, self.browser.pages = "yes", []
+        with mock.patch.object(self.browser, "visit", visit):
+            self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual([p[0] for p in self.browser.done()], [404, 404, 404, 400, 400, 400, 200])
+
+    def test_an_answer_without_a_usable_key_changes_nothing_and_says_when_one_may_be_there(self):
+        fc_auth.write_auth(self.path, {"workspaces": {"acme": {"openrouter": "sk-old"}}})
+        for answer, said, unsure in (((403, {"error": {"code": 403}}), "took too long", False), ((200, {"user_id": "u"}), "cannot use, so", True), ((200, "no object"), "cannot use, so", True),
+                                     ((200, {"key": "sk-or-v1-a\nb: c"}), "cannot use, so", True), ((400, {"error": "sk-or-x"}), r"\(error 400\)", False), ((502, {}), "did not answer", True)):
+            with self.subTest(answer=answer):
+                self.kit.key_answer = answer
+                code, text = self.run_it()
+                self.assertRegex(text, said + (".*is listed at openrouter.ai/settings/keys" if unsure else ".*[^s]$"))
+                self.assertEqual((code, "is listed" in text, self.held()), (1, unsure, ("sk-old", None)))
+                self.assertNotIn("sk-or", text)
+
+    def test_an_interruption_or_a_full_disk_stores_nothing_half_made_and_names_the_key_left_there(self):
+        me, answer, change, write = threading.main_thread().ident, self.kit.answer, fc_auth.change, fc_auth.write_auth
+        for sig, ends in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
+            def then(do, first=True, skip=0):  # `do`, and the signal to this process before or after it, from the call after `skip`
+                calls = []
+                def run(*a):
+                    calls.append(a)
+                    if first and len(calls) > skip: signal.pthread_kill(me, sig)
+                    out = do(*a)
+                    if not first: signal.pthread_kill(me, sig)
+                    return out
+                return run
+            for when, patch, left, stored in (
+                    ("the page is open", mock.patch.object(self.browser, "visit", then(lambda *a: None)), False, False),
+                    ("the code is exchanged", mock.patch.object(self.kit, "answer", then(answer)), True, False),
+                    ("right before it is stored", mock.patch.object(fc_auth, "change", then(change, skip=1)), True, False),
+                    ("it is being stored", mock.patch.object(fc_auth, "write_auth", then(write)), False, True),
+                    ("right after it", mock.patch.object(fc_auth, "write_auth", then(write, False)), False, True)):
+                with self.subTest(when=when, sig=sig):
+                    write(self.path, {"workspaces": {"acme": {"openrouter": "sk-old"}}})
+                    mine = mock.Mock()
+                    before = signal.signal(sig, mine)
+                    try:
+                        with patch:
+                            code, text = self.run_it()
+                        self.assertIs(signal.getsignal(sig), mine)
+                    finally:
+                        signal.signal(sig, before)
+                    mine.assert_not_called()
+                    self.assertEqual((code, 'key "Compose (acme)" still exists' in text, self.held()), (0, False, (self.kit.made[-1], "acme")) if stored else (ends, left, ("sk-old", None)))
+        with mock.patch.object(fc_auth, "write_auth", side_effect=OSError("disk full")):
+            self.assertRegex(self.run_it()[1], 'could not save the key .*so nothing was changed. Its key "Compose .acme." still exists')
 
 
 class Linear(unittest.TestCase):

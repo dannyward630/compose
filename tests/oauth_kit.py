@@ -74,6 +74,29 @@ class Kit:
         return 404, {}
 
 
+class OpenRouter(Kit):
+    """OpenRouter's page and its exchange, at self.url + "/authorize" and "/api/v1/auth/keys". `made` holds every key it made, and `key_answer`
+    (status, what is sent as JSON) goes out in place of the key."""
+    def __init__(self):
+        super().__init__()
+        self.made, self.key_answer = [], None
+
+    def page(self, q):
+        if q.get("code_challenge_method") != "S256" or not q.get("code_challenge") or not q.get("state"):
+            return None
+        if q.get("person") == "no":
+            return q["callback_url"]  # neither a code nor the state
+        code = secrets.token_hex(16)
+        self.codes[code] = q
+        return q["callback_url"] + "?" + urllib.parse.urlencode({"code": code, "state": q["state"]})
+
+    def answer(self, name, sent, auth):
+        if name != "api/v1/auth/keys" or sent.get("code_challenge_method") != "S256" or not self.spend(sent, sent.get("code_verifier")):
+            return 403, {"error": {"code": 403, "message": "Invalid code or code_verifier"}}
+        self.made.append("sk-or-v1-" + secrets.token_hex(32))
+        return self.key_answer or (200, {"key": self.made[-1], "user_id": "user_1"})
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -124,7 +147,7 @@ class Browser:
 
     def __call__(self, url):
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
-        self.back = urllib.parse.urlsplit(q["redirect_uri"])
+        self.back = urllib.parse.urlsplit(q.get("redirect_uri") or q["callback_url"])
         self.thread = threading.Thread(target=self.visit, args=(url, q["state"]), daemon=True)
         self.thread.start()
 
@@ -162,9 +185,9 @@ class _Stop(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def use(test, fc_signin, does="yes"):
+def use(test, fc_signin, does="yes", service=Kit):
     """(kit, browser) in place for `test`, and any free port instead of the real one."""
-    kit, browser = Kit(), Browser(does)
+    kit, browser = service(), Browser(does)
     test.addCleanup(kit.close)
     for name, value in (("LOCAL", kit.url), ("PORT", 0), ("open_page", browser)):
         p = mock.patch.object(fc_signin, name, value); p.start(); test.addCleanup(p.stop)
