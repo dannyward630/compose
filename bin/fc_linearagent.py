@@ -13,7 +13,8 @@ BATCH = 10   # the most things RetrieveEntities takes at once
 CHANGED = "Linear changed how its tools work, and this compose is older than that change. Update compose, or use a key meanwhile."
 
 ROOTS = {}     # (operation, root field) -> resolver(door, field): the thing, the whole list of a connection, or None
-FIELDS = {}    # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))}
+FIELDS = {}    # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))};
+               # the tool's name is None for a field made of several, and the selection then a function that gives all of them by name
 EXPECTED = {}  # tool -> the inputs compose sends it, nested ones by dots: what the check of the tools compares
 
 
@@ -43,8 +44,8 @@ class Door:
                 raise Changed from None
             raise
 
-    def pages(self, tool, arguments, most=PAGE):
-        """Every row a listing tool has, from all its pages. Each page begins with the last row of the one before: when it is another one, the
+    def pages(self, tool, arguments, most=PAGE, enough=None):
+        """Every row a listing tool has, from all its pages, or up to the page with a row that is `enough`. Each page begins with the last row of the one before: when it is another one, the
         list moved in between, so a row may have been skipped, and it is read again from the start."""
         for _ in range(3):
             out = []
@@ -56,7 +57,7 @@ class Door:
                 if out and (not found or found[0].get("id") != out[-1].get("id")):
                     break
                 out += found[1:] if out else found
-                if not page["hasMore"]:
+                if not page["hasMore"] or enough and any(map(enough, found)):
                     return out
                 if len(found) < 2:  # more is said to follow, and none comes
                     raise Changed
@@ -110,7 +111,20 @@ def select(kind, tree):
             raise Unknown(f.name)
         name, how, _ = FIELDS[kind][f.name]
         if name:
-            out[name] = how(f) if callable(how) else how
+            out = merged(out, {name: how(f) if callable(how) else how})
+        elif callable(how):
+            out = merged(out, how(f))
+    return out
+
+def merged(a, b):
+    """One selection of what the selections `a` and `b` ask for: two fields of a question can come from one of a tool."""
+    out = dict(a)
+    for name, how in b.items():
+        have = out.get(name)
+        if isinstance(have, dict) and isinstance(how, dict):
+            out[name] = {**have, **how, **({"select": merged(have["select"], how["select"])} if "select" in have and "select" in how else {})}
+        else:
+            out[name] = have if isinstance(have, dict) else how
     return out
 
 def thing(kind, row, door):
