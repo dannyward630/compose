@@ -1,6 +1,7 @@
 """What a project's work cost, each dollar once: its history lines, its kept results and its teammates' sessions, and who was paid.
 Only what OpenRouter billed is paid; pi and OpenCode put a list price on every other provider's turns too, and those dollars are in no
-sum: a record that does not say who billed it is counted as such. `compose fleet` prints `bill`, and `compose usage` prints `spent`."""
+sum: a record that does not say who billed it is counted as such. `compose fleet` prints `bill`, `compose usage` prints `spent`, and
+`compose clean` keeps `folder_share` in the history before the folder goes."""
 import json, re, time
 
 import fc_config, fc_core, fc_cost, fc_credit, fc_history, fc_limits, fc_tasks
@@ -158,6 +159,13 @@ def _add(spend, kind, *sums):
     spend["kinds"][kind] = [a + b for a, b in zip(spend["kinds"].get(kind, [0.0] * len(sums)), sums)]
 
 
+def _merge(spent, more, sign=1):
+    for part, spend in more.items():
+        spent[part]["uncounted"] += sign * spend["uncounted"]
+        for k, sums in spend["kinds"].items():
+            _add(spent[part], k, *(sign * x for x in sums))
+
+
 def _numbers(record):
     """A record with its dollars as numbers and its time as text, so a bad one costs only itself."""
     return {**record, "at": record["at"] if isinstance(record.get("at"), str) else "",
@@ -180,6 +188,9 @@ def spent(proj, lines, day):
             out[part]["uncounted"] += got is None or not whole
         if now:
             _add(out["used"], LINES[what], (cost + listed) / fc_cost.UNIT)  # a history line holds dollars and no split of tokens
+    for e in lines:
+        if e.get("kind") == "clean":  # what a folder of this name held (folder_share)
+            _merge(out, {part: spend for part, spend in e["folder"].items() if part == "total" or e["at"][:10] == day})
     for row in fc_cost.rows(proj, day=day) if proj else []:
         if row["role"] == "run":  # a run provider: its dollars are in the task lines
             continue
@@ -195,3 +206,15 @@ def spent(proj, lines, day):
             elif part == "total" or began or seen and fc_cost.priced(seen):  # the last: dollars of the day that nobody is known to have been paid
                 out[part]["uncounted"] += 1
     return out
+
+
+def folder_share(proj, repo):
+    """What `spent` counts from the project's folder that its history lines alone do not give, for the `clean` line that outlives the
+    folder; None when it cannot be read: a clean never fails for its figures."""
+    try:
+        lines, day = fc_history.read(repo, proj.name, 0), time.strftime("%Y-%m-%d")
+        share = spent(proj, lines, day)
+        _merge(share, spent(None, lines, day), -1)
+        return share
+    except (Exception, SystemExit):
+        return None

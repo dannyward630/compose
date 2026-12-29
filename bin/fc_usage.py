@@ -63,7 +63,8 @@ def work(repo, name, day, left, asked=None):
             _left_out(left, slug, asked, slug, name)
             continue
         if total["kinds"] or total["uncounted"] or used["today"] or used["uncounted"]:
-            out.append({"project": slug, "worktree": worktree and str(worktree), "repo": name, "title": title, "today": today, "total": total, "used": used})
+            gone = not proj and (lines.get(slug) or [{}])[-1].get("kind") != "clean"  # no line says what its folder held
+            out.append({"project": slug, "worktree": worktree and str(worktree), "repo": name, "title": title, "today": today, "total": total, "used": used, "partial": gone})
     return out
 
 

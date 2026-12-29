@@ -144,6 +144,26 @@ class Usage(unittest.TestCase):
         self.assertEqual(err.getvalue(), "compose usage: broken could not be read and is not counted\n")
         self.assertEqual((got["gone"]["worktree"], got["gone"]["title"]), (None, "gone"))
 
+    def test_what_a_cleaned_folder_held_stays_in_the_totals_and_an_unkept_one_is_partial(self):
+        self.project("a", ["001", "002"], {"002": {"cost": 4, "model": PAID}, "001": {"cost": 3, "model": "pi:openai-codex/gpt-6", "log": [
+            {"usage": {"cost": 1}, "fallback": {"from": PAID, "to": "pi:openai-codex/gpt-6"}}, {"usage": {"cost": 2}}]}})
+        self.lines = [line("a", "task", task="001", cost=3), line("a", "verify-end", BEFORE, cost=1, rounds=2)]
+        self.mates["a"] = [mate("planner", BEFORE, tokens(3_000_000), tokens(1_000_000), used=5), mate("fix-3", NOON, None)]
+        stood, proj = self.work()["a"], self.projects["a"][1]
+        figures = lambda entry: [entry[k] for k in ("today", "total", "used")]
+        with mock.patch.object(fc_history, "path", lambda: self.repo / "history.jsonl"):
+            fc_history.record(proj, self.repo, "clean", folder=fc_spend.folder_share(proj, self.repo))
+        del self.projects["a"]
+        self.assertEqual((stood["partial"], self.work()["a"]["partial"]), (False, True))  # cleaned by an older compose: only its lines are left
+        self.lines.append(json.loads((self.repo / "history.jsonl").read_text()))
+        a = self.work()["a"]
+        self.assertEqual((figures(a), a["partial"]), (figures(stood), False))
+        self.lines[-1]["at"] = BEFORE  # another day: the totals stay, the day's do not
+        a = self.work()["a"]
+        self.assertEqual((a["total"], a["today"]["list"], a["used"]["uncounted"]), (stood["total"], 0, 0))
+        self.lines.append(line("a", "task", cost=1))  # a project of the same name, whose folder went without a clean
+        self.assertTrue(self.work()["a"]["partial"])
+
     def test_kind(self):
         for role, kind in {"orchestrator": "lead", "planner-9": "plan", "design-003": "design", "tests-1": "test", "builder": "other",
                            "fix-3": "build", "groundwork2": "build", "repro": "build", "research": "plan", "review-2": "review",

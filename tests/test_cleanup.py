@@ -100,6 +100,19 @@ class CleanEnds(unittest.TestCase):
             fc.fc_clean.settle_clean("/m", "p", "/w", "/proj", "compose/p", {}, {}, [], False, False, "line")
         self.assertEqual(order, ["linear", "ready"])
 
+    def test_what_the_folder_cost_is_kept_once_it_is_gone_and_a_failure_to_read_it_stops_nothing(self):
+        for stays, broken in ((False, False), (True, False), (False, True)):
+            wt = Path(tempfile.mkdtemp()) / "wt"
+            proj = wt / ".compose" / "p"
+            proj.mkdir(parents=True)
+            with self.subTest(stays=stays, broken=broken), mock.patch.object(fc.fc_clean.fc_core, "sh", return_value=mock.Mock(stdout="", returncode=0)), \
+                    mock.patch.object(fc.fc_clean.fc_worktree, "stop_listeners_under"), mock.patch.object(fc.fc_clean.fc_worktree, "is_slot", return_value=stays), \
+                    mock.patch.object(fc.fc_clean.fc_worktree, "release_slot"), mock.patch.object(fc.fc_clean, "close_space"), \
+                    mock.patch.object(fc.fc_clean.fc_spend, "spent", side_effect=ValueError if broken else lambda *a: {"total": {"kinds": {"lead": [0.0, 2.0 if a[0] else 0.5]}, "uncounted": 0}}), \
+                    mock.patch.object(fc.fc_clean.fc_history, "read", return_value=[]), mock.patch.object(fc.fc_clean.fc_history, "record") as record:
+                fc.fc_clean.remove_project(wt.parent, "p", wt, proj, "compose/p")
+                self.assertEqual([c.kwargs["folder"]["total"]["kinds"]["lead"] for c in record.call_args_list], [] if stays or broken else [[0.0, 1.5]])
+
     def test_a_merged_project_holds_the_code_of_every_finished_task(self):
         f = fc.fc_clean.merged_by_project
         self.assertEqual(f({"001": 1, "002": 1, "003": 1, "004": 1}, ["001"], {"001": "done", "002": "done", "003": "already_green", "004": None}, ("done", "already_green")), ["002", "003"])

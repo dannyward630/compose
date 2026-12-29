@@ -1,4 +1,4 @@
-"""The run history: one JSON line per run start, run end, task result and verify round, appended to history.jsonl beside the
+"""The run history: one JSON line per run start, run end, task result, verify round and cleaned folder, appended to history.jsonl beside the
 user's config. It lives outside every worktree, so it outlives `crew stop`, a returned worktree and a rerun that overwrites
 results/ and run.log. A line carries numbers and an outcome word, never a prompt, a log or a secret."""
 
@@ -11,7 +11,7 @@ import fc_config
 import fc_core
 
 FILE = "history.jsonl"
-FIELDS = ("task", "model", "attempts", "seconds", "cost", "reference_cost", "outcome", "route", "tier", "tasks", "passed", "round", "rounds", "parallel", "providers")  # a line keeps nothing else
+FIELDS = ("task", "model", "attempts", "seconds", "cost", "reference_cost", "outcome", "route", "tier", "tasks", "passed", "round", "rounds", "parallel", "providers", "folder")  # a line keeps nothing else
 SHOWN = 40  # lines `status --history` prints when it is not told how many
 
 
@@ -34,7 +34,7 @@ def providers(snapshot):
 
 
 def record(proj, repo, kind, **fields):
-    """Append one line: when, project, repo, kind (run-start, run-end, task, verify-round, verify-end), then the known fields that are set.
+    """Append one line: when, project, repo, kind (run-start, run-end, task, verify-round, verify-end, clean), then the known fields that are set.
     A history that cannot be written never fails the run it describes."""
     line = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "project": Path(proj).name, "repo": main_repo(repo), "kind": kind,
             **{k: fields[k] for k in FIELDS if fields.get(k) is not None}}
