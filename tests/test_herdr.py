@@ -92,7 +92,8 @@ class Watch(unittest.TestCase):
     def test_pid_alive(self):
         self.assertTrue(fc.fc_tasks.pid_alive(os.getpid()))
         self.assertFalse(fc.fc_tasks.pid_alive(2**22 + 12345))
-        self.assertFalse(fc.fc_tasks.pid_alive(None))
+        for damaged in (None, -1, 0, 10**30):
+            self.assertFalse(fc.fc_tasks.pid_alive(damaged))
 
 
 class Tabs(unittest.TestCase):
