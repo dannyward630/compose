@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import json, os, pwd, sys, unittest
+import json, os, pwd, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -138,8 +138,13 @@ class Read(unittest.TestCase):
 
 
 class Ask(unittest.TestCase):
+    def setUp(self):
+        self.end = os.path.join(tempfile.mkdtemp(), "end")  # a child that must be ended waits here for the stand-in for the kill: one that left by itself could be gone before it
+        os.mkfifo(self.end)
+        self.fd = os.open(self.end, os.O_RDWR); self.addCleanup(os.close, self.fd)
+
     def ask(self, code, timeout=8):
-        with mock.patch.object(fc_limits.fc_proc, "kill_group") as kill, mock.patch.object(fc_limits.fc_proc, "watch") as watch:  # each child leaves by itself once its stdin closes
+        with mock.patch.object(fc_limits.fc_proc, "kill_group", side_effect=lambda *a, **kw: os.write(self.fd, b"x")) as kill, mock.patch.object(fc_limits.fc_proc, "watch") as watch:
             said = fc_limits.ask([sys.executable, "-c", code], [{"id": 1}], lambda o: o.get("id") == 1, dict(os.environ), timeout)
         watch.assert_called_once()  # or what it starts in a group of its own is never found
         return said, kill.called
@@ -148,8 +153,8 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.ask("import sys\nprint('noise\\n[1]', flush=True)\nprint(sys.stdin.readline(), flush=True)\nsys.stdin.read()"), ({"id": 1}, False))
 
     def test_a_silent_and_an_endless_program_are_ended_when_the_time_is_up(self):
-        for code in ("import sys; sys.stdin.read()", "import os\ntry:\n  while 1: os.write(1, b'x' * 9999)\nexcept OSError: pass"):
-            self.assertEqual(self.ask(code, 1.5), (None, True))
+        for code in ("", "import os\ntry:\n  while 1: os.write(1, b'x' * 9999)\nexcept OSError: pass\n"):
+            self.assertEqual(self.ask(f"{code}open({self.end!r}, 'rb', 0).read(1)", 1.5), (None, True))
 
     def test_the_login_shells_path_is_read_from_its_marked_line(self):
         said = [b"Welcome back", b"\x1b[0m" + fc_limits.MARK.encode() + b"/a:/b"]
