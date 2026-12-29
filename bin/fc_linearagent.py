@@ -14,7 +14,9 @@ CHANGED = "Linear changed how its tools work, and this compose is older than tha
 
 ROOTS = {}     # (operation, root field) -> resolver(door, field): the thing, the whole list of a connection, or None
 FIELDS = {}    # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))}
-EXPECTED = {}  # tool -> the inputs compose sends it, nested ones by dots: what the check of the tools compares
+EXPECTED = {"RetrieveEntities": ["entities.type", "entities.id", "selectByType"]}
+               # tool -> what compose sends it, for altered(): an input's name, a nested one's by dots, and lists are passed through; or a dict,
+               # one object as compose sends it, with True for any value: {"view": {"type": "Project", "projectId": True}}
 
 
 class Changed(RuntimeError):
@@ -115,10 +117,56 @@ def thing(kind, row, door):
 def plain(value, row, door):
     return value
 
+# ---------- whether the tools are still as compose knows them ----------
 def altered(listed, needed=None):
-    """The tools of EXPECTED, or of `needed`, that the server's list no longer has as compose uses them. Task 6 fills this in."""
-    names = {t.get("name") for t in listed}
-    return [t for t in (needed or EXPECTED) if t not in names]
+    """The tools of EXPECTED, or of `needed`, that the server's list no longer has as compose uses them: gone, without an input or a value compose
+    sends, or with a required input compose does not send. An error when a schema is written in a way this does not know."""
+    tools = {t.get("name"): t for t in listed}
+    return [t for t in (EXPECTED if needed is None else needed) if t not in tools or not _taken(tools[t]["inputSchema"], EXPECTED.get(t, ()))]
+
+def _taken(schema, entries):
+    """Whether a tool's schema takes all `entries` of EXPECTED. A required input inside an object counts as sent when any name by dots sends it."""
+    names, objects = {}, [({}, {})]
+    for entry in entries:
+        if isinstance(entry, str):
+            sent, at = True, names
+            for name in entry.split("."):
+                at = at.setdefault(name, {})
+            for name in reversed(entry.split(".")):
+                sent = {name: sent}
+            objects.append((sent, {}))
+        else:
+            objects.append((entry, entry))
+    tops = {name: {} for sent, _ in objects for name in sent}
+    return all(_fits(schema, sent, {**tops, **names, **whole}, schema) for sent, whole in objects)
+
+def _fits(schema, sent, names, root):
+    """Whether one form of the JSON schema takes `sent`, True for any value; `names` is all that compose sends at this place, nested."""
+    if isinstance(sent, list):
+        return all(_fits(schema, one, one, root) for one in sent)
+    if isinstance(schema, bool) or "allOf" in schema:  # Linear uses no allOf: what is not understood is no finding
+        return schema is not False
+    if "$ref" in schema:
+        found = root
+        for part in schema["$ref"].split("/")[1:]:
+            found = found[part]
+        if not _fits(found, sent, names, root):
+            return False
+    if schema.get("not") == {} or any(word in schema and not any(_fits(form, sent, names, root) for form in schema[word]) for word in ("anyOf", "oneOf")):
+        return False
+    if "items" in schema:
+        return _fits(schema["items"], sent, names, root)
+    if sent is True:
+        return True
+    kinds = schema.get("type") or ["object", "string"]
+    if isinstance(sent, (dict, str)) and ("object" if isinstance(sent, dict) else "string") not in ([kinds] if isinstance(kinds, str) else kinds):
+        return False
+    if not isinstance(sent, dict):
+        return sent in schema.get("enum", [sent]) and sent == schema.get("const", sent)
+    known, more = schema.get("properties", {}), schema.get("additionalProperties")
+    rest = more if isinstance(more, dict) else not known and more is not False  # beside known names, one more would be dropped without a word
+    return set(schema.get("required", ())) <= set(names) and all(
+        _fits(known.get(name, rest), value, names[name], root) and _fits(schema.get("propertyNames", True), name, name, root) for name, value in sent.items())
 
 
 # ---------- a question ----------
