@@ -72,6 +72,14 @@ def retry_after(headers, default):
     except (TypeError, ValueError):
         return default
 
+def take(service, policy, until, who):
+    """wait() for a turn before `until` (time.monotonic()), and for another when the service was put on hold while this one was slept for."""
+    def held():
+        with state(service) as s:
+            return (s.get("hold_until") or 0) > time.time()
+    while wait(service, policy, until - time.monotonic(), who) > 0 and held():
+        pass
+
 def wait(service, policy, limit, who):
     """Claim the next turn at `service` and sleep until it; a long wait is said on stderr. A turn past `limit` seconds away is not
     taken: it raises, naming when the service lets calls through again. COMPOSE_NO_PACE=1 (the test suite) switches the pace off."""

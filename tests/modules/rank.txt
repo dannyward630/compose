@@ -12,10 +12,11 @@ fc_started
 fc_auth
 fc_signin
 fc_signlinear
-fc_linearmcp
 fc_config
 fc_where
 fc_pace
+fc_linearwait
+fc_linearmcp
 fc_fanout
 fc_transcript
 fc_snapshot

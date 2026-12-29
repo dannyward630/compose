@@ -1,15 +1,12 @@
 """The one way the CLI calls Linear's GraphQL API: every call is paced with every other compose process on the machine (fc_pace),
 learns the hour's budget from Linear's reply headers, and a rate limit one call runs into holds the whole fleet as long as Linear says.
 The key is the active workspace's, pasted or from a browser sign-in (fc_signlinear); it goes in a header, never argv or a results file."""
-import collections, http.client, json, os, re, socket, sys, threading, time, urllib.error, urllib.parse, urllib.request
-import fc_auth, fc_config, fc_core, fc_pace, fc_signlinear, fc_states
+import collections, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import fc_auth, fc_config, fc_core, fc_linearwait, fc_pace, fc_signlinear, fc_states
 
 LINEAR_URL = fc_signlinear.LINEAR_URL
 
-LINEAR_RETRIES = 5     # waits before a rate-limited call gives up
-LINEAR_MAX_WAIT = 300  # the doubling pause stops growing here
-LINEAR_TRANSIENT_WAITS = (2, 5, 15)  # pauses before each retry of a read that failed in transit (a timeout, a reset, a 5xx); a write is never repeated
-LINEAR_CALL_SECONDS = 120  # one call, its turn in the pace, its rate-limit waits and slow replies included, never takes longer: it fails naming the time, so no caller waits silently
+LINEAR_CALL_SECONDS = fc_linearwait.CALL_SECONDS
 
 # Linear's hour for an API key: 2,500 requests and 3,000,000 complexity points, shared by every compose process using the
 # key. Linear's bucket refills continuously (a full limit per hour), so the reset header slides with the clock and is no
@@ -20,19 +17,7 @@ LINEAR_RESERVE = 0.02     # the share of each hourly limit the CLI leaves untouc
 LINEAR_SLOW = 0.1         # the share of each hourly limit left under which calls slow to the refill rate
 LINEAR_REFILL = 3600      # seconds the bucket takes to give back a full limit
 
-class LinearRateLimited(RuntimeError):
-    def __init__(self, message, wait):
-        super().__init__(message)
-        self.wait = wait
-
-class LinearBusy(RuntimeError):
-    """Linear's rate limit outlasted the call's time: nothing ran, and Linear lets calls through again after `wait` seconds."""
-
-NO_ANSWER = "Linear did not answer a read"
-
-class LinearNoAnswer(RuntimeError):
-    """A read Linear did not answer in any of its tries: the connection timed out, was reset, or came back 5xx. Nothing was refused,
-    so running the command again is the way on. The message starts with NO_ANSWER."""
+LinearBusy, LinearNoAnswer, NO_ANSWER = fc_linearwait.LinearBusy, fc_linearwait.LinearNoAnswer, fc_linearwait.NO_ANSWER
 
 def _number(v):
     try:
@@ -43,18 +28,6 @@ def _number(v):
 def _reset_at(v):
     """A reset header as epoch seconds: Linear sends milliseconds."""
     return None if v is None else v / 1000 if v > 1e11 else v
-
-def _rate_limit_wait(headers, attempt):
-    """Seconds to wait: Retry-After, else the sooner reset header (UTC epoch seconds or milliseconds), else a doubling pause."""
-    h = headers or {}
-    try:
-        if h.get("Retry-After"):
-            return max(1, float(h["Retry-After"]))
-        resets = [float(h[k]) for k in ("X-RateLimit-Complexity-Reset", "X-RateLimit-Requests-Reset") if h.get(k)]
-    except ValueError:
-        resets = []
-    resets = [r / 1000 if r > 1e11 else r for r in resets]
-    return max(1, min(resets) - time.time()) if resets else min(LINEAR_MAX_WAIT, 10 * 2 ** attempt)
 
 def _learn(headers):
     """What the reply's headers say about the hour: each limit, what is left, when it resets, and this call's complexity."""
@@ -82,12 +55,6 @@ def linear_pace(s, now):
         if spare < per_call:
             not_before = max(not_before, now + (per_call - spare) * refill)
     return not_before, spacing
-
-def _in_transit(e):
-    """True for a failure of the connection and not an answer: a timeout, a reset, a connection that did not open, or a 5xx reply."""
-    if isinstance(e, urllib.error.HTTPError):
-        return e.code >= 500
-    return isinstance(e, (socket.timeout, TimeoutError, ConnectionError, urllib.error.URLError, http.client.HTTPException))
 
 def _authorization(refused=None):
     """The Authorization value of the next call. A sign-in is read again each time, from the workspace that held it when this command
@@ -124,31 +91,14 @@ def _linear_post(query, variables, attempt, refused=None):
         return _linear_post(query, variables, attempt, authorization)  # once more, a write too: what was turned away did not run
     if failed and not (isinstance(out, dict) and out.get("errors")):
         if failed.code == 429:
-            raise LinearRateLimited("Linear rate limit (HTTP 429)", _rate_limit_wait(headers, attempt))
+            raise fc_linearwait.LinearRateLimited("Linear rate limit (HTTP 429)", fc_linearwait.rate_limit_wait(headers, attempt))
         raise failed
     if out.get("errors"):
         message = "; ".join(x.get("message", "?") for x in out["errors"])[:300]
         if any((x.get("extensions") or {}).get("code") == "RATELIMITED" for x in out["errors"]):
-            raise LinearRateLimited(message, _rate_limit_wait(headers, attempt))
+            raise fc_linearwait.LinearRateLimited(message, fc_linearwait.rate_limit_wait(headers, attempt))
         raise RuntimeError(message)
     return out["data"]
-
-def _within(seconds, fn):
-    """fn() run in a thread of its own and given up on after `seconds`: a reply that trickles in keeps urlopen's per-read timeout from ever firing."""
-    box = {}
-    def work():
-        try:
-            box["out"] = fn()
-        except BaseException as e:  # noqa: BLE001  re-raised in the caller
-            box["err"] = e
-    t = threading.Thread(target=work, daemon=True)
-    t.start()
-    t.join(max(0, seconds))
-    if t.is_alive():
-        raise RuntimeError(f"Linear gave no answer within {LINEAR_CALL_SECONDS}s; a write may still have gone through, so read the issue before repeating it")
-    if "err" in box:
-        raise box["err"]
-    return box["out"]
 
 CALLS = collections.deque(maxlen=8)  # (kind, field, id as sent) of this process's latest Linear calls, the newest last: explain names the one that failed
 
@@ -195,37 +145,14 @@ def explain(e, any_project=False, repo=None):
     return out + ("; --any-project only skips compose's project check and changes nothing sent to Linear" if any_project else "")
 
 def linear_gql(query, variables):
-    """One GraphQL call, bounded by LINEAR_CALL_SECONDS: it takes its turn in the fleet's pace first. A rate-limited call did not
-    run, so it holds every process off Linear, waits as long as Linear says (while that fits in the time left) and runs again,
-    saying so on stderr. A read that failed in transit (a timeout, a reset, a 5xx) is run again after each of
-    LINEAR_TRANSIENT_WAITS while that fits in the time left, and raises LinearNoAnswer when none of its tries is answered: one
-    blip of the network must not end a long job. A write is never run again, since it may have landed. Every state in the answer
-    carries compose's name for it (fc_states.read), whatever the workspace's team calls it."""
+    """One GraphQL call, bounded by LINEAR_CALL_SECONDS: it takes its turn in the fleet's pace first, and waits and runs again as
+    fc_linearwait.answered says, a write never after its answer was lost: one blip of the network must not end a long job. Every state in
+    the answer carries compose's name for it (fc_states.read), whatever the workspace's team calls it."""
     note_call(query, variables)
     deadline = time.monotonic() + LINEAR_CALL_SECONDS
     write = query.lstrip().startswith("mutation")
-    limited = transient = 0
-    while True:
-        fc_pace.wait("linear", linear_pace, deadline - time.monotonic(), "Linear")
-        try:
-            return fc_states.read(_within(deadline - time.monotonic(), lambda: _linear_post(query, variables, limited)))
-        except LinearRateLimited as e:
-            fc_pace.hold("linear", e.wait)
-            if e.wait > deadline - time.monotonic() or limited == LINEAR_RETRIES:
-                raise LinearBusy(f"{e} (Linear lets calls through again in about {fc_pace.about(e.wait)}; run it again then)") from None
-            limited += 1
-            print(f"Linear rate limit: waiting {int(e.wait)}s, then retry {limited} of {LINEAR_RETRIES}", file=sys.stderr)
-            time.sleep(e.wait)
-        except Exception as e:  # noqa: BLE001  only a read that failed in transit goes on
-            if write or not _in_transit(e):
-                raise
-            why = f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else str(getattr(e, "reason", None) or e)[:120]
-            wait = LINEAR_TRANSIENT_WAITS[transient] if transient < len(LINEAR_TRANSIENT_WAITS) else None
-            if wait is None or wait > deadline - time.monotonic():
-                raise LinearNoAnswer(f"{NO_ANSWER} ({why}) after {transient + 1} {'try' if transient == 0 else 'tries'}") from e
-            transient += 1
-            print(f"Linear: no answer to a read ({why}); trying again in {wait}s, retry {transient} of {len(LINEAR_TRANSIENT_WAITS)}", file=sys.stderr)
-            time.sleep(wait)
+    return fc_states.read(fc_linearwait.answered(lambda limited: _linear_post(query, variables, limited), write, deadline, "linear",
+                                                 lambda: fc_pace.wait("linear", linear_pace, deadline - time.monotonic(), "Linear"), LINEAR_CALL_SECONDS))
 
 def user_filter(ref):
     """The Linear filter for the user `ref` names: a name, a display name or an email, whatever its case (`users`, `list --assignee`)."""

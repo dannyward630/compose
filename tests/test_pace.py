@@ -46,6 +46,16 @@ class Pace(unittest.TestCase):
         self.assertAlmostEqual(fc_pace.claim("svc", even(40), limit=60), 40, delta=0.1)
         self.assertAlmostEqual(self.state()["next_at"], before + 40, delta=0.1)
 
+    def test_a_hold_that_came_while_a_turn_was_waited_for_is_kept_by_take(self):
+        fc_pace.claim("svc", even(2))
+        slept = []
+        def nap(seconds):
+            slept.append(round(seconds))
+            fc_pace.hold("svc", 30 if len(slept) == 1 else 0)
+        with mock.patch("time.sleep", nap), mock.patch("sys.stderr", io.StringIO()):
+            fc_pace.take("svc", even(1), time.monotonic() + 60, "Linear")
+        self.assertEqual(slept, [2, 30])
+
     def test_learn_keeps_what_a_reply_said_and_averages_the_cost(self):
         fc_pace.learn("svc", cost=100, limit=2500, left=900, reset=None)
         self.assertEqual(self.state(), {"cost": 100, "limit": 2500, "left": 900})
