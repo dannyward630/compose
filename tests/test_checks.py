@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import datetime, os, platform, stat, sys, tempfile, unittest
+import datetime, os, platform, stat, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -18,6 +18,7 @@ class Checks(unittest.TestCase):
     def fake(self, tool, body):
         (self.bin / tool).write_text(f"#!/bin/sh\n{body}\n")
         (self.bin / tool).chmod(stat.S_IRWXU)
+        subprocess.run([self.bin / tool], capture_output=True)  # macOS scans a new program on its first run, one after another: seconds under load, past the limit of the check
 
     def test_link_state(self):
         (self.home / "real").write_text("x")
