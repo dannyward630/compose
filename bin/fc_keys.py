@@ -27,6 +27,8 @@ def save_key(kind, value, workspace, framelink_env):
         os.chmod(env, 0o600)
         return "Figma token saved to the Framelink env file"
     fc_auth.set_key(fc_config.AUTH_PATH, workspace, kind, value)
+    if kind == "linear":
+        fc_signlinear.forget(fc_config.AUTH_PATH, workspace)
     return f"{kind} key saved to auth.json for workspace {workspace}"
 
 def skipped_line(kind, workspace):

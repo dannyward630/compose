@@ -124,7 +124,7 @@ def daily(path, holder, seconds=None, anew=False):
         return
     try:
         held = fc_auth.held(fc_auth.read_auth(path), holder, "linear")
-        if not held or held[:2] != ("link", holder) or not held[2].get("access") or holder in getattr(fc_signlinear, "UNSAVED", ()):
+        if not held or held[:2] != ("link", holder) or not held[2].get("access") or holder in fc_signlinear.UNSAVED:
             return  # a key, or a sign-in that is still being made
         fc_pace.pace_dir().mkdir(parents=True, exist_ok=True)
         with open(fc_pace.pace_dir() / f"linear-tools-{holder}.lock", "a") as lock:

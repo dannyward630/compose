@@ -247,7 +247,7 @@ class Looks(unittest.TestCase):
 
     def test_a_sign_in_forgets_what_the_last_one_found_and_leaves_the_look_to_the_next_command(self):
         tools.keep(self.path, "acme", at=time.time(), altered=["ListTeams"])
-        with mock.patch.object(fc_signlinear, "_person", return_value=("Ann", "Acme")):
+        with mock.patch.object(fc_signlinear, "_person", return_value=("Ann", "Acme", [])):
             fc_signlinear.connect(self.path, "acme")
         self.assertEqual((self.file().exists(), self.looks()), (False, 0))
         self.use()

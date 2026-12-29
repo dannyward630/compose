@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, os, shutil, socket, subprocess, sys, tempfile, types, unittest
+import contextlib, http.client, io, os, shutil, socket, subprocess, sys, tempfile, threading, types, unittest, urllib.request
 from pathlib import Path
 from unittest import mock
 from cleanup_kit import fc
@@ -84,6 +84,18 @@ class HermeticMachine(unittest.TestCase):
         self.assertEqual(len(result.failures), 1, result.errors)
         self.assertIn("real herdr", result.failures[0][1])
         self.assertIn("herdr agent start p-tester", result.failures[0][1])
+
+    def test_a_test_that_asks_linears_server_for_agents_fails_though_the_code_catches_the_refusal(self):
+        def plain():
+            http.client.HTTPSConnection("mcp.linear.app", timeout=1).request("GET", "/")
+        for ask in (lambda: urllib.request.urlopen("https://mcp.linear.app/mcp", timeout=1), lambda: urllib.request.urlopen("https://mcp.linear.app:443/mcp", timeout=1), plain,
+                    lambda: fc.fc_config.fc_signin.request("https://mcp.linear.app/token", form={}, seconds=5)):
+            def body(case):
+                with contextlib.suppress(Exception, AssertionError), mock.patch.object(threading, "excepthook"):  # request asks in a thread
+                    ask()
+            result = self.run_case(body)
+            self.assertEqual(len(result.failures), 1, result.errors)
+            self.assertIn("asked Linear's server for agents", result.failures[0][1])
 
 
 class HermeticModules(unittest.TestCase):

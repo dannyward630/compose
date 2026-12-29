@@ -1,6 +1,6 @@
 import http.client, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
-import fc_auth, fc_browser, fc_checks, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_signlinear, fc_where
+import fc_auth, fc_browser, fc_checks, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_linearapi, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_signlinear, fc_where
 
 
 TRAIL_INIT = ["trail", "init", "--no-agents", "--no-global", "--no-build"]  # Claude Code wiring only, nothing outside the repo
@@ -126,8 +126,8 @@ def linear_sign_in():
 
 def check_key(kind, key=None):
     """(state, what was answered in words or None, the reply's JSON when it is `ok`, else {}) of the workspace's `openrouter` or `linear`
-    connection, found with a call that costs nothing: OpenRouter's key-info endpoint and Linear's `viewer` query. state: `missing` (none
-    set), `ok`, `rejected` (a sign-in that has ended too, without a call), `no_credit`, or `unchecked` (no answer, another status, a body
+    connection, found with a call that costs nothing: OpenRouter's key-info endpoint and Linear's `viewer` query (a sign-in's by
+    check_sign_in). state: `missing` (none set), `ok`, `rejected` (a sign-in that has ended too, without a call), `no_credit`, or `unchecked` (no answer, another status, a body
     of another shape, or COMPOSE_NO_PREFLIGHT=1, which makes no call). Asking with a sign-in may renew it, which writes auth.json."""
     given = key  # with one it asks about that one instead, whatever COMPOSE_NO_PREFLIGHT says
     link = linear_sign_in() if kind == "linear" and not given else None
@@ -136,47 +136,51 @@ def check_key(kind, key=None):
     key = given or link or (fc_config.OPENROUTER_KEY if kind == "openrouter" else fc_config.LINEAR_KEY)
     if not key or not given and os.environ.get("COMPOSE_NO_PREFLIGHT"):
         return "unchecked" if key else "missing", None, {}
-    def ask(refused=None):
-        """(HTTP status or None, parsed JSON or {}, the Authorization value sent, what was answered in words) of one request."""
-        sent = key
-        if link:
+    if holder := not given and (link[0] if link else kind == "linear" and fc_signlinear.TOKENS.get(key)):  # the second: a key was pasted since this command began
+        return check_sign_in(holder)
+    status, out = None, {}  # no network, a timeout, a body cut off or not JSON
+    try:
+        if kind == "openrouter":
+            req = urllib.request.Request("https://openrouter.ai/api/v1/auth/key")
+            req.add_unredirected_header("Authorization", "Bearer " + key)  # a redirect does not get the key
+            r = urllib.request.urlopen(req, timeout=15)
+        else:
+            r = fc_signlinear.post(key, "{ viewer { id name organization { name } } }", {}, seconds=15)
+        with r:
+            status, out = r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        with e:
+            status = e.code
             try:
-                sent = fc_signlinear.header(fc_config.AUTH_PATH, link[0], refused=refused)
-            except fc_signlinear.SignInNeeded:  # it ended just now
-                return 401, {}, None, "HTTP 401"
-            except OSError as e:  # it could not be renewed; the text is one sentence that says why
-                return None, {}, None, str(e).rstrip(".")
-        try:
-            if kind == "openrouter":
-                req = urllib.request.Request("https://openrouter.ai/api/v1/auth/key")
-                req.add_unredirected_header("Authorization", "Bearer " + key)  # a redirect does not get the key
-                r = urllib.request.urlopen(req, timeout=15)
-            else:
-                r = fc_signlinear.post(sent, "{ viewer { id name organization { name } } }", {}, seconds=15)
-            with r:
-                return r.status, json.load(r), sent, f"HTTP {r.status}"
-        except urllib.error.HTTPError as e:
-            with e:
-                try:
-                    out = json.load(e)
-                except (OSError, ValueError, RecursionError, http.client.HTTPException):
-                    out = {}
-            return e.code, out, sent, f"HTTP {e.code}"
-        except (OSError, ValueError, RecursionError, http.client.HTTPException):  # no network, a timeout, a body cut off or not JSON
-            return None, {}, sent, "no answer"
-    status, out, sent, said = ask()
-    if link and sent and fc_signlinear.turned_away(status, out):
-        status, out, _, said = ask(refused=sent)
+                out = json.load(e)
+            except (OSError, ValueError, RecursionError, http.client.HTTPException):
+                pass
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        pass
     left, odd = None, not isinstance(out, dict)
     if kind == "openrouter" and not odd:
         data = out.get("data") or {}
         left = data.get("limit_remaining") if isinstance(data, dict) else None
         odd = not isinstance(data, dict) or not isinstance(left, (int, float, type(None)))
-    # a sign-in Linear took but answered 403 is not cured by signing in again, and a given key at its rate limit (400) is no bad one
-    rejected = fc_signlinear.turned_away(status, out) if link or given and kind == "linear" else status in (400, 401, 403)
+    # a given Linear key at its rate limit, which is a 400 too, is no bad one
+    rejected = fc_signlinear.turned_away(status, out) if given and kind == "linear" else status in (400, 401, 403)
     state = ("rejected" if rejected else "unchecked" if status != 200 or odd
              else "no_credit" if left is not None and left <= 0 else "ok")
-    return state, said, out if state == "ok" else {}
+    return state, f"HTTP {status}" if status else "no answer", out if state == "ok" else {}
+
+def check_sign_in(holder):
+    """check_key for the browser sign-in of the workspace `holder`, in 15 seconds, its waits included. Only a sign-in that has ended, or that Linear
+    refuses right after a renewal, is `rejected`: whatever else went wrong is not cured by signing in again."""
+    try:
+        return "ok", None, {"data": fc_signlinear.door(fc_config.AUTH_PATH, holder, "{ viewer { id name organization { name } } }", {}, 15)}
+    except (fc_signlinear.SignInNeeded, fc_signlinear.TurnedAway):
+        return "rejected", None, {}
+    except fc_linearapi.LinearNoAnswer:
+        return "unchecked", "no answer", {}
+    except (RuntimeError, OSError) as e:  # one sentence that says why
+        return "unchecked", str(e).rstrip("."), {}
+    except (KeyError, TypeError):
+        return "unchecked", "an answer Compose cannot use", {}
 
 def linear_problem(look=True, doctor=False):
     """The sentence for a person when Linear changed tools compose uses, else None: only for a workspace that is signed in. It takes the day's look

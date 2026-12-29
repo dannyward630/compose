@@ -75,7 +75,7 @@ class Door(unittest.TestCase):
         self.kit.always = 401
         got = self.call(WRITE)
         self.assertRegex(str(got), "just renewed")
-        self.assertEqual((type(got), len(self.kit.calls), self.kit.count("refresh")), (RuntimeError, 2, 2))
+        self.assertEqual((type(got), len(self.kit.calls), self.kit.count("refresh")), (fc_signlinear.TurnedAway, 2, 2))
         self.assertTrue(fc_auth.read_auth(self.path)["oauth"]["acme"]["linear"]["access"])  # the sign-in is kept
         self.kit.refresh_answer = (400, {"error": "invalid_grant"})
         self.assertIsInstance(self.call(), fc_signlinear.SignInNeeded)
@@ -97,6 +97,9 @@ class Door(unittest.TestCase):
             self.kit.faults = [(429, {"Retry-After": "250"})]
             self.assertIsInstance(self.call(), fc_linearwait.LinearBusy)
             self.kit.faults = []
+            got = self.call()  # the next one, held before it is sent: the factory stops its turn at this kind
+            self.assertEqual((type(got), self.kit.calls), (fc_linearwait.LinearBusy, []))
+            self.assertRegex(str(got), r"again in about \d+[sm]")
             self.assertGreater(fc_pace.claim("linear-agent", lambda s, now: (0, 0), 0), 240)
             self.assertEqual(fc_pace.claim("linear", lambda s, now: (0, 0), 0), 0)  # the key's calls go on
 
@@ -147,7 +150,7 @@ class Door(unittest.TestCase):
 
     def unsent(self, got):
         self.assertIs(type(got), RuntimeError)
-        self.assertRegex(str(got), "[Nn]othing was sent")
+        self.assertRegex(str(got), "Nothing was changed in Linear.$")
 
     def test_a_sign_in_that_cannot_be_renewed_means_that_nothing_was_sent(self):
         for error in (ConnectionError("Linear did not answer, so its sign-in could not be renewed."), fc_auth.Busy("Busy."), OSError("No.")):
@@ -174,6 +177,15 @@ class Door(unittest.TestCase):
             self.assertNotIn("write", str(got))
             time.sleep(0.8)
             self.assertEqual(len(self.kit.ran), 1)
+
+    def test_a_sign_in_renewed_while_a_call_waited_for_its_turn_is_the_one_sent(self):
+        def turn(*a):
+            with fc_auth.change(self.path) as auth:
+                auth["oauth"]["acme"]["linear"]["access"] = self.kit.tokens()[1]["access_token"]
+        self.kit.live.clear()
+        with mock.patch.object(fc_pace, "take", turn):
+            self.assertEqual(self.call(), {"teams": []})
+        self.assertEqual((len(self.kit.calls), self.kit.count("refresh")), (1, 0))
 
     def test_a_second_request_takes_a_turn_too(self):
         for faults in ([401], [None]):

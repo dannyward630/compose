@@ -1,6 +1,7 @@
-"""The one way the CLI calls Linear's GraphQL API: every call is paced with every other compose process on the machine (fc_pace),
-learns the hour's budget from Linear's reply headers, and a rate limit one call runs into holds the whole fleet as long as Linear says.
-The key is the active workspace's, pasted or from a browser sign-in (fc_signlinear); it goes in a header, never argv or a results file."""
+"""The one way the CLI asks Linear: `linear_gql`. With a pasted key a question goes to Linear's GraphQL API: every call is paced with every
+other compose process on the machine (fc_pace), learns the hour's budget from Linear's reply headers, and a rate limit one call runs into
+holds the whole fleet as long as Linear says. The key is the active workspace's; it goes in a header, never argv or a results file.
+With a browser sign-in the same question is answered by fc_linearagent (`door`), and Linear's GraphQL API gets nothing."""
 import collections, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import fc_auth, fc_config, fc_core, fc_linearwait, fc_pace, fc_signlinear, fc_states
 
@@ -56,28 +57,19 @@ def linear_pace(s, now):
             not_before = max(not_before, now + (per_call - spare) * refill)
     return not_before, spacing
 
-def _authorization(refused=None):
-    """The Authorization value of the next call. A sign-in is read again each time, from the workspace that held it when this command
-    began, so a renewed, a new and an ended one count at once and no other workspace's credential takes its place. A command that
-    began with a pasted key keeps it to its end. `refused` is the value Linear just turned away."""
-    key = fc_config.LINEAR_KEY
-    holder = fc_signlinear.TOKENS.get(key)
-    if not holder:
-        return key
-    value = fc_signlinear.header(fc_config.AUTH_PATH, holder, refused)
-    if value.startswith("Bearer "):  # a key pasted since is used and not kept here: LINEAR_KEY goes on naming the holder
-        fc_config.LINEAR_KEY = value[len("Bearer "):]
-    return value
+def _held_as():
+    """What this command asks Linear with, as a sentence names it."""
+    return "sign-in" if fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY) else "key"
 
 def no_key():
     """Why there is no Linear key to work with, for a line that says what is left out."""
     held = fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, "linear")
     return f"Linear needs a new sign-in (compose workspace connect {held[1]} --linear)" if held and held[0] == "link" else "no Linear key"
 
-def _linear_post(query, variables, attempt, refused=None):
-    authorization, failed = _authorization(refused), None
+def _linear_post(query, variables, attempt):
+    failed = None
     try:
-        with fc_signlinear.post(authorization, query, variables) as r:
+        with fc_signlinear.post(fc_config.LINEAR_KEY, query, variables) as r:
             out, headers = json.load(r), getattr(r, "headers", None)
     except urllib.error.HTTPError as e:
         try:
@@ -87,8 +79,6 @@ def _linear_post(query, variables, attempt, refused=None):
         headers, failed = e.headers, e
         e.close()
     _learn(headers)
-    if refused is None and fc_signlinear.turned_away(failed and failed.code, out) and _authorization(authorization) != authorization:
-        return _linear_post(query, variables, attempt, authorization)  # once more, a write too: what was turned away did not run
     if failed and not (isinstance(out, dict) and out.get("errors")):
         if failed.code == 429:
             raise fc_linearwait.LinearRateLimited("Linear rate limit (HTTP 429)", fc_linearwait.rate_limit_wait(headers, attempt))
@@ -111,44 +101,66 @@ def id_form(ident):
     return "an identifier" if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*-\d+", str(ident)) else "a UUID" if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f-]{27}", str(ident)) else "an id"
 
 def workspace_hint(repo):
-    """What a read that Linear answered `Entity not found` should say about the key: the Linear workspace (its url key) the active
-    compose workspace's key belongs to, against the one in the repo's linear.json project url. "" when either is unknown."""
+    """What a read that Linear answered `Entity not found` should say about the key or the sign-in: the Linear workspace (its url key) the
+    active compose workspace's belongs to, against the one in the repo's linear.json project url. "" when either is unknown."""
+    how = _held_as()
     try:
         theirs = urllib.parse.urlsplit(json.loads(fc_core.repo_link(repo).read_text())["project"]).path.strip("/").split("/")[0]
         mine = linear_gql("query { viewer { organization { urlKey } } }", {})["viewer"]["organization"]["urlKey"]
     except Exception:  # noqa: BLE001  a hint must never hide the error it explains
         return ""
     if mine != theirs:
-        return (f"; the key of workspace '{fc_config.WORKSPACE}' is for the Linear workspace '{mine}', but this repo's Linear project is in '{theirs}': "
-                "run `compose workspace <name>` for the compose workspace that holds the key for it")
-    return f"; the key does reach this repo's Linear workspace '{theirs}', so the id is wrong or the issue is in another Linear workspace"
+        return (f"; the {how} of workspace '{fc_config.WORKSPACE}' is for the Linear workspace '{mine}', but this repo's Linear project is in '{theirs}': "
+                f"run `compose workspace <name>` for the compose workspace that holds the {how} for it")
+    return (f"; the {how} does reach this repo's Linear workspace '{theirs}', so the id is wrong or the issue is in another Linear workspace"
+            + (" or in a team the sign-in was not given" if how == "sign-in" else ""))
 
 def explain(e, any_project=False, repo=None):
     """`str(e)`, and for Linear's `Entity not found` also where it came from: which call (a read or a write), the id and its form,
-    and the workspace whose key asked. Linear answers it for an id its key cannot see, so the id may be wrong or the workspace
+    and the workspace whose key or sign-in asked. Linear answers it for an id its key cannot see, so the id may be wrong or the workspace
     another one; compose sends the same calls with and without --any-project, which only skips its own project check."""
     msg = str(e)
     if not msg.startswith("Entity not found") or not CALLS:
         return msg
     kind, field, ident = CALLS[-1]
     read = next((c for c in reversed(list(CALLS)[:-1]) if c[0] == "query" and c[1] == "issue" and c[2] != ident), None)
-    ws = f"workspace '{fc_config.WORKSPACE}'"
+    ws, how = f"workspace '{fc_config.WORKSPACE}'", _held_as()
     if kind == "mutation":
         what = f"the {field} write for {ident!r}"
         why = (f"the issue was read as {read[2]} a moment before, so Linear lost it between the two calls: read it again "
                "(compose linear get <id> --any-project --fresh) before repeating the write") if read else "read the issue again before repeating the write"
     else:
         what = f"the read of issue {ident!r}"
-        why = "that key cannot see an issue by that id: check the id, and that `compose workspace` names the workspace that has it"
+        why = f"that {how} cannot see an issue by that id: check the id, and that `compose workspace` names the workspace that has it"
         why += workspace_hint(repo) if repo else ""
-    out = f"{msg} (Linear's own answer to {what}, sent as {id_form(ident)} with the key of {ws}; {why})"
+    out = f"{msg} (Linear's own answer to {what}, sent as {id_form(ident)} with the {how} of {ws}; {why})"
     return out + ("; --any-project only skips compose's project check and changes nothing sent to Linear" if any_project else "")
 
+def door(path, holder, query, variables, seconds=LINEAR_CALL_SECONDS):
+    """What Linear's server for agents answers to a GraphQL question within `seconds`, asked with the browser sign-in of the workspace
+    `holder` in the auth.json at `path`. Its modules are imported here and nowhere else, so a command with a pasted key never loads them."""
+    import fc_linearagent
+    return fc_linearagent.answer(path, holder, query, variables, time.monotonic() + seconds)
+
+fc_signlinear.door = door  # for who signed in: that module is below this one, so it cannot import it
+
+def _signed_in(query, variables, holder):
+    """`door` for a command's question. A thing Linear does not have is the error its GraphQL API gives, whose text callers compare."""
+    out = door(fc_config.AUTH_PATH, holder, query, variables, LINEAR_CALL_SECONDS)
+    for name, found in out.items():
+        if found is None:  # no field at the root of Linear's API is ever null
+            raise RuntimeError(f"Entity not found: {name[0].upper()}{name[1:]}")
+    return out
+
 def linear_gql(query, variables):
-    """One GraphQL call, bounded by LINEAR_CALL_SECONDS: it takes its turn in the fleet's pace first, and waits and runs again as
+    """One GraphQL question, bounded by LINEAR_CALL_SECONDS. A command that began with a browser sign-in (fc_signlinear.TOKENS) has it
+    answered through `door`, and stays with that workspace's connection to its end; one that began with a pasted key sends the key.
+    With a key the call takes its turn in the fleet's pace first, and waits and runs again as
     fc_linearwait.answered says, a write never after its answer was lost: one blip of the network must not end a long job. Every state in
     the answer carries compose's name for it (fc_states.read), whatever the workspace's team calls it."""
     note_call(query, variables)
+    if holder := fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY):
+        return fc_states.read(_signed_in(query, variables, holder))
     deadline = time.monotonic() + LINEAR_CALL_SECONDS
     write = query.lstrip().startswith("mutation")
     return fc_states.read(fc_linearwait.answered(lambda limited: _linear_post(query, variables, limited), write, deadline, "linear",
@@ -225,7 +237,7 @@ def fetch_upload(url):
     a url, or a file); a redirect, which Linear answers with for a signed copy, is followed without it. A sign-in's token is not sent at all:
     a tool gives a signed address, fetched like a redirect."""
     holder = fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY)
-    opener, hop, headers, again = urllib.request.build_opener(_NoRedirect), 0, {} if holder else {"Authorization": _authorization()}, True
+    opener, hop, headers = urllib.request.build_opener(_NoRedirect), 0, {} if holder else {"Authorization": fc_config.LINEAR_KEY}
     while True:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme != "https" or (hop == 0 and parts.hostname != UPLOAD_HOST):
@@ -243,11 +255,6 @@ def fetch_upload(url):
         except urllib.error.HTTPError as e:
             where = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
             e.close()
-            if e.code == 401 and hop == 0 and again:
-                again, sent = False, headers["Authorization"]
-                headers = {"Authorization": _authorization(sent)}
-                if headers["Authorization"] != sent:
-                    continue
             if not where or hop == UPLOAD_HOPS:
                 raise RuntimeError(f"Linear answered HTTP {e.code} for the upload"
                                    + (": the link has expired or the key of this workspace cannot see it; read the issue again for a fresh link" if e.code in (400, 401, 403, 404) else "")) from None

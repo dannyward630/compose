@@ -543,16 +543,20 @@ class Doors(unittest.TestCase):
         with self.assertRaisesRegex(ConnectionError, "^Linear's answer to a write was lost.*repeating it$"):
             self.unblock(3, 4)
 
-    def test_an_interrupt_between_the_two_steps_says_what_may_be_missing(self):
-        linear_world.OTHERS.append(("related", uid(9, 2), uid(9, 5)))
+    def test_a_second_step_that_was_never_sent_says_what_may_be_missing_and_not_that_nothing_changed(self):
         real, said = fc_lineardoor.Door.write, io.StringIO()
-        def write(door, tool, arguments, **how):
-            if "isRelatedTo" in arguments["issueRelations"][0]:
-                raise KeyboardInterrupt
-            return real(door, tool, arguments, **how)
-        with mock.patch.object(fc_lineardoor.Door, "write", write), contextlib.redirect_stderr(said), self.assertRaises(KeyboardInterrupt):
-            self.unblock(2, 5)
-        self.assertIn("add it if it is: ENG-2 is related to ENG-5", said.getvalue())
+        for error in (KeyboardInterrupt(), fc_linearmcp._unsent("Linear could not be reached")):
+            def write(door, tool, arguments, **how):
+                if "isRelatedTo" in arguments["issueRelations"][0]:
+                    raise error
+                return real(door, tool, arguments, **how)
+            linear_world.OTHERS[:], linear_world.ISSUES[4]["blockedBy"] = [("related", uid(9, 2), uid(9, 5))], [uid(9, 2)]
+            with self.subTest(error), mock.patch.object(fc_lineardoor.Door, "write", write), contextlib.redirect_stderr(said), self.assertRaises(type(error)) as e:
+                self.unblock(2, 5)
+            text = str(e.exception) or said.getvalue()
+            self.assertIn("The relation was taken off", text)
+            self.assertIn("add it if it is: ENG-2 is related to ENG-5", text)
+            self.assertNotIn("Nothing was changed", text)
 
     # ---------- group: comments, projects, milestones, documents ----------
     def calls(self, query, variables=None):

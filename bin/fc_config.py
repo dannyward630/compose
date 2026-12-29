@@ -558,6 +558,8 @@ def cmd_workspace(a):
         if not key:
             sys.exit("no key read; copy it, then: pbpaste | compose workspace key " + name + (" --linear" if linear else ""))
         fc_auth.set_key(AUTH_PATH, name, "linear" if linear else "openrouter", key)
+        if linear:
+            fc_signlinear.forget(AUTH_PATH, name)
         print(f"{name}: {'Linear' if linear else 'OpenRouter'} key set")
     elif action == "remove":
         if name == "default":
@@ -569,6 +571,7 @@ def cmd_workspace(a):
             except fc_signin.NotConnected as e:  # leaves the block, so nothing is written
                 sys.exit(str(e))
             _, gone = [auth.get(part, {}).pop(name, None) for part in ("workspaces", "oauth")]
+        fc_signlinear.forget(AUTH_PATH, name)
         if cfg.get("workspace") == name:
             cfg["workspace"] = "default"
             print(f"removed the active workspace {name}; now on default")

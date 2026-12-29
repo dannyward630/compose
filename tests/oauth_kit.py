@@ -5,7 +5,7 @@ from unittest import mock
 
 class Kit:
     """What a test may set: `refresh_answer` (status, dict) in place of a renewal's, `slow` (seconds before each tenth of a POST's answer),
-    `scope` as granted, `refuse_viewer`, and `metadata`. `live` holds the Authorization values the GraphQL viewer takes; `seen` is
+    `scope` as granted, and `metadata`. `live` holds the Authorization values the GraphQL viewer takes; `seen` is
     every request as (name, what was sent), and count(name) how many there were.
     Its server for agents, /mcp, takes a live Authorization value only. `calls` is every request to it as (JSON-RPC method, or DELETE; headers;
     body). A test may set `stream` (answers come as an event stream), `cut` (the method whose stream ends inside the answer), `refuse`
@@ -14,7 +14,7 @@ class Kit:
     message of a refusal."""
     def __init__(self):
         self.lock, self.seen, self.clients, self.codes, self.refreshes, self.live = threading.Lock(), [], {}, {}, set(), set()
-        self.refresh_answer, self.slow, self.scope, self.refuse_viewer = None, 0, "read write", False
+        self.refresh_answer, self.slow, self.scope = None, 0, "read write"
         self.calls, self.session, self.stream, self.cut, self.refuse, self.newest, self.last, self.raw, self.tool = [], None, False, None, {}, False, {}, {}, None
         self.tools = [[{"name": "b_tool", "title": "B", "description": "Reads.", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}, "icons": []}],
                       [{"name": "a_tool", "inputSchema": {}, "outputSchema": {"type": "object"}}]]
@@ -76,7 +76,7 @@ class Kit:
             self.live.discard("Bearer " + sent.get("token", "")); self.refreshes.discard(sent.get("token"))
             return 200, {}
         if name == "graphql":
-            if self.refuse_viewer or auth not in self.live:
+            if auth not in self.live:
                 return 401, {"errors": [{"message": "no", "extensions": {"code": "AUTHENTICATION_ERROR"}}]}
             return 200, {"data": {"viewer": {"id": "u1", "name": "Ann Lee", "organization": {"name": "Acme"}}}}
         return 404, {}

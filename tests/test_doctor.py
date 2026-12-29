@@ -544,28 +544,25 @@ class Json(unittest.TestCase):
     def test_json_says_how_linear_and_openrouter_are_connected_from_the_one_call_that_checked_them(self):
         signlinear, path = fc.fc_init.fc_signlinear, self.home / "auth.json"
         ann = {"data": {"viewer": {"id": "u", "name": "Ann\x1b Lee", "organization": {"name": "Acme"}}}}
-        refused = lambda: urllib.error.HTTPError("https://api.linear.app/graphql", 401, "no", {}, io.BytesIO())
-        coded = lambda: Answer({"errors": [{"extensions": {"code": "AUTHENTICATION_ERROR"}}]})
-        forbidden = urllib.error.HTTPError("https://api.linear.app/graphql", 403, "no", {}, io.BytesIO(b"<html>"))
-        link, lost, ended = {"access": "t1", "refresh": "r"}, {"client_id": "c", "lost_at": 1800000000}, signlinear.SignInNeeded("x")
+        link, lost, busy = {"access": "t1", "refresh": "r"}, {"client_id": "c", "lost_at": 1800000000}, fc.fc_linear.fc_linearapi
         def shown(kind, ws, signed_in=False, needs=False, lost_at=None, who=(None, None)):
             return {"kind": kind, "signed_in": signed_in, "needs_sign_in": needs, "lost_at": lost_at, "workspace": ws, "as": who[0], "org": who[1]}
         who = ("Ann Lee", "Acme")
         def stuck(*a, **kw):
             time.sleep(1)
             raise OSError("late")  # its thread outlives the mocks: it must not go on to a call
-        for what, own, default, headers, replies, state, expected in (
+        for what, own, default, keyed, answers, state, expected in (  # what the key's door is asked, and what a sign-in's answers
                 ("missing", None, None, [], [], "missing", shown(None, None)),
-                ("key", "lin-key", link, [], [Answer(ann)], "ok", shown("key", "work", who=who)),
-                ("signed in", link, None, ["Bearer t1"], [Answer(ann)], "ok", shown("link", "work", True, who=who)),
-                ("inherited", None, link, ["Bearer t1"], [Answer(ann)], "ok", shown("link", "default", True, who=who)),
+                ("key", "lin-key", link, [Answer(ann)], [], "ok", shown("key", "work", who=who)),
+                ("signed in", link, None, [], [ann["data"]], "ok", shown("link", "work", True, who=who)),
+                ("inherited", None, link, [], [ann["data"]], "ok", shown("link", "default", True, who=who)),
                 ("lost, and the default's is not used", lost, link, [], [], "rejected", shown("link", "work", needs=True, lost_at=1800000000)),
-                ("renewed", link, None, ["Bearer t1", "Bearer t2"], [refused(), Answer(ann)], "ok", shown("link", "work", True, who=who)),
-                ("refused twice", link, None, ["Bearer t1", "Bearer t2"], [coded(), refused()], "rejected", shown("link", "work", needs=True)),
-                ("ended while asked", link, None, ["Bearer t1", ended], [refused()], "rejected", shown("link", "work", needs=True)),
-                ("no answer to the renewal", link, None, [OSError("Not renewed. Try again.")], [], "unchecked", shown("link", "work", True)),
-                ("forbidden", link, None, ["Bearer t1"], [forbidden], "unchecked", shown("link", "work", True)),
-                ("stuck", link, None, stuck, [], "unchecked", shown("link", "work", True))):
+                ("refused twice", link, None, [], [signlinear.TurnedAway("x")], "rejected", shown("link", "work", needs=True)),
+                ("ended while asked", link, None, [], [signlinear.SignInNeeded("x")], "rejected", shown("link", "work", needs=True)),
+                ("not renewed", link, None, [], [OSError("Not renewed. Try again.")], "unchecked", shown("link", "work", True)),
+                ("no answer", link, None, [], [busy.LinearNoAnswer("x")], "unchecked", shown("link", "work", True)),
+                ("forbidden", link, None, [], [RuntimeError("Forbidden.")], "unchecked", shown("link", "work", True)),
+                ("stuck", link, None, [], stuck, "unchecked", shown("link", "work", True))):
             auth = {"workspaces": {}, "oauth": {}}
             for ws, value in (("work", own), ("default", default)):
                 if value:
@@ -574,18 +571,17 @@ class Json(unittest.TestCase):
             with self.subTest(what), mock.patch.object(fc.fc_config, "AUTH_PATH", path), mock.patch.object(fc.fc_config, "LINEAR_KEY", own if own == "lin-key" else None), \
                     mock.patch.object(fc_steps, "STEPS", ()), mock.patch.object(fc.fc_ready, "LIMIT", 0.5 if what == "stuck" else 30), \
                     mock.patch.object(fc.fc_ready, "GRACE", 0.1), self.serve(openrouter=Answer({})), \
-                    mock.patch.object(fc_lineartools, "daily"), mock.patch.object(signlinear, "header", side_effect=headers) as header, mock.patch.object(signlinear, "post", side_effect=replies) as post:
+                    mock.patch.object(fc_lineartools, "daily"), mock.patch.object(signlinear, "door", side_effect=answers) as door, mock.patch.object(signlinear, "post", side_effect=keyed) as post:
                 out = fc.fc_ready.report()
-                self.assertEqual((out["keys"]["linear"], out["accounts"]["linear"], post.call_count), (state, {**expected, "problem": None}, len(replies)))
-                if what == "renewed":
-                    self.assertEqual([c.kwargs["refused"] for c in header.call_args_list], [None, "Bearer t1"])
+                self.assertEqual((out["keys"]["linear"], out["accounts"]["linear"], post.call_count, door.call_count), (state, {**expected, "problem": None}, len(keyed), 1 if what == "stuck" else len(answers)))
                 if what in ("signed in", "inherited"):
+                    self.assertEqual((door.call_args.args[:2], door.call_args.args[-1] < fc.fc_ready.LIMIT), ((path, expected["workspace"]), True))
                     with mock.patch.dict(os.environ, {"COMPOSE_NO_PREFLIGHT": "1"}):
-                        self.assertEqual((fc.fc_init.check_key("linear")[0], header.call_count), ("unchecked", 1))
+                        self.assertEqual((fc.fc_init.check_key("linear")[0], door.call_count), ("unchecked", 1))
                 if what == "lost, and the default's is not used":
                     self.assertEqual(fc.fc_init.key_problems()[0], ["the Linear sign-in has ended or is refused: sign in again: compose workspace connect work --linear"])
-                if what == "no answer to the renewal":
-                    header.side_effect = headers
+                if what == "not renewed":
+                    door.side_effect = answers
                     self.assertEqual(fc.fc_init.key_problems()[1], ["WARNING: could not check the Linear sign-in (Not renewed. Try again): the work may stop later if it is bad"])
         for spaces, kind, ws in (({"default": {"openrouter": "sk-d"}}, "key", "default"), ({"default": {"openrouter": "sk-d"}, "work": {"openrouter": ""}}, None, None)):
             fc_auth.write_auth(path, {"workspaces": spaces})
