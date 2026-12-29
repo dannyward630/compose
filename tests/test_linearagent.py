@@ -6,7 +6,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")] + ["linear_world"]: sys.modules.pop(_m, None)
-import fc_auth, fc_linearagent, fc_lineargql, fc_linearstore, fc_signin, fc_signlinear
+import fc_auth, fc_linearagent, fc_lineargql, fc_signin, fc_signlinear
 import linear_world
 from linear_world import uid
 
@@ -48,7 +48,7 @@ class Doors(unittest.TestCase):
                     self.ask(text, {**ids, "f": f})
 
     BOARD = "query($p: ID!) { issues(first: 100, filter: {project: {id: {eq: $p}}}) { nodes { identifier description labels { nodes { name } } } } }"
-    BLOCKED = "query($p: ID!) { issues(filter: {project: {id: {eq: $p}}}) { nodes { identifier inverseRelations { nodes { issue { identifier } } } } } }"
+    BLOCKED = "query($p: ID!) { issues(filter: {project: {id: {eq: $p}}}) { nodes { identifier inverseRelations { nodes { issue { identifier state { name } } } } } } }"
 
     LABELLED = BOARD.replace(" description", "")
 
@@ -72,38 +72,37 @@ class Doors(unittest.TestCase):
         linear_world.ISSUES[3]["blockedBy"].clear()  # no updatedAt tells of it
         self.assertEqual(self.board(self.BLOCKED), ["ListIssues", "RetrieveEntities"])
 
-    def test_what_compose_wrote_is_read_again(self):
-        self.many()
-        self.board(self.LABELLED)
-        linear_world.ISSUES[1].update(labels=[uid(4, 3)])  # no updatedAt tells of it
-        fc_linearstore.forget(self.ask.path, "acme", ["eng-2", "ENG-99"])
-        self.assertEqual(self.board(self.LABELLED), ["ListIssues", "RetrieveEntities"])
-        self.assertEqual(self.board(self.LABELLED), ["ListIssues"])
+    def test_a_list_somebody_looks_at_has_no_ticket_that_left(self):
+        self.board()
+        linear_world.ISSUES.pop(4)
+        for question, more in ((self.LABELLED, {}), (self.BOARD, {"description": {"contains": "```compose"}})):  # `linear list`, and next-task-id
+            with self.subTest(more):
+                self.ask(question.replace("($p: ID!)", "($f: IssueFilter)").replace("{project: {id: {eq: $p}}}", "$f"), {"f": {"project": {"id": {"eq": uid(7, 1)}}, **more}})
 
-    def test_a_write_during_the_first_read_is_not_lost(self):
-        self.many()
-        listed = self.ask.kit.answers["ListIssues"]
-        def writing(a):
-            answer = listed(a)
-            linear_world.ISSUES[1].update(labels=[])
-            fc_linearstore.forget(self.ask.path, "acme", [uid(9, 2)])
-            return answer
-        self.ask.kit.answers["ListIssues"] = writing
-        fc_linearagent.answer(self.ask.path, "acme", self.LABELLED, {"p": uid(7, 1)}, time.monotonic() + 60)
-        self.ask.kit.answers["ListIssues"] = listed
-        self.board(self.LABELLED)
+    def test_what_ground_reads_is_kept_and_a_ticket_that_is_gone_is_looked_for_once(self):
+        import fc_groundsrc
+        self.board(fc_groundsrc.ISSUES_QUERY)
+        self.assertEqual(self.board(fc_groundsrc.ISSUES_QUERY), ["ListIssues"])
+        linear_world.ISSUES.pop(4)
+        self.assertGreater(len(self.board(self.BLOCKED)), 3)
+        self.assertEqual(self.board(self.BLOCKED), ["ListIssues", "RetrieveEntities"])
 
-    def test_the_store_ends_with_its_time_and_with_its_sign_in(self):
-        self.many()
-        self.board(self.LABELLED)
-        linear_world.ISSUES[1].update(labels=[])
-        with mock.patch.object(fc_linearstore, "KEEP_SECONDS", 0):
-            self.board(self.LABELLED)
-        linear_world.ISSUES[1].update(labels=[uid(4, 5)])
-        access = self.ask.kit.tokens()[1]["access_token"]
-        with fc_auth.change(self.ask.path) as auth:
-            auth["oauth"]["acme"]["linear"]["access"] = access
-        self.board(self.LABELLED)
+    def test_lists_come_newest_first(self):
+        for n, i in enumerate(linear_world.ISSUES):
+            i["createdAt"] = f"2026-12-0{1 + n * 3 % 7}T08:00:00.000Z"
+        first = lambda found: [i["identifier"] for i in found]
+        for question, f in ((self.LABELLED, "{project: {id: {eq: $p}}}"), (self.BOARD, "{project: {id: {eq: $p}}}"), (self.LABELLED, "{parent: {id: {eq: $p}}}")):
+            with self.subTest(question, f=f):
+                text, given = question.replace("{project: {id: {eq: $p}}}", f), {"p": uid(9, 1) if "parent" in f else uid(7, 1)}
+                self.assertEqual(first(self.ask(text, given)["issues"]["nodes"]), first(linear_world.key(text, given)["issues"]["nodes"]))
+
+    def test_only_the_text_of_a_ticket_asked_for_itself_counts_for_an_edit(self):
+        fc_linearagent._given.clear()
+        self.ask("query($id: String!) { issue(id: $id) { description parent { description } children { nodes { description } } } }", {"id": "ENG-2"})
+        self.board(self.BOARD.replace(" description", "").replace("identifier", "identifier parent { description }"))
+        self.assertEqual(list(fc_linearagent._given), [("Issue", uid(9, 2))])
+        self.board()
+        self.assertEqual(len(fc_linearagent._given), 6)
 
     def test_a_ticket_that_slips_between_two_pages_is_found(self):
         self.many()
@@ -120,10 +119,10 @@ class Doors(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "^Entity not found: Issue$"):
             self.ask("query($id: String!) { issue(id: $id) { id } }", {"id": "ENG-99"})
 
-    def test_the_readiness_of_a_story_is_two_calls(self):
+    def test_the_readiness_of_a_story_is_three_calls(self):
         import fc_readiness
         self.ask(fc_readiness.READINESS_TREE, {"id": "ENG-2"})
-        self.assertEqual([tool for tool, _ in self.ask.kit.ran], ["RetrieveEntities", "ListDocuments"])
+        self.assertEqual([tool for tool, _ in self.ask.kit.ran], ["RetrieveEntities", "ListDocuments", "RetrieveEntities"])
 
     def test_children_past_one_window_are_read_and_a_list_that_moved_is_read_again(self):
         self.many()
@@ -138,10 +137,28 @@ class Doors(unittest.TestCase):
         got = fc_linearagent.answer(self.ask.path, "acme", question, {"id": "ENG-2"}, time.monotonic() + 60)
         self.assertEqual(len(got["issue"]["children"]["nodes"]), 61)
 
-    def test_a_relation_whose_direction_is_not_plain_is_refused(self):
-        row = {"id": "a", "relations": [{"id": "r", "type": "blocks", "issue": {"id": "b"}}]}
+    def test_a_blocker_whose_direction_is_not_plain_is_refused_and_another_kind_left_out(self):
+        blockers = lambda word: fc_linearagent.thing("Issue", {"id": "a", "relations": [{"type": word, "issue": {"id": "b"}}]}, None)["inverseRelations"]({})
+        self.assertEqual((len(blockers("blocked by")), blockers("similar to")), (1, []))
         with self.assertRaises(fc_linearagent.Changed):
-            fc_linearagent.thing("Issue", row, None)["inverseRelations"]({})
+            blockers("blocks")
+
+    def test_what_does_not_say_that_it_is_whole_is_refused(self):
+        retrieve, listed = self.ask.kit.answers["RetrieveEntities"], self.ask.kit.answers["ListIssues"]
+        def children(change):
+            def answer(a):
+                out = retrieve(a)
+                out["entities"][0]["subIssues"] = change(out["entities"][0]["subIssues"])
+                return out
+            return {"RetrieveEntities": answer}, "query { issue(id: \"ENG-2\") { children { nodes { identifier } } } }"
+        def time_of(a):
+            out = listed(a)
+            out["items"][0]["updatedAt"] = "2026-12-29"
+            return out
+        for what, (answers, question) in {"a plain list": children(lambda v: v["items"]), "no count": children(lambda v: {**v, "page": {"hasMore": False}}),
+                                          "a day in place of a time": ({"ListIssues": time_of}, self.BOARD)}.items():
+            with self.subTest(what), mock.patch.dict(self.ask.kit.answers, answers), self.assertRaises(fc_linearagent.Changed):
+                fc_linearagent.answer(self.ask.path, "acme", question, {"p": uid(7, 1)}, time.monotonic() + 60)
 
     def test_which_ticket_a_comment_is_in_cannot_be_said(self):
         with self.assertRaisesRegex(RuntimeError, "delete the comment in Linear"):

@@ -159,7 +159,7 @@ def _issue_row(i):
             "relations": lambda: [other("isBlockedBy", _by(ISSUES, b)) for b in i["blockedBy"]] + [other("isBlocking", x) for x in ISSUES if i["id"] in x["blockedBy"]],
             "comments": lambda: [_comment_row(c) for c in COMMENTS if c["issue"] == i["id"] and not c.get("parent")]}
 
-ENTITIES = {"Issue": lambda id: (found := _by(ISSUES, id)) and _issue_row(found)}  # kind -> the whole row of an id, or None
+ENTITIES = {"Issue": lambda id: (found := _by(ISSUES, id)) and _issue_row(found), "Document": lambda id: _by(DOCUMENTS, id)}  # kind -> the whole row of an id, or None
 
 def _retrieve(a):
     found = [(e["type"], ENTITIES[e["type"]](e["id"])) for e in a["entities"]]
