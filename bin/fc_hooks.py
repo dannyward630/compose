@@ -386,7 +386,10 @@ def hook_program():
         path = json.load(sys.stdin).get("transcript_path")
     except (OSError, ValueError, AttributeError):
         path = None
-    key = next((k for k in fc_harness.rows() if fc_harness.home_dir(k).resolve() in Path(path).resolve().parents), None) if path else fc_config.session_harness()
+    if not path:
+        return fc_harness.HARNESSES.get(fc_config.session_harness(), {})
+    above = {*Path(path).parents, *Path(path).resolve().parents}  # as spelled too: a sessions folder may be a link to another disk
+    key = next((k for k in fc_harness.rows() if above & {fc_harness.home_dir(k), fc_harness.home_dir(k).resolve()}), None)
     return fc_harness.HARNESSES.get(key, {})
 
 def cmd_skillcheck(a):

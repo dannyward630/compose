@@ -600,7 +600,9 @@ class Reenter(unittest.TestCase):
 
     def test_a_manager_whose_program_has_no_stop_hook_is_told_to_watch_itself(self):
         parks = "Never start a compose watch or compose factory watch yourself: the Stop hook parks one after each of your turns and its event wakes you.\n"
-        codex, proj = "/ch/sessions/2026/rollout-1.jsonl", Path("/w/.compose/shop")
+        home, disk = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (home / "sessions").symlink_to(disk)  # sessions kept on another disk
+        codex, proj = str(home / "sessions" / "rollout-1.jsonl"), Path("/w/.compose/shop")
         for event, env, own in (({"transcript_path": codex}, {}, True),  # a Codex hook gets no CODEX_THREAD_ID: its transcript tells
                                 ({"transcript_path": None}, {"COMPOSE_HARNESS": "codex"}, True), ({}, {"CODEX_THREAD_ID": "t"}, True),
                                 ({"transcript_path": "/h/.claude/projects/x/s.jsonl"}, {"CODEX_THREAD_ID": "t"}, False), ({}, {}, False), ("not JSON", {}, False)):
@@ -608,7 +610,7 @@ class Reenter(unittest.TestCase):
                     mock.patch.object(fc.fc_manager, "is_manager", return_value=True), mock.patch.object(fc.fc_manager, "holds_factory", return_value=True), \
                     mock.patch.object(fc.fc_manager, "manager_projects", return_value=[proj]), mock.patch.object(fc.fc_manager, "manager_handoff", return_value=Path("/w/h.md")), \
                     mock.patch.object(sys, "stdin", io.StringIO(event if isinstance(event, str) else json.dumps(event))):
-                out, _ = self.reenter({"HERDR_PANE_ID": "w1:p9", "CODEX_HOME": "/ch", **env})
+                out, _ = self.reenter({"HERDR_PANE_ID": "w1:p9", "CODEX_HOME": str(home), **env})
             self.assertEqual(parks in out, not own)
             for line in ("`compose watch --repo /w --project shop --from orchestrator --timeout 240`", "`compose factory watch --timeout 240`"):
                 self.assertEqual(line in out, own, line)
