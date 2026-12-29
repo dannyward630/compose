@@ -1,11 +1,12 @@
 import hermetic  # first: no test sees the real home
 import os, sys, threading, time, unittest
+from unittest import mock
 from pathlib import Path
 os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")] + ["linear_world"]: sys.modules.pop(_m, None)
-import fc_auth, fc_linearagent, fc_lineargql, fc_signin, fc_signlinear
+import fc_auth, fc_change, fc_linear, fc_linearagent, fc_lineargql, fc_signin, fc_signlinear
 import linear_world
 from linear_world import uid
 
@@ -96,6 +97,18 @@ class Doors(unittest.TestCase):
         self.assertEqual(self.sent(), [])
         self.update(uid(9, 2), removedLabelIds=[story], addedLabelIds=[task])
         self.assertEqual(self.sent()[0]["labels"], [{"type": "remove", "ids": [story]}, {"type": "add", "ids": [task]}])
+
+    def test_an_undo_replaces_only_the_text_its_change_was_checked_against(self):
+        now = linear_world.ISSUES[1]["description"]
+        write = lambda query, variables: fc_linearagent.answer(self.ask.path, "acme", query, variables, time.monotonic() + 60)
+        def read(ident):
+            self.gave(2)
+            return {"id": uid(9, 2), "description": now}
+        with mock.patch.object(fc_linear, "linear_issue", read), mock.patch.object(fc_linear, "linear_gql", write):
+            with self.assertRaisesRegex(RuntimeError, "changed meanwhile"):
+                fc_change.linear_restore("ENG-2", {"description": "Before"}, "What the last sync read")
+            fc_change.linear_restore("ENG-2", {"description": "Before"}, now.replace("- [ ]", "* [ ]"))
+        self.assertEqual(linear_world.ISSUES[1]["description"], "Before")
 
     # ---------- group: comments, projects, milestones, documents ----------
 
