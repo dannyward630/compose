@@ -300,7 +300,7 @@ class ComposeCli(unittest.TestCase):
 
     def test_the_stored_pane_is_the_childs_herdr_pane_and_the_role_is_dropped(self):
         done = subprocess.CompletedProcess([], 0, "ok", "")
-        with unittest.mock.patch.dict(os.environ, {"HERDR_PANE_ID": "old", "HERDR_SESSION": "work", "HERDR_SOCKET_PATH": "/s/work.sock", "COMPOSE_ROLE": "orchestrator"}), \
+        with unittest.mock.patch.dict(os.environ, {"HERDR_PANE_ID": "old", "HERDR_SESSION": "work", "HERDR_SOCKET_PATH": "/s/work.sock", "COMPOSE_ROLE": "orchestrator", "CLAUDE_CODE_SESSION_ID": "loop", "CODEX_THREAD_ID": "loop"}), \
              unittest.mock.patch.object(ft.subprocess, "run", return_value=done) as run:
             self.assertEqual(ft.compose_cli(["status"], pane="p9", herdr="personal"), "ok")
             ft.compose_cli(["status"], pane="p9")
@@ -309,6 +309,7 @@ class ComposeCli(unittest.TestCase):
         self.assertEqual([(e["HERDR_PANE_ID"], e["HERDR_SESSION"], e["HERDR_SOCKET_PATH"]) for e in envs],
                          [("p9", "personal", "/s/work.sock"), ("p9", "work", "/s/work.sock"), ("old", "work", "/s/work.sock")])
         self.assertFalse(any("COMPOSE_ROLE" in e for e in envs))
+        self.assertEqual([[k in e for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")] for e in envs], [[False] * 2, [True] * 2, [True] * 2])  # the loop's own is not another session's manager's
 
 
 FEATURE = "## Decisions so far\n\n- D1: Google only (product owner)\n- D2: 30 day sessions\n"

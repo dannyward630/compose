@@ -1,7 +1,7 @@
 """The build loop's decision step: what is in flight, and which ready stories to start next."""
 import copy, hashlib, json, os, re, subprocess, sys, time, traceback
 from pathlib import Path
-import fc_change, fc_config, fc_core, fc_crew, fc_delivery, fc_linearapi, fc_herdr, fc_fleet, fc_linear, fc_load, fc_plan, fc_prd, fc_readiness, fc_reconcile, fc_repos, fc_tasks
+import fc_change, fc_config, fc_core, fc_crew, fc_delivery, fc_harness, fc_linearapi, fc_herdr, fc_fleet, fc_linear, fc_load, fc_plan, fc_prd, fc_readiness, fc_reconcile, fc_repos, fc_tasks
 import fc_factorystate, fc_lead, fc_openstacks
 
 JUDGE_LIMIT = 6
@@ -179,6 +179,8 @@ def compose_cli(args, stdin=None, pane=None, herdr=None):
         env[fc_fleet.session_var()] = pane
         if herdr:
             env["HERDR_SESSION"] = herdr
+            if herdr != fc_herdr.herdr_name():  # the loop's own conversation is not that manager's
+                env = {k: v for k, v in env.items() if k not in fc_harness.conversation_vars().values()}
     try:
         p = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "compose.py"), *map(str, args)], input=stdin,
                            stdin=None if stdin is not None else subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=CLI_TIMEOUT)
