@@ -40,9 +40,9 @@ def in_transit(e):
         return e.code >= 500
     return isinstance(e, (socket.timeout, TimeoutError, ConnectionError, urllib.error.URLError, http.client.HTTPException))
 
-def within(seconds, fn, limit=CALL_SECONDS):
+def within(seconds, fn, limit=CALL_SECONDS, late=None):
     """fn() run in a thread of its own and given up on after `seconds`, what is left of the call's `limit`: a reply that trickles in keeps
-    urlopen's per-read timeout from ever firing. The thread goes on, so fn itself must send nothing after that."""
+    urlopen's per-read timeout from ever firing. The thread goes on, so fn itself must send nothing after that. `late()` is the error then."""
     box = {}
     def work():
         try:
@@ -53,21 +53,21 @@ def within(seconds, fn, limit=CALL_SECONDS):
     t.start()
     t.join(max(0, seconds))
     if t.is_alive():
-        raise RuntimeError(f"Linear gave no answer within {limit}s; a write may still have gone through, so read the issue before repeating it")
+        raise late() if late else RuntimeError(f"Linear gave no answer within {limit}s; a write may still have gone through, so read the issue before repeating it")
     if "err" in box:
         raise box["err"]
     return box["out"]
 
-def answered(ask, write, deadline, service, policy, limit=CALL_SECONDS):
-    """What ask(times it was rate-limited) gives, each try in its turn of fc_pace's `service` and all of them before `deadline`
-    (time.monotonic()). A rate-limited call did not run, so it holds every process off, waits as long as Linear says (while that fits in the
+def answered(ask, write, deadline, service, turn, limit=CALL_SECONDS, late=None):
+    """What ask(times it was rate-limited) gives, turn() before each try, and all of them before `deadline` (time.monotonic(); `late` as
+    within has it). `service` is its name in fc_pace. A rate-limited call did not run, so it holds every process off, waits as long as Linear says (while that fits in the
     time left) and runs again, saying so on stderr. A read that failed in transit is run again after each of TRANSIENT_WAITS while that fits
     in the time left, and raises LinearNoAnswer when none of its tries is answered. A write is never run again, since it may have landed."""
     limited = transient = 0
     while True:
-        fc_pace.wait(service, policy, deadline - time.monotonic(), "Linear")
+        turn()
         try:
-            return within(deadline - time.monotonic(), lambda: ask(limited), limit)
+            return within(deadline - time.monotonic(), lambda: ask(limited), limit, late)
         except LinearRateLimited as e:
             fc_pace.hold(service, e.wait)
             if e.wait > deadline - time.monotonic() or limited == RETRIES:

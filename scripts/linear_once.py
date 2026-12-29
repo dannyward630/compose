@@ -1,12 +1,16 @@
 """What the scripts beside this one share: one sign-in to Linear in the browser, some reading with it, its end, and one file that is written
 whatever fails once somebody signed in. The token is held in memory only, and nothing of the real ~/.compose is read: compose's modules are
 imported in functions, once `main` made a throwaway home that stands in for it."""
-import json, os, re, shutil, signal, string, sys, tempfile, time
+import json, os, re, shutil, signal, string, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 PIECE = 24  # characters of a secret that are looked for on their own
 LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)  # str.lower may change the length
 BY_HAND = "end it by hand in Linear's settings, under Security & access, at the authorized applications"
+VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")  # of the form with a handshake: the first is asked for, each is one a script can go on with
+LIMIT = 8 * 1024 * 1024
+SECONDS = 60  # for a whole answer
+PAGES = 1000
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
 
@@ -45,12 +49,164 @@ class Job:
         raise NotImplementedError
 
 
+def lost(status=None):
+    import fc_linearmcp
+    return fc_linearmcp.Trouble("gave no whole answer: the answer was lost", "lost", status)
+
+def refusal(status, answer):
+    import fc_linearmcp
+    error = answer.get("error") if isinstance(answer, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    code = code if type(code) is int else None
+    return fc_linearmcp.Trouble(f"refused the request (HTTP status {status}" + (f", code {code})" if code is not None else ")"),
+                                "error with a null id" if isinstance(error, dict) and answer.get("id") is None else "refused", status, code)
+
+class Server:
+    """The server at `url`, spoken to with one Authorization value: start(), then request(), pages() or tools(), then close(). `until` is the
+    time.monotonic() after which nothing more is asked or waited for."""
+    def __init__(self, url, authorization):
+        import fc_signin
+        if not (url.startswith("https://") or fc_signin.LOCAL and url.startswith(fc_signin.LOCAL + "/")):
+            raise ValueError("only https is spoken")
+        self.url, self.authorization = url, authorization
+        self.last, self.agreed = 0, {}  # the last request's id, and the version and session headers of every request after the handshake
+        self.until, self.seconds = float("inf"), None  # `seconds` for a whole answer, when it is not SECONDS
+        self.came = {}  # `status`, `headers` and `bytes` of the last reply, there as soon as they are, also when its answer is lost then
+        self.said, self.end = {}, None  # the server's answer to the handshake, and why the last list of pages() ended
+
+    def _ask(self, verb, body, headers, id, seconds):
+        """(status, reply headers, answer) of one request; the answer is None for a message without an `id`."""
+        import fc_linearmcp, fc_signin
+        out, came = [], {}
+        self.came = came
+        seconds = min(seconds, self.until - time.monotonic())
+        if seconds <= 0:
+            raise fc_linearmcp.Trouble("was not asked further: the time for it was over", "out of time")
+        def run():
+            req = urllib.request.Request(self.url, data=body, method=verb, headers={
+                "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "compose", "Authorization": self.authorization, **headers})
+            try:
+                try:
+                    r = urllib.request.build_opener(fc_signin._NoRedirect).open(req, timeout=seconds)
+                except urllib.error.HTTPError as e:
+                    r = e
+                with r:
+                    came.update(status=r.code, headers=r.headers)
+                    if r.code >= 300:
+                        try:
+                            text = r.read(LIMIT)
+                            came["bytes"] = len(text)
+                            answer = json.loads(text)
+                        except Exception:  # noqa: BLE001  the status says it
+                            answer = None
+                    elif id is None:
+                        answer = None
+                    elif r.headers.get_content_type() == "text/event-stream":
+                        answer = fc_linearmcp.streamed(r, lambda text: fc_linearmcp.answer_in(text, id), limit=LIMIT, came=came)
+                    else:
+                        text = r.read(LIMIT + 1)
+                        came["bytes"] = len(text)
+                        if len(text) > LIMIT:
+                            raise fc_linearmcp.Trouble("gave an answer that is too long", "too long")
+                        try:
+                            answer = fc_linearmcp.answer_in(text, id) if text.strip() else None  # json.loads drops a byte order mark
+                        except (ValueError, RecursionError):
+                            raise fc_linearmcp.Trouble("gave an answer that is not JSON", "not JSON", r.code) from None
+                    out.append((r.code, r.headers, answer))
+            except fc_linearmcp.Trouble as e:
+                out.append(e)
+            except Exception:  # noqa: BLE001  its text may repeat a header
+                out.append(lost(came.get("status")))
+        # in a thread: a socket's own timeout starts again with every byte
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(seconds)
+        got = out[0] if out else lost(came.get("status"))
+        if isinstance(got, fc_linearmcp.Trouble):
+            raise got
+        return got
+
+    def exchange(self, method, params, headers, id=None):
+        """(status, reply headers, answer) of one JSON-RPC message, whatever the status: the one place that sends one. Without `id` it is a notification."""
+        message = {"jsonrpc": "2.0", **({} if id is None else {"id": id}), "method": method, **({} if params is None else {"params": params})}
+        return self._ask("POST", json.dumps(message).encode(), headers, id, self.seconds or SECONDS)
+
+    def request(self, method, params=None, headers=None):
+        """The result of one request. `headers` stand in for those the handshake agreed on."""
+        import fc_linearmcp
+        self.last += 1
+        status, _, answer = self.exchange(method, params, self.agreed if headers is None else headers, self.last)
+        if status >= 300 or answer and "error" in answer:
+            raise refusal(status, answer)
+        if not answer:
+            raise lost(status)
+        if not isinstance(answer["result"], dict):
+            raise fc_linearmcp.Trouble("gave an answer Compose cannot use", "not usable", status)
+        return answer["result"]
+
+    def start(self):
+        """The handshake; what the server said of itself."""
+        import fc_linearmcp
+        said = self.said = self.request("initialize", {"protocolVersion": VERSIONS[0], "capabilities": {}, "clientInfo": fc_linearmcp.CLIENT}, {})
+        session = self.came["headers"].get("Mcp-Session-Id")  # an empty one is none
+        if said.get("protocolVersion") not in VERSIONS:
+            raise fc_linearmcp.Trouble("speaks a version Compose does not know", "unknown version")
+        if session and not re.fullmatch(r"[!-~]+", session):
+            raise fc_linearmcp.Trouble("gave an answer Compose cannot use", "not usable")
+        self.agreed = {"MCP-Protocol-Version": said["protocolVersion"], **({"Mcp-Session-Id": session} if session else {})}
+        status, _, answer = self.exchange("notifications/initialized", None, self.agreed)
+        if status >= 300:
+            raise refusal(status, answer)
+        return said
+
+    def pages(self, params=None, headers=None):
+        """Each page of the server's list of tools as it comes, a dict whose `tools` are dicts; `end` then says why it was the last. `params` go with each request."""
+        import fc_linearmcp
+        self.end, seen, sent = None, set(), params
+        for _ in range(PAGES):
+            page = self.request("tools/list", sent, headers)
+            if not isinstance(page.get("tools"), list) or not all(isinstance(t, dict) for t in page["tools"]):
+                raise fc_linearmcp.Trouble("gave a list of tools Compose cannot use", "not usable")
+            cursor = page.get("nextCursor", self)
+            self.end = "no cursor" if cursor is self else "a null cursor" if cursor is None else \
+                "a cursor that is no string" if not isinstance(cursor, str) else "a cursor seen before" if cursor in seen else None
+            yield page
+            if self.end:
+                return
+            seen.add(cursor)  # an empty one is a cursor too
+            sent = {**(params or {}), "cursor": cursor}
+        raise fc_linearmcp.Trouble("gave a list of tools without an end", "too long")
+
+    def tools(self):
+        """Every tool the server lists, as it gave them, in its order."""
+        return [t for page in self.pages() for t in page["tools"]]
+
+    def result(self, tool, arguments):
+        """What one call of a tool gave, as it came. It needs no handshake."""
+        import fc_linearmcp
+        return self.request("tools/call", *fc_linearmcp.newest("tools/call", {"name": tool, "arguments": arguments}, tool))
+
+    def call(self, tool, arguments):
+        """The object one call of a tool gave (data)."""
+        import fc_linearmcp
+        return fc_linearmcp.data(self.result(tool, arguments))
+
+    def close(self):
+        """End the session, as far as the server lets a client do that."""
+        import fc_linearmcp
+        if "Mcp-Session-Id" in self.agreed:
+            try:
+                self._ask("DELETE", None, self.agreed, None, 5)
+            except fc_linearmcp.Trouble:
+                pass
+        self.agreed = {}
+
 def reader(authorization, secrets, allowed, seconds):
     """Linear's server for agents, which is sent only what `allowed(method, params)` lets through, for `seconds` from now. `notes` has one entry for
     each request, `limits` the headers about limits, `now` those of the last reply, `answer` its JSON; the session's id goes to `secrets`."""
-    import fc_linearmcp, fc_signin, fc_signlinear
+    import fc_signin, fc_signlinear
 
-    class Reader(fc_linearmcp.Server):
+    class Reader(Server):
         def __init__(self):
             super().__init__(fc_signlinear.MCP, authorization)
             self.notes, self.limits, self.now, self.answer, self.until = [], {}, {}, None, time.monotonic() + seconds

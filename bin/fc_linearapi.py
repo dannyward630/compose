@@ -151,7 +151,8 @@ def linear_gql(query, variables):
     note_call(query, variables)
     deadline = time.monotonic() + LINEAR_CALL_SECONDS
     write = query.lstrip().startswith("mutation")
-    return fc_states.read(fc_linearwait.answered(lambda limited: _linear_post(query, variables, limited), write, deadline, "linear", linear_pace, LINEAR_CALL_SECONDS))
+    return fc_states.read(fc_linearwait.answered(lambda limited: _linear_post(query, variables, limited), write, deadline, "linear",
+                                                 lambda: fc_pace.wait("linear", linear_pace, deadline - time.monotonic(), "Linear"), LINEAR_CALL_SECONDS))
 
 def user_filter(ref):
     """The Linear filter for the user `ref` names: a name, a display name or an email, whatever its case (`users`, `list --assignee`)."""
