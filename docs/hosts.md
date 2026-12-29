@@ -131,7 +131,7 @@ Each project says in `asked` which `--repo` led to it, exactly as it was given.
 Folders of one repository print its projects once: `asked` is the first of them and `asked_too` lists the others.
 
 `compose fleet --machines` prints how this Mac and the browser and verify hosts are doing, for a panel to poll; it writes nothing and moves no load hold.
-The hosts are those `config.json` names, at its top level or in the active workspace: one that only a project's verify.json sets is not listed.
+The hosts are those `config.json` names, at its top level or in the active workspace, with `BP_HOST` in the environment in place of the browser host: one that only a project's verify.json sets is not listed.
 Each machine has a `state`: `online`, `offline` (Tailscale says so, with `last_seen`; it is not contacted) or `silent` (ssh failed or took over 6 seconds).
 Its `cores`, `load` and `memory` are `null` when they were not read.
 `marks`, `guard` and `busiest` are this Mac's alone, since compose guards the load nowhere else.
