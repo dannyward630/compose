@@ -86,11 +86,18 @@ def set_key(path, workspace, kind, value):
     with change(path) as auth:
         put_key(auth, workspace, kind, value)
 
+def read_config(path):
+    """The settings in the config.json at `path`, {} when there is none. One that holds no JSON object is a ValueError, as one that does not parse is."""
+    cfg = json.loads(Path(path).read_text()) if Path(path).exists() else {}
+    if not isinstance(cfg, dict):
+        raise ValueError(f"{path} holds no JSON object: fix it")
+    return cfg
+
 def old_keys(config_path, env_path):
     """[(name, path)] for every key still in config.json or .env: name is where it sits in that file, never its value."""
     config_path, env_path, found = Path(config_path), Path(env_path), []
     if config_path.exists():
-        cfg = json.loads(config_path.read_text())
+        cfg = read_config(config_path)
         found += [(k, config_path) for k in ("openrouter_api_key", "linear_api_key") if k in cfg]
         for name, ws in cfg.get("workspaces", {}).items():
             found += [(f"workspaces.{name}.{k}", config_path) for k in ("openrouter_api_key", "linear_api_key") if k in ws]
@@ -104,7 +111,7 @@ def old_keys(config_path, env_path):
 def _moved(config_path, env_path, auth):
     """(cfg, env text, lines): config.json and .env without the old keys that go into auth, which is changed in place; None for a
     file that stays as it is. Nothing is written."""
-    cfg = json.loads(config_path.read_text()) if config_path.exists() else {}
+    cfg = read_config(config_path)
     env_lines = env_path.read_text().splitlines(keepends=True) if env_path.exists() else []
     lines, dirty_cfg = [], False
 

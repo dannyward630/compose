@@ -148,6 +148,13 @@ class KeyMove(unittest.TestCase):
         self.assertEqual(fc_auth.move_keys(self.cfg, self.env, self.auth), [])
         self.assertEqual([p.read_bytes() for p in (self.cfg, self.env, self.auth)], snap)
 
+    def test_a_config_that_holds_no_object_is_refused_as_one_that_does_not_parse_and_stays_as_it_is(self):
+        for text in ("{", "[]", "null", '"x"'):
+            self.cfg.write_text(text)
+            for read in (fc_auth.read_config, lambda p: fc_auth.old_keys(p, self.env), lambda p: fc_auth.move_keys(p, self.env, self.auth)):
+                with self.subTest(text), self.assertRaises(ValueError): read(self.cfg)
+            self.assertEqual((self.cfg.read_text(), self.auth.exists()), (text, False))
+
     def test_env_file_alone_and_missing_files(self):
         self.assertEqual(fc_auth.old_keys(self.cfg, self.env), [])
         self.assertEqual(fc_auth.move_keys(self.cfg, self.env, self.auth), [])

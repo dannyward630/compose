@@ -128,7 +128,7 @@ def check_effort(where, model, effort):
 
 
 def read_config():
-    return json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
+    return fc_auth.read_config(CONFIG_PATH)
 
 BROWSER_HOST_NAME = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.@:%+-]*")  # what ssh takes as a host: never a leading "-", which it reads as an option
 
