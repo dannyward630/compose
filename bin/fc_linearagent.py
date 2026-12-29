@@ -183,6 +183,204 @@ def _viewer(door, field):
 
 
 # ---------- group: reading tickets ----------
+for _tool, _inputs in {
+        "RetrieveEntities": ["entities.type", "entities.id", "selectByType"], "ListDocuments": ["parent.type", "parent.id", "limit", "skip", "select"],
+        "ListIssueLabels": ["view.type", "view.team.id", "includeGroups", "limit", "skip", "select"]}.items():
+    EXPECTED[_tool] = sorted({*EXPECTED.get(_tool, ()), *_inputs})  # another group may use the same tool
+
+# To confirm with the real server, all down to FIELDS["Issue"]: the names and forms of an issue's fields. What is not as it is written here is Changed.
+TYPES = {t: t for t in ("triage", "backlog", "unstarted", "started", "completed", "canceled")}
+TYPES["duplicate"] = "canceled"  # as the ordinary API has it, and fc_tasks.state_name counts on it
+# A relation's type as this issue sees it, in the words UpdateIssue takes: (the ordinary API's list that holds it, its type there). A bare
+# "blocks" is not taken: it would not say which of the two blocks the other.
+RELATIONS = {"isBlocking": ("relations", "blocks"), "isBlockedBy": ("inverseRelations", "blocks"), "isDuplicateOf": ("relations", "duplicate"),
+             "isDuplicatedBy": ("inverseRelations", "duplicate"), "isRelatedTo": ("relations", "related")}
+LABELS = {"offset": 0, "limit": PAGE, "select": {"id": True, "name": True, "parent": {"select": {"id": True, "name": True}}}}
+PERSON = {"select": {"id": True, "name": True, "displayName": True, "email": True}}
+COMMENT = {"id": True, "body": True, "createdAt": True, "author": {"select": {"name": True}}}
+
+# ----- the safe edit; the frame's section gets this from the writing group, and then it goes from here
+_given = {}  # (kind, id) -> the text this process was last given
+
+def gave(kind, id, text):
+    _given[kind, id] = text or ""
+# -----
+
+def _nodes(connection):
+    """What is selected of each thing of a connection."""
+    return next((part.tree for part in connection.tree if part.name == "nodes"), ())
+
+def _with(row, *names):
+    """`row`, when it holds all of `names`."""
+    if not isinstance(row, dict) or any(name not in row for name in names):
+        raise Changed
+    return row
+
+def _part(*names):
+    """The reader of a thing inside a row, of which only `names` are used, or None for none."""
+    return lambda value, row, door: value and {name: _with(value, *names)[name] for name in names}
+
+def _all(value):
+    """The things of a list inside a row, when the row holds all of them."""
+    if isinstance(value, dict) and (value.get("page") or {}).get("hasMore") is not False:
+        raise Changed
+    return items(value)
+
+def _state(value, row, door):
+    if _with(row, "status", "statusType")["statusType"] not in TYPES or not isinstance(row["status"], str):
+        raise Changed
+    return {"name": row["status"], "type": TYPES[row["statusType"]]}
+
+def _description(value, row, door):
+    if value is not None and not isinstance(value, str):
+        raise Changed
+    gave("Issue", row["id"], value)
+    return value
+
+def _searchable(value, row, door):
+    return f"{_with(row, 'title', 'description')['title']} {row['description'] or ''}"
+
+def _issue_labels(value, row, door):
+    out = []
+    for label in _all(value):
+        parent = _part("id", "name")(_with(label, "id", "name", "parent")["parent"], label, door)
+        if parent and label["name"].lower().startswith(parent["name"].lower() + "/"):  # a label's name is without its group's
+            raise Changed
+        out.append({"id": label["id"], "name": label["name"], "parent": parent})
+    return out
+
+def _children(f):
+    return {"offset": 0, "limit": PAGE, "select": {**select("Issue", _nodes(f)), "archivedAt": True}}
+
+def _alive(row):
+    """Whether the ordinary API lists the issue when it is not asked for the archived ones."""
+    return not row.get("trashed") and _with(row, "archivedAt")["archivedAt"] is None
+
+def _related(f):
+    other = [part for part in _nodes(f) if part.name in ("issue", "relatedIssue")]
+    return {"offset": 0, "limit": PAGE, "select": {"id": True, "type": True, "issue": {"select": select("Issue", [x for part in other for x in part.tree])}}}
+
+def _relations(connection):
+    here, there = ("issue", "relatedIssue") if connection == "relations" else ("relatedIssue", "issue")
+    def read(value, row, door):
+        out = []
+        for r in _all(value):
+            if _with(r, "id", "type", "issue")["type"] not in RELATIONS:
+                raise Changed
+            held, type = RELATIONS[r["type"]]
+            if held == connection:
+                out.append({"id": r["id"], "type": type, here: thing("Issue", row, door), there: thing("Issue", _with(r["issue"], "id"), door)})
+        return out
+    return "relations", _related, read
+
+def _comments(value, row, door):
+    """An issue's comments and the replies to them, which the ordinary API gives in one list."""
+    out = []
+    for c in _all(value):
+        for one in (c, *_all(_with(c, "replies")["replies"])):
+            _with(one, *COMMENT)
+            out.append({**{name: one[name] for name in ("id", "body", "createdAt")}, "user": _part("name")(one["author"], one, door)})
+    return out
+
+def _project_in(value, row, door):
+    """The project of an issue. Its documents are one more call, and not the read an edit starts from."""
+    names = ("title", "content", "url", "updatedAt")
+    def documents(arguments):
+        found = door.pages("ListDocuments", {"parent": {"type": "Project", "id": value["id"]}, "select": {name: True for name in names}})
+        return [{name: _with(d, *names)[name] for name in names} for d in found]
+    return value and {**_part("id", "name")(value, row, door), "documents": documents}
+
+def _team_in(value, row, door):
+    team = _with(value, "id", "name", "issueStates")
+    def labels(arguments):
+        kept = door.__dict__.setdefault("team_labels", {})  # one question may ask the same team for many issues
+        if team["id"] not in kept:
+            names = {"id": True, "name": True, "isGroup": True, "groupType": True, "parent": LABELS["select"]["parent"]}
+            view = {"type": "Team", "team": {"id": team["id"]}}
+            kept[team["id"]] = [_with(l, *names) for l in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "select": names})]
+        return [l for l in kept[team["id"]] if fc_lineargql.passes(l, arguments.get("filter"))]
+    def states(arguments):
+        found = [_with(s, "id", "name", "stateType", "position") for s in _all(team["issueStates"])]
+        if any(s["stateType"] not in TYPES for s in found):
+            raise Changed
+        return [{"id": s["id"], "name": s["name"], "type": TYPES[s["stateType"]], "position": s["position"]} for s in found]
+    return {"id": team["id"], "name": team["name"], "states": states, "labels": labels}
+
+ATTACHMENT = ("id", "title", "sourceType", "url")
+FIELDS["Issue"] = {
+    **{name: (name, True, plain) for name in ("id", "identifier", "title", "url", "createdAt", "updatedAt", "archivedAt")},
+    "description": ("description", True, _description),
+    "searchableContent": (None, lambda f: {"title": True, "description": True}, _searchable),
+    "state": (None, lambda f: {"status": True, "statusType": True}, _state),
+    "labels": ("labels", LABELS, _issue_labels),
+    "parent": ("parentIssue", lambda f: {"select": select("Issue", f.tree)}, lambda value, row, door: thing("Issue", value, door)),
+    "children": ("subIssues", _children, lambda value, row, door: [thing("Issue", child, door) for child in _all(value) if _alive(child)]),
+    "relations": _relations("relations"), "inverseRelations": _relations("inverseRelations"),
+    "project": ("project", {"select": {"id": True, "name": True}}, _project_in),
+    "team": ("team", {"select": {"id": True, "name": True, "issueStates": {"select": {"id": True, "name": True, "stateType": True, "position": True}}}}, _team_in),
+    "projectMilestone": ("projectMilestone", {"select": {"id": True, "name": True}}, _part("id", "name")),
+    "assignee": ("assignee", PERSON, _part(*PERSON["select"])),
+    "comments": ("comments", {"offset": 0, "limit": PAGE, "select": {**COMMENT, "replies": {"select": COMMENT}}}, _comments),
+    "attachments": ("attachments", {"offset": 0, "limit": PAGE, "select": {name: True for name in ATTACHMENT}},
+                    lambda value, row, door: [_part(*ATTACHMENT)(a, row, door) for a in _all(value)])}
+
+def _read(door, ids, selection):
+    """The rows of the issues `ids`, None for one Linear does not have, each list inside them whole. Every text of a ticket that is given out
+    comes from here, so that two reads of the same text are equal."""
+    found = door.entities("Issue", ids, selection)
+    for row in found:
+        if row:
+            _complete(door, row, selection)
+    return found
+
+def _complete(door, row, selection):
+    """Read what is left of each list that `row`, and what is in it, holds only a window of."""
+    for name, how in selection.items():
+        inside = how.get("select") if isinstance(how, dict) else None
+        if not inside:
+            continue
+        value = _with(row, name)[name]
+        if "limit" in how:
+            value = row[name] = _rest(door, _with(row, "id")["id"], name, how, value)
+        for part in value if isinstance(value, list) else items(value) if isinstance(value, dict) and "items" in value else [value]:
+            if part is not None:
+                _complete(door, _with(part), inside)
+
+def _rest(door, id, name, how, value):
+    """Every thing of the list `name` of the issue `id`, of which `value` is the first window. A list that moved between two windows is read again."""
+    def window(at):
+        [row] = door.entities("Issue", [id], {"id": True, name: {**how, "offset": at}})
+        return _with(row, name)[name]
+    for again in range(3):
+        value = window(0) if again else value
+        if isinstance(value, list):  # not a window, so all of it
+            return value
+        found, total = list(items(value)), (value.get("page") or {}).get("totalCount")
+        while True:
+            page = value.get("page")
+            if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool):
+                raise Changed
+            if not page["hasMore"] or page.get("totalCount") != total:
+                break
+            value = window(len(found))
+            if not items(value):
+                break
+            found += items(value)
+        ids = [_with(x, "id")["id"] for x in found]
+        if not page["hasMore"] and len(set(ids)) == len(ids) and page.get("totalCount") == total and total in (None, len(ids)):
+            return found
+    raise RuntimeError("What was asked for kept changing in Linear while it was read, so it was not read whole. Try again in a moment.")
+
+@root("issue")
+def _issue(door, field):
+    [row] = _read(door, [field.arguments["id"]], select("Issue", field.tree))
+    if not row:
+        raise RuntimeError("Entity not found: Issue")  # the ordinary API's own words, which callers compare
+    return thing("Issue", row, door)
+
+@root("comment")
+def _comment(door, field):
+    raise RuntimeError("Linear does not show which ticket a comment is in through a browser sign-in, so delete the comment in Linear.")
 
 
 # ---------- group: writing tickets and relations ----------

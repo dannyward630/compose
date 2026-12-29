@@ -132,6 +132,50 @@ TOOLS["GetCurrentUser"] = lambda a: {"user": {"id": USERS[0]["id"], "name": USER
 
 
 # ---------- group: reading tickets ----------
+def _cut(row, select):
+    """What a tool gives of `row` for a selection: a list in a window with its page, and a field it does not know is refused by a KeyError."""
+    out = {"id": row["id"]} if "id" in row else {}
+    for name, how in select.items():
+        value = row[name]() if callable(row[name]) else row[name]
+        inside = (lambda x: _cut(x, how["select"])) if isinstance(how, dict) and "select" in how else lambda x: x
+        if isinstance(value, list):
+            at, most = (how.get("offset", 0), how.get("limit", 50)) if isinstance(how, dict) else (0, 50)
+            cut = [inside(x) for x in value[at:at + most]]
+            value = {"page": {"offset": at, "count": len(cut), "totalCount": len(value), "hasMore": at + most < len(value)}, "items": cut} if isinstance(how, dict) and "limit" in how else cut
+        elif value is not None:
+            value = inside(value)
+        out[name] = value
+    return out
+
+def _comment_row(c):
+    return {**c, "author": _by(USERS, c["user"]), "replies": lambda: [_comment_row(r) for r in COMMENTS if r.get("parent") == c["id"]]}
+
+def _issue_row(i):
+    state, label = _by(STATES, i["state"]), lambda id: {**_by(LABELS, id), "parent": _by(LABELS, _by(LABELS, id)["parent"])}
+    other = lambda type, of, by, x: {"id": uid(11, ISSUES.index(of) * 100 + ISSUES.index(by)), "type": type, "issue": lambda: _issue_row(x)}
+    return {**i, "status": state["name"], "statusType": state["type"], "labels": [label(l) for l in i["labels"]], "parentIssue": lambda: i["parent"] and _issue_row(_by(ISSUES, i["parent"])),
+            "subIssues": lambda: [_issue_row(k) for k in ISSUES if k["parent"] == i["id"]], "project": _by(PROJECTS, i["project"]), "projectMilestone": _by(MILESTONES, i["projectMilestone"]),
+            "team": {**_by(TEAMS, i["team"]), "issueStates": [{**s, "stateType": s["type"]} for s in STATES]}, "assignee": _by(USERS, i["assignee"]),
+            "relations": lambda: [other("isBlockedBy", i, _by(ISSUES, b), _by(ISSUES, b)) for b in i["blockedBy"]] + [other("isBlocking", x, i, x) for x in ISSUES if i["id"] in x["blockedBy"]],
+            "comments": lambda: [_comment_row(c) for c in COMMENTS if c["issue"] == i["id"] and not c.get("parent")]}
+
+ENTITIES = {"Issue": lambda id: (found := _by(ISSUES, id)) and _issue_row(found)}  # kind -> the whole row of an id, or None
+
+def _retrieve(a):
+    found = [(e["type"], ENTITIES[e["type"]](e["id"])) for e in a["entities"]]
+    if not all(row for _, row in found):
+        return "Entity not found"
+    return {"entities": [_cut(row, a["selectByType"][kind]) for kind, row in found]}
+
+def _listed(found, a):
+    at, most = a.get("skip", 0), a["limit"]
+    return {"items": [_cut(row, a["select"]) for row in found[at:at + most]], "page": {"offset": at, "count": len(found[at:at + most]), "hasMore": at + most < len(found)}}
+
+TOOLS["RetrieveEntities"] = _retrieve
+TOOLS["ListDocuments"] = lambda a: _listed([d for d in DOCUMENTS if d["project"] == a["parent"]["id"]], a)
+TOOLS["ListIssueLabels"] = lambda a: _listed([{**l, "parent": _by(LABELS, l["parent"])} for l in LABELS], a)
+COMMENTS.append({"id": uid(10, 2), "issue": uid(9, 3), "parent": uid(10, 1), "body": "Seen", "createdAt": "2026-12-22T08:00:00.000Z", "user": uid(1, 1)})
+ISSUES[2]["attachments"].append({"id": uid(12, 1), "title": "A plan", "sourceType": "github", "url": "https://github.com/acme/shop/pull/1"})
 
 
 # ---------- group: writing tickets and relations ----------
