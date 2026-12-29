@@ -1,4 +1,4 @@
-import json, os, re, sys, threading, time
+import json, os, re, shlex, sys, threading, time
 from pathlib import Path
 import fc_core, fc_config, fc_herdr, fc_fleet, fc_plan, fc_tasks, fc_worktree, fc_linear, fc_models, fc_stack, fc_screens
 
@@ -180,8 +180,11 @@ def steer_teammate(proj, tid, text, release=False):
     if fc_screens.on(agent):  # the host may call it idle or working, and text typed there would answer it
         err = "agent_blocked"
     else:
-        stopped = status in ("idle", "blocked") or status == "working" and not release and fc_fleet.send_keys(agent, "esc")
+        stopped = status == "idle" or status == "working" and not release and fc_fleet.send_keys(agent, "esc")
         err = fc_fleet.prompt(agent, text)[1]  # a host refuses one at a question
+    if release:
+        why = "it waits at a question. Once that is answered" if err == "agent_blocked" else f"{err}. When it can"
+        return not err, err and f"did not take the release: {why}, send it: compose crew prompt --project {proj.name} --role {shlex.quote(f'tests-{tid}')} {shlex.quote(text)}"
     if err == "agent_blocked":
         return False, "is not paused: it waits at a question and carries on once that is answered, so tell it to stop then"
     if err:
@@ -266,9 +269,10 @@ def cmd_hold(a):
             if entry is None:
                 print(release_wait(proj, tasks.get(tid), tid, a.reason))
                 continue
-            print(f"{tid} released")
+            became = ""
             if entry.get("teammate"):  # only a teammate this hold paused: one that started since is mid-turn and left alone
-                steer_teammate(proj, tid, TEAMMATE_RELEASE.format(issue=(tasks.get(tid) or {}).get("linear", tid)), release=True)
+                _, became = steer_teammate(proj, tid, TEAMMATE_RELEASE.format(issue=(tasks.get(tid) or {}).get("linear", tid)), release=True)
+            print(f"{tid} released" + (f"; its test teammate {became}" if became else ""))
             if no_change:
                 false_alarm(proj, tid)
             fc_linear.linear_note(tasks.get(tid), "Released")

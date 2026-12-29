@@ -288,18 +288,21 @@ class TeammateSteer(HoldCase):
         for status, screen, did, said, flag in (("working", None, ["send-keys", "prompt"], "is paused", True), ("idle", None, ["prompt"], "is paused", True),
                                                 (None, None, ["prompt"], "may still be at work", True), ("unknown", None, ["prompt"], "may still be at work", True),
                                                 ("blocked", None, ["prompt"], "is not paused: it waits at a question", None),  # the host refuses the prompt
+                                                ("error", None, ["prompt"], "may still be at work", True),  # Rex: read as blocked, yet it takes the prompt
                                                 ("idle", trust, [], "is not paused: it waits at a question", None), ("working", trust, [], "is not paused: it waits at a question", None)):
             with self.subTest(status=status, screen=screen):
                 calls = []
                 def herdr(*args, **kw):
                     if args[1] == "get":
-                        return {"agent": {"agent_status": status}}
+                        return {"agent": {"agent_status": "blocked" if status == "error" else status}}
                     calls.append(args[1])
                     return None if status == "blocked" else {}
                 with mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_change.fc_screens, "on", return_value=screen):
                     self.assertIn(f"its test teammate {'was told to pause, but its turn could not be stopped, so it ' if 'may' in said else ''}{said}", self.hold(only="002", reason="x"))
                     self.assertEqual((calls, fc.fc_tasks.held(self.proj)["002"].get("teammate")), (did, flag))
-                    self.hold(release="002")
+                    fc.fc_change.save_hold(self.proj, {"002": {"reason": "x", "teammate": True}})  # as an earlier hold that paused it left it
+                    out = self.hold(release="002")
+                    self.assertEqual("its test teammate did not take the release: it waits at a question. Once that is answered, send it: compose crew prompt --project" in out, flag is None, out)
 
 
 class PauseKeeps(unittest.TestCase):
