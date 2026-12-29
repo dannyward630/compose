@@ -678,7 +678,8 @@ compose.main()"""
         (compose / "repos.json").write_text(json.dumps({"default": {"acme/web": str(self.home / "gone")}}))  # and drops this
         files = lambda: {str(f): f.read_bytes() for f in self.home.rglob("*") if f.is_file()}
         before = files()
-        self.cli()
+        with mock.patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": "1"}):  # Apple's Python keeps its own under the home
+            self.cli()
         self.assertEqual(files(), before)
 
 
