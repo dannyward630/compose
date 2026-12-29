@@ -6,7 +6,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")] + ["linear_world"]: sys.modules.pop(_m, None)
-import fc_auth, fc_labels, fc_linearagent, fc_linearapi, fc_lineargql, fc_linearws, fc_planstate, fc_signin, fc_signlinear
+import fc_auth, fc_labels, fc_linearagent, fc_linearapi, fc_lineardocs, fc_lineardoor, fc_lineargql, fc_linearws, fc_planstate, fc_signin, fc_signlinear
 import linear_world
 from linear_world import uid
 
@@ -24,6 +24,11 @@ class Doors(unittest.TestCase):
     """Every question is asked through both doors of one made-up workspace, and the answers are the same."""
     def setUp(self):
         self.ask = linear_world.both(self, fc_auth, fc_signin, fc_signlinear, fc_linearagent)
+
+    def test_two_groups_cannot_give_the_same_name(self):
+        for table in (fc_lineardoor.ROOTS, fc_lineardoor.FIELDS):
+            with self.assertRaises(KeyError):
+                table[next(iter(table))] = None
 
     # ---------- group: teams, people, labels, files, the viewer ----------
     def test_who_is_signed_in(self):
@@ -220,10 +225,10 @@ class Doors(unittest.TestCase):
         real = dict(answers)
         def refused(query, variables, error, text, **changed):
             answers.update(real, **changed)
-            fc_linearagent._titles.clear()
+            fc_lineardocs._titles.clear()
             with self.assertRaisesRegex(error, text):
                 self.answer(query, variables)
-        with mock.patch.object(fc_linearagent.fc_linearmcp, "tools", return_value=[{"name": "RetrieveEntities"}]):
+        with mock.patch.object(fc_lineardoor.fc_linearmcp, "tools", return_value=[{"name": "RetrieveEntities"}]):
             refused(by_slug, {"s": SLUG}, fc_linearagent.Refused, "slugId", RetrieveEntities="Field 'slugId' does not exist on Project")
         refused(DOCUMENTS % "id", {"p": uid(7, 99)}, RuntimeError, "^Entity not found: Project$", ListDocuments={"page": {"hasMore": False}, "documents": []})
         refused(DOCUMENTS % "id", {"p": PROJECT}, fc_linearagent.Changed, "", ListDocuments={"page": {"hasMore": False}, "documents": [{"createdAt": "2026-12-01"}]})
@@ -238,14 +243,14 @@ class Doors(unittest.TestCase):
 
     def test_a_search_goes_through_every_title_once_for_terms_in_a_row(self):
         search = "query($t: String!) { searchDocuments(term: $t, first: 50) { nodes { id title url content createdAt updatedAt project { id name } } } }"
-        fc_linearagent._titles.clear()
+        fc_lineardocs._titles.clear()
         got, ran = self.calls(search, {"t": "prd"})
         self.assertEqual(([d["title"] for d in got["searchDocuments"]["nodes"]], ran), (["PRD"], ["ListDocuments", "RetrieveEntities"]))
         self.assertEqual(self.calls(search, {"t": "nothing like it"})[1], [])
 
     def test_an_edit_is_written_only_over_the_text_that_was_read(self):
         write = lambda text: self.ask(WRITE_DOCUMENT, {"id": DOCUMENT, "in": {"content": text}})
-        fc_linearagent._given.clear()
+        fc_lineardocs._given.clear()
         with self.assertRaisesRegex(RuntimeError, "^The document changed meanwhile, so nothing was written. Read it again and repeat the edit.$"):
             write("never read")
         self.ask(READ_DOCUMENT, {"id": DOCUMENT})
