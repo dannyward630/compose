@@ -399,6 +399,18 @@ class Doors(unittest.TestCase):
                     self.answer("mutation($id: String!) { issueUpdate(id: $id, input: {description: \"One\\nTwo\\nThree\\nMine\"}) { success } }", {"id": uid(9, 2)})
                 self.assertEqual((linear_world.ISSUES[1]["description"], len(came)), ("One\nA person's word\nThree\n", 1))
 
+    def test_no_look_at_the_tools_comes_between_the_check_and_the_write(self):
+        self.gave(2)
+        order, call = [], fc_linearmcp.call
+        def noted(path, holder, tool, *a, before=None, **how):
+            def sent():
+                before and before()
+                order.append(tool)
+            return call(path, holder, tool, *a, before=sent, **how)
+        with mock.patch.object(fc_linearmcp, "call", noted), mock.patch.object(fc_lineardoor.fc_lineartools, "daily", lambda *a: order.append("look")):  # one is due after every call
+            self.update(uid(9, 2), description="New\n")
+        self.assertEqual(order, ["RetrieveEntities", "RetrieveEntities", "UpdateIssue", "look"])
+
     def test_a_text_that_linear_cut_and_did_not_say_so_is_not_written_over(self):
         text = "".join(f"Line {n}\n" for n in range(100))
         linear_world.ISSUES[1]["description"] = linear_world.DOCUMENTS[0]["content"] = linear_world.PROJECTS[0]["content"] = text
@@ -421,13 +433,19 @@ class Doors(unittest.TestCase):
         forty = lambda t: "\n".join(t.split("\n")[:40])
         paged = lambda **more: lambda part: {**part, "page": {**part["page"], **more}}
         for cut, window in ((forty, same), (lambda t: forty(t)[:-3], same), (same, lambda part: ""), (same, lambda part: {**part, "page": {}}), (same, paged(hasMore=True)), (same, paged(totalCount=161)), (same, paged(totalCount=99)),
-                            (same, lambda part: None), (same, lambda part: {"page": part["page"]}), (same, lambda part: {"page": {**part["page"], "lines": []}})):
+                            (same, lambda part: None), (same, lambda part: {"page": part["page"]}), (same, lambda part: {"page": {**part["page"], "lines": []}}),
+                            (lambda t: "\n".join(t.split("\n")[:80]) + "\n", lambda part: {"page": {"hasMore": False}, "text": ""})):  # a blank last line, and nothing that says where the window is
             self.ask.kit.answers["RetrieveEntities"] = odd(cut, window)
             for kind, name, which, id in things:
                 with self.subTest(kind), self.assertRaisesRegex(fc_linearwait.TextChanged, f"whole text of {which}, so nothing was written"):
                     edit(kind, name, id)
         self.assertEqual({linear_world.ISSUES[1]["description"], linear_world.DOCUMENTS[0]["content"], linear_world.PROJECTS[0]["content"]}, {text})
         self.ask.kit.answers["RetrieveEntities"] = whole
+        linear_world.ISSUES[1]["description"] = text.strip()  # a last line that is not blank proves the place without a count
+        self.ask.kit.answers["RetrieveEntities"] = odd(same, lambda part: {**part, "page": {"hasMore": False}})
+        edit("issue", "description", uid(9, 2))
+        self.assertEqual(linear_world.ISSUES[1]["description"], text.strip() + "Mine\n")
+        linear_world.ISSUES[1]["description"], self.ask.kit.answers["RetrieveEntities"] = text, whole
         for kind, name, _, id in things:
             self.ask.kit.ran.clear()
             edit(kind, name, id)

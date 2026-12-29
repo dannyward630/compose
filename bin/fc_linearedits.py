@@ -40,7 +40,13 @@ def replace(door, kind, id, new, tool, arguments):
     looks whether that is still the text the edit was made from. One reading is good for one edit, since Linear may keep a text otherwise
     than it was written."""
     read = _memory().pop((kind, id.lower()), [])
-    answer = door.write(tool, arguments, before=lambda: check(door, kind, id, read, new))
+    def before():
+        door.busy = True
+        try:
+            check(door, kind, id, read, new)
+        finally:
+            door.busy = False
+    answer = door.write(tool, arguments, before=before)
     _memory()["replaced", kind, id.lower()] = read[-1]
     return answer
 
@@ -58,7 +64,9 @@ def _whole(part, text):
     if not isinstance(rest, list) or not rest or not all(isinstance(line, str) for line in rest) or "\n".join(rest).strip() != lines[-1].strip():
         return False
     fewest = len((text or "").rstrip().split("\n")) if (text or "").strip() else 0  # it may count the blank lines at the end, or not
-    return "totalCount" not in page or type(page["totalCount"]) is int and fewest <= page["totalCount"] < len(lines) + len(rest)
+    if "totalCount" not in page:
+        return bool(lines[-1].strip()) or not text  # a blank last line does not prove that the window is of the text's end
+    return type(page["totalCount"]) is int and fewest <= page["totalCount"] < len(lines) + len(rest)
 
 def _holds(new, old, now):
     """Whether `new` keeps what is different between the readings `old` and `now`, line by line: then it loses nothing, whichever it was made from."""

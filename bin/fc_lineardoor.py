@@ -34,6 +34,7 @@ class Door:
     """The tools, for one question of the workspace `holder`: nothing is sent after `deadline` (time.monotonic())."""
     def __init__(self, path, holder, deadline):
         self.path, self.holder, self.deadline = path, holder, deadline
+        self.busy = False  # a text is being checked for a write, which has to leave right after: no look at the tools in between
 
     def read(self, tool, arguments, **how):
         return self._call(tool, arguments, False, **how)
@@ -60,7 +61,7 @@ class Door:
 
     def _look(self, how):
         """A look at the list of tools, when all the time it may take is left: an answer Linear gave is never lost to it."""
-        if self.deadline - time.monotonic() > fc_lineartools.LOOK_SECONDS:
+        if not self.busy and self.deadline - time.monotonic() > fc_lineartools.LOOK_SECONDS:
             how(self.path, self.holder)
 
     def pages(self, tool, arguments, most=PAGE, enough=None):
