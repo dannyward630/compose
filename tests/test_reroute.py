@@ -516,7 +516,8 @@ class FixScope(unittest.TestCase):
             for p in patches: stack.enter_context(p)
             with self.assertRaises(SystemExit) as exit:
                 fc.fc_verify.verify_rounds(wt, proj, {"main_repo": str(wt)}, SimpleNamespace(fix=len(stages) - 1, skip_review=True), [], 0)
-        return exit.exception.code, asked, said, ran, json.loads((proj / "results" / "verify.json").read_text())["passed"]
+        self.final = json.loads((proj / "results" / "verify.json").read_text())
+        return exit.exception.code, asked, said, ran, self.final["passed"]
 
     def test_a_kept_fix_reassesses_the_top_task_for_scope_once_before_the_next_round_and_a_second_fix_asks_nothing(self):
         code, asked, _, ran, passed = self.rounds([False, False, True])
@@ -531,6 +532,7 @@ class FixScope(unittest.TestCase):
     def test_a_scope_reassessment_not_recorded_says_why_runs_no_further_round_and_fails_verify(self):
         code, asked, said, ran, passed = self.rounds([False, True], reassess=RuntimeError("Linear: down"))
         self.assertEqual((len(asked), "verify FAIL  route not recorded for 002: Linear: down" in said, ran, code, passed), (1, True, [0], 1, False))
+        self.assertEqual(self.final["unrouted"], {"002": "Linear: down"})
 
 
 class LedgerVerdicts(unittest.TestCase):
@@ -673,7 +675,8 @@ class LedgerRerun(unittest.TestCase):
              mock.patch.object(fc.fc_verify, "verify_failed"), mock.patch.object(fc.fc_layergate, "layer_pass", return_value=[]), mock.patch.object(fc.fc_linear, "linear_reconcile"), mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_core, "sh", git_says("")):
             with self.assertRaises(SystemExit) as exit:
                 fc.fc_verify.verify_rounds(repo, proj, {"main_repo": main} if main else {}, SimpleNamespace(fix=fix, skip_review=False), rounds, 0)
-        return exit.exception.code, order, run.call_args_list, rounds, cu.call_args_list, fixer, json.loads((proj / "results" / "verify.json").read_text())["passed"], repo, proj, reports
+        self.final = json.loads((proj / "results" / "verify.json").read_text())
+        return exit.exception.code, order, run.call_args_list, rounds, cu.call_args_list, fixer, self.final["passed"], repo, proj, reports
 
     def test_without_a_raise_the_stages_run_once_and_after_round_follows_the_recorded_evidence_with_the_main_checkout_and_base(self):
         for main in None, "/main/checkout":
@@ -696,6 +699,7 @@ class LedgerRerun(unittest.TestCase):
             with self.subTest(runs=len(stages)):
                 code, order, ran, rounds, asked, fixer, passed, *_ = self.rounds(stages, after, fix=1)
                 self.assertEqual((code, passed, len(ran), len(asked), fixer.call_count), (1, False, len(stages), len(stages), 0))
+                self.assertEqual(self.final["unrouted"], {"001": "Linear: down"})
 
 
 class SweepReads(unittest.TestCase):

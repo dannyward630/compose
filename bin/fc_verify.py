@@ -234,7 +234,9 @@ def run_stages(repo, proj, cfg, a, tests=None):
             report["story_acceptance"] = story = fc_accept.story_acceptance(cfg, proj, diff, repo=repo, fresh=getattr(a, "fresh", False))
             for line in fc_accept.report_lines(story, proj.name):
                 print(line)
-            for r in fc_accept.story_gate(proj, story) if gate else []:  # as a task's: else a later FAST verify, which skips the judge, could never clear it
+            unmet = fc_accept.story_gate(proj, story) if gate else []  # as a task's: else a later FAST verify, which skips the judge, could never clear it
+            report["story_failed"] = len(unmet)  # kept: which ones fail the round follows labels that can change later
+            for r in unmet:
                 ok = False
                 findings.append(fc_fixround.Finding(f"[high] story acceptance criterion not met ({r['task'].removeprefix('story-')}, p={r['p_not_met']}): {r['criterion']}", "acceptance"))
         except Exception as e:  # noqa: BLE001
@@ -531,9 +533,9 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
             tests = fix_tests(fc_tasks.built_tasks(proj), fixed)
             if tests is None:
                 fc_core.say("fix    scope  the fix changed a file no task names; the next round runs the full checks")
-            unrouted = fc_reroute.catch_up(main, proj, fc_tasks.load_tasks(proj), [top], base, ("scope",)) if top else {}
-            fc_reroute.say_unrouted(unrouted)
-            if unrouted:
+            failed = fc_reroute.catch_up(main, proj, fc_tasks.load_tasks(proj), [top], base, ("scope",)) if top else {}
+            fc_reroute.say_unrouted(failed)
+            if failed:
                 break
         else:
             if note := fc_accept.no_change_note({"failed": fc_accept.gated(cfg, proj, report)}, proj.name):  # a story's criteria too
@@ -554,6 +556,8 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     if layered:
         final["layers"] = layered
         print("\n\n".join(layered))
+    if failed:
+        final["unrouted"] = failed  # {task id: why}: the routes Linear did not take, which ended the verify
     if left_out:
         final["left_out"] = left_out
     (proj / "results").mkdir(exist_ok=True)
@@ -575,9 +579,10 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     lost = fc_ledger.unsaved()
     if lost:
         ok = final["passed"] = False
+        final["unsaved"] = [r["event_id"] for r in lost]
         if full:
             final["submit"] = fc_tasks.verify_submit(proj, False)
-        fc_core.say("verify FAIL  evidence not saved: " + ", ".join(r["event_id"] for r in lost))
+        fc_core.say("verify FAIL  evidence not saved: " + ", ".join(final["unsaved"]))
         fc_core.atomic_write(results, json.dumps(final, indent=2))
     (proj / "results" / "resume.json").unlink(missing_ok=True)
     fc_core.say((f"review {'PASS' if ok else 'FAIL'} (review and acceptance only; the full verify runs the checks and e2e)" if review_only else

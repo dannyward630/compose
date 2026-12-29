@@ -42,6 +42,7 @@ class AcceptanceGate(unittest.TestCase):
                 got, report, findings = fc.fc_verify.run_stages(repo, proj, {"review": False, **cfg}, a)
             self.assertEqual((bool(got), [f.kind for f in findings.parts]), (ok, [] if ok else ["acceptance"]), (sid, text, cfg))
             self.assertEqual(report["acceptance_gate"], cfg.get("acceptance_gate", True), "the round keeps the gate it was judged by, for the app")
+            self.assertEqual(report["story_failed"], int(not ok), "how many of them failed the round: the labels that decide it can change")
 
 
 class LayerPassVerify(unittest.TestCase):

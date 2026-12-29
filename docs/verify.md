@@ -516,6 +516,9 @@ The `check` line in the verify log also shows the last 20 lines of that output.
 `check_artifacts` in verify.json lists folders or files, relative to the repo (for example `e2e/test-results`), that a failing check's tool writes; each is copied beside the saved output into `results/checks/<name>-artifacts/`, so the next round's run does not wipe it.
 The reflect and every fix round read the check's failing tests (unittest's `FAIL:` and `ERROR:` lines), then the end of the output, then that path.
 
+`results/verify.json` also says what failed a verify beside its checks, e2e and review.
+Each round has `acceptance_gate` and `story_failed` (how many of the stories' criteria failed it), and the verify itself has `layers`, `unrouted` (the tasks whose route Linear did not take, and why) or `unsaved` (the evidence rows that could not be kept) when one of them failed it.
+
 When the harness itself fails, for example a jev or browser crash, a missing tool, or a port in use, verify reports `TOOL ERROR` and retries once.
 It never sends that failure to a fix round.
 A review whose confirmation call fails, with no confirmed high, is the same: the `review` line says `TOOL ERROR` and names the error, and `FAIL` stays for a confirmed high.

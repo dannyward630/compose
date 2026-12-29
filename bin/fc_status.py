@@ -102,7 +102,8 @@ def board(repo, proj):
     stamp = board_stamp(repo, proj)
     if (same := same_stamp(_board, proj, stamp)) is not None:
         return same
-    tasks = fc_tasks.load_tasks(proj)
+    cache = fc_tasks.linear_cache(proj)
+    tasks = cache["tasks"]
     trunk_head = project_head(repo, proj)
     facts = {**branch_facts(repo, proj, trunk_head), "cache": cache, "rounds": fc_routecost.rounds(proj)}
     facts["released"] = fc_blockers.released(repo, proj, tasks, trunk_head)[0] if trunk_head else {}  # outside blockers whose code the trunk holds
@@ -130,26 +131,40 @@ def built(row):
 FAILED_STATES = ("failed", "contradiction", "rejected_size", "rejected_docs", "rejected_scope", "rejected_regression", "rejected_tampered", "interrupted")
 
 def verify_why(vd):
-    """The few words behind a failed verify, from the last round of its verify.json: which stage failed and how many cases, and
-    whether every failure was the tooling (browser, harness) rather than the code. "" when the file says nothing."""
+    """The few words behind a failed verify, from its verify.json: which stages of the last round failed and how many cases, what failed it
+    outside the stages, and whether every failure was the tooling (browser, harness) rather than the code. A judge's warning fails nothing,
+    so it is not named. "" when the file says nothing."""
     rounds = vd.get("rounds") or []
     last = rounds[-1] if rounds and isinstance(rounds[-1], dict) else {}
-    why, failed, tool = [], 0, 0
-    for stage in ("checks", "e2e"):
-        rows = last.get(stage) or []
+    why, tool = [], []  # tool: per reason, whether it was the tooling alone
+    def add(text, tooling=False):
+        why.append(text)
+        tool.append(tooling)
+    for stage, rows in (("checks", last.get("checks") or last.get("scoped") or []), ("e2e", last.get("e2e") or [])):  # a fix round that fails its own tests runs only `scoped`
         bad = [r for r in rows if r.get("exit") and not r.get("dismissed")]
         if bad:
-            why.append(f"{stage} {len(bad)}/{len(rows)} failed")
-            failed += len(bad)
-            tool += sum(bool(r.get("tool_error")) for r in bad)
+            add(f"{stage} {len(bad)}/{len(rows)} failed", all(r.get("tool_error") for r in bad))
     rv = last.get("review") or {}
     if rv and not rv.get("pass", True):
-        why.append(f"review {len(rv.get('confirmed') or [])} confirmed")
-        failed += 1
+        add(f"review {len(rv.get('confirmed') or [])} confirmed")
+    judged = [last.get(k) or {} for k in ("acceptance", "story_acceptance")]
+    unmet = len(judged[0].get("failed") or []) + (last.get("story_failed") or 0) if last.get("acceptance_gate") else 0
+    if unmet:
+        add(f"criteria {unmet}/{sum(len(j.get('criteria') or []) for j in judged)} not met")
+    design = last.get("design") or {}
+    if design and not design.get("pass", True):
+        n = len(design.get("failed") or [])
+        add(f"design {n} mismatched" if n else "design not compared", not n)
+    if vd.get("layers"):
+        add(f"{len(vd['layers'])} layer(s) fail on their own")
     if vd.get("rejected_fixes"):
         nxt = next((r["next"] for r in vd["rejected_fixes"] if isinstance(r, dict) and r.get("next")), None)
-        why.append(f"a fix needs a lower layer's file: {nxt}" if nxt else "a fix touched files outside the stack")
-    text = ", ".join(why) + (" - tool errors, not the code" if failed and tool == failed else "")
+        add(f"a fix needs a lower layer's file: {nxt}" if nxt else "a fix touched files outside the stack")
+    if vd.get("unrouted"):
+        add(f"route not recorded for {', '.join(vd['unrouted'])}")
+    if vd.get("unsaved"):
+        add("evidence not saved")
+    text = ", ".join(why) + (" - tool errors, not the code" if tool and all(tool) else "")
     return text + (f" after {len(rounds) - 1} fix round(s)" if text and len(rounds) > 1 else "")
 
 def digest(repo, proj):

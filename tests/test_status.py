@@ -234,6 +234,31 @@ class InFlight(unittest.TestCase):
             self.assertEqual(lines(), [])
 
 
+class VerifyWhy(unittest.TestCase):
+    """Each cause that fails a verify has its words, and only a verify that nothing but the tooling failed says so."""
+    def test_every_cause_has_its_words_and_a_warning_has_none(self):
+        crash, bad, ok = {"exit": 1, "tool_error": True}, {"exit": 1}, {"exit": 0}
+        unmet, tool = {"criteria": [1, 2, 3], "failed": [1, 2]}, " - tool errors, not the code"
+        for last, more, want in (
+                ({"checks": [bad, ok]}, {}, "checks 1/2 failed"),
+                ({"checks": [], "scoped": [bad, ok]}, {}, "checks 1/2 failed"),  # a fix round that failed its own tests ran no full checks
+                ({"checks": [ok], "scoped": [ok], "acceptance": unmet, "acceptance_gate": True}, {}, "criteria 2/3 not met"),
+                ({"acceptance": {**unmet, "failed": []}, "story_acceptance": unmet, "story_failed": 1, "acceptance_gate": True}, {}, "criteria 1/6 not met"),
+                ({"acceptance": unmet, "story_acceptance": unmet, "story_failed": 0, "acceptance_gate": False}, {}, ""),
+                ({"acceptance": {"criteria": [], "failed": [], "error": "down"}, "story_acceptance": unmet, "story_failed": 0, "acceptance_gate": True}, {}, ""),  # a judge that errored, a story's `hand` criterion
+                ({"design": {"pass": False, "failed": [1, 2]}}, {}, "design 2 mismatched"),
+                ({"design": {"pass": False, "failed": [], "error": "x"}}, {}, "design not compared" + tool),
+                ({"design": {"pass": True, "failed": []}}, {}, ""),
+                ({"checks": [crash, ok]}, {}, "checks 1/2 failed" + tool),
+                ({"checks": [crash], "design": {"pass": False, "failed": [1]}}, {}, "checks 1/1 failed, design 1 mismatched"),
+                ({"checks": [ok]}, {"layers": ["a", "b"]}, "2 layer(s) fail on their own"),
+                ({"checks": [ok]}, {"unrouted": {"001": "Linear: down", "003": "x"}}, "route not recorded for 001, 003"),
+                ({"checks": [ok]}, {"unsaved": ["e1"]}, "evidence not saved"),
+                ({"checks": [crash]}, {"unsaved": ["e1"]}, "checks 1/1 failed, evidence not saved"),
+                ({"checks": [crash]}, {"rejected_fixes": [{"round": 1, "files": ["a"]}]}, "checks 1/1 failed, a fix touched files outside the stack")):
+            with self.subTest(want, last=last): self.assertEqual(fc.fc_status.verify_why({"rounds": [last], **more}), want)
+
+
 class StatusLoadLine(unittest.TestCase):
     def status(self, *flags):
         a = SimpleNamespace(repo="/wt", project=None, digest="--digest" in flags, history=0 if "--history" in flags else None, watch=False)

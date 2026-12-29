@@ -306,7 +306,7 @@ class VerifyUnsaved(unittest.TestCase):
             code, said, out, final, add, failed = self.rounds(passed, [("ENG-4", "e1"), ("ENG-4", "e2"), ("ENG-5", "e3")])
             self.assertEqual(self.batches(add), [("ENG-1", ["cost"]), ("ENG-4", []), ("ENG-5", [])], passed)
             self.assertIn("verify FAIL  evidence not saved: e1, e2, e3", said)
-            self.assertEqual((code, final["passed"], failed.called, "Unresolved" in out), (1, False, False, False), passed)
+            self.assertEqual((code, final["passed"], final["unsaved"], failed.called, "Unresolved" in out), (1, False, ["e1", "e2", "e3"], False, False), passed)
 
     def test_rows_saved_on_the_retry_leave_the_verdict(self):
         code, said, _, final, add, _ = self.rounds(True, [("ENG-4", "e1")], saves=True)
