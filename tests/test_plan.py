@@ -272,6 +272,10 @@ class LinearMarkdown(unittest.TestCase):
         # #603, #620: `https://linear.app/.../issue/JOB-3800/slug` came back as `[JOB-3800](...)`, a document's as `[its title](...)`
         for ours, theirs in (("- JOB-3800 Todo Premium card https://linear.app/jobscanapp/issue/JOB-3800/premium-card-stays-for-seconds-after-the-...",
                               "* JOB-3800 Todo Premium card [JOB-3800](https://linear.app/jobscanapp/issue/JOB-3800/premium-card-stays-for-seconds-after-the-)..."),
+                             # #636: a bracketed tag before the link is part of the title that must survive.
+                             ("- [Autofill] Work History https://linear.app/x/issue/JOB-4297/history",
+                              r"* \[Autofill\] Work History [JOB-4297](https://linear.app/x/issue/JOB-4297/history)"),
+                             ("See https://linear.app/x/document/plan", r"See [Plan \[draft\]](https://linear.app/x/document/plan)"),
                              ("- JOB-746: delivery plan https://linear.app/jobscanapp/document/job-746-delivery-plan-1a9753437f50",
                               "* JOB-746: delivery plan [JOB-746: delivery plan](https://linear.app/jobscanapp/document/job-746-delivery-plan-1a9753437f50)"),
                              ("See https://linear.app/x/issue/NEB-7/a-(b) now", "See [NEB-7](<https://linear.app/x/issue/NEB-7/a-(b)>) now")):
