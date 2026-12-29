@@ -25,7 +25,7 @@ def lines(text):
 
 # what is in a line beside words: a tag, as Linear's server for agents may show a reference, or a reference as it is written: a link, an address, a mention, a ticket's identifier
 TAG = r"<([A-Za-z][\w-]*)\b([^<>]*)(?:/>|>(.*?)</\1>)"
-PARTS = re.compile(TAG + r"|\[(?:\\.|[^\]])*\]\([^)]*\)|https?://\S+|@[\w.-]+|\b[A-Za-z][A-Za-z0-9]*-\d+\b")
+PARTS = re.compile(TAG + r"|\[(?:\\.|[^\]])*\]\([^)]*\)|https?://\S*[^\s.,;:!?)]|@[\w.-]+|\b[A-Za-z][A-Za-z0-9]*-\d+\b")
 TICKET = re.compile(r"(?:https?://linear\.app/[^/\s]+/issue/)?([A-Za-z][A-Za-z0-9]*-\d+)(?![\w-])", re.I)
 
 def _words(text):
@@ -44,16 +44,16 @@ def _ticket(reference):
     m = TICKET.match(reference)
     return m[1].upper() if m and "#" not in reference else None
 
-def _same_line(ours, shown):
-    """Whether `shown` is our line with tags, or links to the same tickets, in the place of references, everything else as it was written."""
+def _same_line(ours, shown, text=_words):
+    """Whether `shown` is our line with tags, or links to the same tickets, in the place of references, everything else as it was written, as far as `text` tells."""
     a, b = list(PARTS.finditer(ours)), list(PARTS.finditer(shown))
-    around = lambda line, parts: [_words(line[i:j]) for i, j in zip([0, *(m.end() for m in parts)], [*(m.start() for m in parts), len(line)])]
+    around = lambda line, parts: [text(line[i:j]) for i, j in zip([0, *(m.end() for m in parts)], [*(m.start() for m in parts), len(line)])]
     return len(a) == len(b) and around(ours, a) == around(shown, b) and all(x[0] == y[0] or _ticket(x[0]) and _ticket(x[0]) == _ticket(y[0]) or y[1] and not x[1] and _names(y, x[0]) for x, y in zip(a, b))
 
 def same(ours, shown):
-    """With a browser sign-in: whether the text Linear shows is ours, line for line, but for the forms Linear gives to references."""
+    """With a browser sign-in: whether the text Linear shows is ours, line for line and to the letter, but for the forms Linear gives to references."""
     a, b = ([l for l in fc_plan.linear_markdown(text or "").split("\n") if l.strip()] for text in (ours, shown))
-    return len(a) == len(b) and all(x == y or _same_line(x, y) for x, y in zip(a, b))
+    return len(a) == len(b) and all(x == y or _same_line(x, y, str) for x, y in zip(a, b))
 
 def _shown_in_tags(o, new, now, missing):
     """Whether each of our lines in `missing` is in `now` as a line of its own that the text `old`, whose lines are `o`, had not, with tags for its references."""

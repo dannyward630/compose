@@ -1040,6 +1040,13 @@ class LinearStaleRead(unittest.TestCase):
         with self.assertRaisesRegex(fc.fc_linear_cmd.fc_linearlock.LostWrite, "^another write replaced this one"):  # a key's words stay
             wait(shown)
 
+    def test_a_text_is_the_same_only_when_nothing_but_the_form_of_a_reference_differs(self):
+        same, link = fc.fc_linear_cmd.fc_linearlock.same, "[ENG-3](<https://linear.app/acme/issue/ENG-3/x>)"
+        self.assertTrue(same("1. ENG-3 Pay later (Todo)\n   Needs: ENG-3, ENG-4.\n", f"1. {link} Pay later (Todo)\n\n   Needs: {link}, {link.replace('ENG-3', 'ENG-4')}."))
+        for ours, shown in (("Pay later", "Pay Later"), ("C++ client", "C# client"), ("Pay later", "Pay later!")):
+            with self.subTest(ours):
+                self.assertFalse(same(f"1. ENG-3 {shown}", f"1. {link} {ours}"))
+
     def test_a_write_that_never_shows_is_lost_only_after_the_wait(self):
         planner = self.stored + "\n## Planner\n\nmine\n"
         with self.assertRaisesRegex(fc.fc_linear_cmd.fc_linearlock.LostWrite, "another write replaced this one.*compose decisions"):
