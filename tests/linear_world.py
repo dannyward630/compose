@@ -69,6 +69,8 @@ def key(query, variables):
     """What Linear's ordinary API answers to a question about DATA. RuntimeError "Entity not found: ..." for a thing it lacks."""
     q = fc_lineargql.parse(query, variables)
     def top(name, a):
+        if name in WRITES:
+            return WRITES[name](a)
         one = {"issue": ISSUES, "project": PROJECTS, "document": DOCUMENTS, "team": TEAMS, "comment": COMMENTS}
         if name in one:
             if not (found := _by(one[name], a["id"])):
@@ -107,6 +109,7 @@ def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
 
 
 TOOLS = {}  # tool -> its answer for the arguments, a text for a refusal; see linear_agent_kit.Agent.answers
+WRITES = {}  # mutation -> what the ordinary API answers for its arguments, DATA left as it is
 
 
 # ---------- group: teams, people, labels, files, the viewer ----------
