@@ -5,7 +5,8 @@ holds a sign-in).
 
 A *thing* is a dict under GraphQL's names. A value may be a function of the field's arguments, called only when it is asked for.
 ROOTS holds the resolver of each root field, FIELDS how each field of a kind is selected from a tool and read from its row."""
-import fc_linearmcp, fc_lineargql
+import functools, time
+import fc_linearmcp, fc_linearwait, fc_lineargql
 
 Unknown, Refused = fc_lineargql.Unknown, fc_linearmcp.Refused
 PAGE = 50    # the most rows a listing tool gives at once
@@ -147,14 +148,160 @@ def root(name, operation="query"):
 
 # ---------- group: teams, people, labels, files, the viewer ----------
 EXPECTED["GetCurrentUser"] = ["select"]
+EXPECTED["RetrieveEntities"] = ["entities.type", "entities.id", "selectByType"]
+EXPECTED["ListTeams"] = ["limit", "skip", "select"]
+EXPECTED["ListUsers"] = ["team.id", "query", "orderBy", "limit", "skip", "select"]
+EXPECTED["ListIssueLabels"] = ["view.type", "view.team.id", "view.includeWorkspaceLabels", "name", "includeGroups", "limit", "skip", "select"]
+EXPECTED["CreateIssueLabel"] = ["name", "team.id", "parent.id"]
+EXPECTED["ReadFile"] = ["assetUrl"]
+
+USERS_PAGE = 250
+LABEL = {"id": True, "name": True, "isGroup": True, "groupType": True, "parent": {"select": {"id": True, "name": True}}}
+
+
+class NoState(RuntimeError):
+    """No tool makes a workflow state, so a person does. `told` is the file that says they read it (fc_planstate.linear_planning)."""
+    def __init__(self, message, told):
+        super().__init__(message)
+        self.told = told
+
+
+def _nodes(connection):
+    """What is selected of each thing of a connection."""
+    return next((part.tree for part in connection.tree if part.name == "nodes"), ())
+
+def _whole(value):
+    """The things of a list inside a row, when the row holds all of them."""
+    if isinstance(value, dict) and (value.get("page") or {}).get("hasMore"):
+        raise Changed
+    return items(value)
+
+def _unfiltered(things, arguments):
+    """A list nothing asks with a filter: one given would otherwise be passed over."""
+    if "filter" in arguments:
+        raise Unknown("filter")
+    return things
+
+def _state_type(value, row, door):
+    # to confirm with the real server: a state's type is `stateType`, since `type` names the kind of an entity
+    if value not in ("triage", "backlog", "unstarted", "started", "completed", "canceled", "duplicate"):
+        raise Changed
+    return value
+
+def _label(row):
+    # to confirm with the real server: the fields of a label, and that `name` is without its group's
+    try:
+        parent = row["parent"] and {"id": row["parent"]["id"], "name": row["parent"]["name"]}
+        label = {**{k: row[k] for k in ("id", "name", "isGroup", "groupType")}, "parent": parent}
+        if type(label["isGroup"]) is not bool or label["groupType"] not in (None, "singleSelect", "multiSelect") \
+                or parent and label["name"].lower().startswith((parent["name"] + "/").lower()):
+            raise Changed
+    except (KeyError, TypeError, AttributeError):
+        raise Changed from None
+    return label
+
+def _labels_of(door, team, **more):
+    view = {"type": "Team", "team": {"id": team}, **({"includeWorkspaceLabels": False} if "name" in more else {})}
+    return [_label(row) for row in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "select": LABEL, **more})]
+
+def _team_labels(value, row, door):
+    def of(arguments):
+        kept = door.__dict__.setdefault("team_labels", {})  # one question may ask the same team for many issues
+        if row["id"] not in kept:
+            kept[row["id"]] = _labels_of(door, row["id"])
+        return [label for label in kept[row["id"]] if fc_lineargql.passes(label, arguments.get("filter"))]
+    return of
+
+# to confirm with the real server: a team's states come as `issueStates`, and the rows of teams, states and people use these names
+FIELDS["WorkflowState"] = {"id": ("id", True, plain), "name": ("name", True, plain), "type": ("stateType", True, _state_type), "position": ("position", True, plain)}
+FIELDS["User"] = {name: (name, True, plain) for name in ("id", "name", "displayName", "email")}
+FIELDS["Team"] = {
+    **{name: (name, True, plain) for name in ("id", "key", "name")},
+    "states": ("issueStates", lambda f: {"select": select("WorkflowState", _nodes(f))}, lambda value, row, door: functools.partial(
+        _unfiltered, [thing("WorkflowState", s, door) for s in _whole(value)])),
+    "labels": (None, True, _team_labels)}
+
+@root("team")
+def _team(door, field):
+    row = door.entities("Team", [field.arguments["id"]], select("Team", field.tree))[0]
+    if not row:
+        raise RuntimeError("Entity not found: Team")
+    return thing("Team", row, door)
+
+def _all_teams(door, tree):
+    return [thing("Team", row, door) for row in door.pages("ListTeams", {"select": select("Team", tree)})]
+
+@root("teams")
+def _teams(door, field):
+    return _all_teams(door, _nodes(_unfiltered(field, field.arguments)))
+
+@root("users")
+def _users(door, field):
+    found = door.pages("ListUsers", {"orderBy": "createdAt", "select": {name: True for name in FIELDS["User"]}}, USERS_PAGE)
+    if any(name not in row for row in found for name in FIELDS["User"]):
+        raise Changed
+    return [u for u in ({name: row[name] for name in FIELDS["User"]} for row in found) if fc_lineargql.passes(u, field.arguments.get("filter"))]
+
+def _teams_of(door, me, tree):
+    """The teams `me` is a member of: ListTeams gives all they can see, so each team is asked whether they are in it."""
+    return [team for team in _all_teams(door, tree)
+            if any(u.get("id") == me["id"] for u in door.pages("ListUsers", {"team": {"id": team["id"]({})}, "query": me["email"], "select": {"id": True}}, USERS_PAGE))]
 
 @root("viewer")
 def _viewer(door, field):
-    me = door.read("GetCurrentUser", {"select": {"id": True, "name": True, "organization": True}}).get("user")
-    if not isinstance(me, dict) or not isinstance(me.get("organization"), dict):
+    asked = {f.name: f for f in field.tree}
+    extra = {name: True for name in ("displayName", "email") if name in asked or name == "email" and "teams" in asked}
+    me = door.read("GetCurrentUser", {"select": {"id": True, "name": True, "organization": True, **extra}}).get("user")
+    if not isinstance(me, dict) or not isinstance(me.get("organization"), dict) or any(name not in me for name in extra):
         raise Changed
     org = me["organization"]
-    return {"id": me["id"], "name": me["name"], "organization": {"name": org["name"], "urlKey": org.get("slug") or org.get("urlKey")}}
+    return {"id": me["id"], "name": me["name"], **{name: me[name] for name in extra}, "organization": {"name": org["name"], "urlKey": org.get("slug") or org.get("urlKey")},
+            "teams": lambda arguments: _unfiltered(_teams_of(door, me, _nodes(asked["teams"])), arguments)}
+
+def _made(door, answer, given):
+    """The label CreateIssueLabel made: from its answer when that holds it, else read back."""
+    name = given["name"].lower()
+    for value in (answer, *answer.values()):  # to confirm with the real server: where the answer holds the label
+        if isinstance(value, dict) and isinstance(value.get("id"), str) and str(value.get("name")).lower() == name:
+            return {"id": value["id"], "name": value["name"]}
+    found = [l for l in _labels_of(door, given["teamId"], name=given["name"]) if l["name"].lower() == name and (l["parent"] or {}).get("id") == given.get("parentId")]
+    if len(found) != 1:
+        raise RuntimeError("Linear took the new label, but Compose could not read it back, so look at the team's labels in Linear before trying again.")
+    return {"id": found[0]["id"], "name": found[0]["name"]}
+
+@root("issueLabelCreate", "mutation")
+def _label_create(door, field):
+    given = field.arguments["input"]
+    if extra := sorted(set(given) - {"name", "teamId", "parentId"}):
+        raise Unknown(extra[0])
+    answer = door.write("CreateIssueLabel", {"name": given["name"], "team": {"id": given["teamId"]}, **({"parent": {"id": given["parentId"]}} if given.get("parentId") else {})})
+    return {"success": True, "issueLabel": lambda arguments: _made(door, answer, given)}
+
+@root("workflowStateCreate", "mutation")
+def _state_create(door, field):
+    given = field.arguments["input"]
+    team = door.entities("Team", [given["teamId"]], {"id": True, "name": True})[0]
+    if not team:
+        raise RuntimeError("Entity not found: Team")
+    if "name" not in team:
+        raise Changed
+    raise NoState(f"Add a state named \"{given['name']}\" to the team {team['name']} in Linear's settings, and Compose will use it.",
+                  door.path.parent / f"told-no-state-{given['teamId']}")
+
+def signed_address(path, holder, url):
+    """The signed address of a file uploaded to Linear, which is fetched without the sign-in. A picture or a text has none: Linear gives
+    it only as something for a model to look at or read, resized or cut, so there is no exact copy to save."""
+    door = Door(path, holder, time.monotonic() + fc_linearwait.CALL_SECONDS)
+    try:
+        signed = door.read("ReadFile", {"assetUrl": url}).get("downloadUrl")  # to confirm with the real server: the field's name
+    except RuntimeError as e:
+        if not getattr(e, "no_data", False):
+            raise
+        raise RuntimeError("Linear gives this file only inside an answer for an agent, so Compose cannot save it as it is. "
+                           f"Open it in Linear: {url.split('?')[0]}") from None
+    if not isinstance(signed, str) or not signed.startswith("https://"):
+        raise Changed
+    return signed
 
 
 # ---------- group: reading tickets ----------

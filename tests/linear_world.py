@@ -113,7 +113,33 @@ WRITES = {}  # mutation -> what the ordinary API answers for its arguments, DATA
 
 
 # ---------- group: teams, people, labels, files, the viewer ----------
-TOOLS["GetCurrentUser"] = lambda a: {"user": {"id": USERS[0]["id"], "name": USERS[0]["name"], "email": USERS[0]["email"], "organization": {"id": ORGANIZATION["id"], "name": "Acme", "slug": "acme", "url": "https://linear.app/acme"}}}
+TOOLS["GetCurrentUser"] = lambda a: {"user": {"id": USERS[0]["id"], "name": USERS[0]["name"], "email": USERS[0]["email"], "organization": {"id": ORGANIZATION["id"], "name": "Acme", "slug": "acme", "url": "https://linear.app/acme"}, "displayName": USERS[0]["displayName"]}}
+
+def _state_row(s):
+    return {"id": s["id"], "name": s["name"], "stateType": s["type"], "position": s["position"]}
+
+def _label_row(l):
+    parent = _by(LABELS, l["parent"])
+    return {"id": l["id"], "name": l["name"], "isGroup": l["isGroup"], "groupType": l["groupType"], "parent": parent and {"id": parent["id"], "name": parent["name"]}}
+
+def _team_row(t):
+    return {**t, "issueStates": [_state_row(s) for s in STATES]}
+
+def _page(rows, a):
+    at, most = a.get("skip", 0), a["limit"]
+    return {"items": rows[at:at + most], "page": {"hasMore": at + most < len(rows)}}
+
+def _retrieve_teams(a):
+    found = [_team_row(t) for e in a["entities"] if (t := _by(TEAMS, e["id"]))]
+    return {"entities": found} if found else "Entity not found: Team"
+
+MADE = uid(4, 99)  # the id of a label either door makes
+TOOLS["RetrieveEntities"] = _retrieve_teams
+TOOLS["ListTeams"] = lambda a: _page([_team_row(t) for t in TEAMS], a)
+TOOLS["ListUsers"] = lambda a: _page([u for u in USERS if a.get("query", "").lower() in u["email"]], a)
+TOOLS["ListIssueLabels"] = lambda a: _page([_label_row(l) for l in LABELS if a.get("name", l["name"]).lower() == l["name"].lower()], a)
+TOOLS["CreateIssueLabel"] = lambda a: {"label": {"id": MADE, "name": a["name"]}}
+WRITES["issueLabelCreate"] = lambda a: {"success": True, "issueLabel": {"id": MADE, "name": a["input"]["name"]}}
 
 
 # ---------- group: reading tickets ----------

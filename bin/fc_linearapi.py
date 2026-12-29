@@ -228,6 +228,11 @@ def fetch_upload(url):
         parts = urllib.parse.urlsplit(url)
         if parts.scheme != "https" or (hop == 0 and parts.hostname != UPLOAD_HOST):
             raise RuntimeError(f"not a Linear upload: {url.split('?')[0]} (compose sends the key to https://{UPLOAD_HOST}/ only)")
+        holder = fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY)
+        if hop == 0 and holder and headers["Authorization"].startswith("Bearer "):  # signed in: a tool gives a signed address, fetched like a redirect
+            import fc_linearagent
+            url, headers, hop = fc_linearagent.signed_address(fc_config.AUTH_PATH, holder, url), {}, 1
+            continue
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as r:
                 data = r.read(UPLOAD_LIMIT + 1)

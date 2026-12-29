@@ -1,6 +1,6 @@
 """The Linear state an issue takes while its plan is being written: Planning, made in a team that has none, and Todo again once its planner
 reports done (docs/states.md)."""
-import json, sys
+import contextlib, json, sys
 import fc_core, fc_linear, fc_tasks
 
 PLANNING_STATE = {"name": fc_tasks.PLANNING, "type": "unstarted", "color": "#bb87fc", "description": "Its plan is being written"}
@@ -31,7 +31,12 @@ def linear_planning(ident):
         state = planning_state(issue)
         fc_linear.linear_gql("mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }", {"id": issue["id"], "s": state["id"]})
     except Exception as e:  # noqa: BLE001
-        print(f"linear {ident} not moved to {fc_tasks.PLANNING}: {str(e)[:200]}", file=sys.stderr)
+        told = getattr(e, "told", None)  # an error that names a file is said once, not at every start of a planner
+        if not (told and told.exists()):
+            print(f"linear {ident} not moved to {fc_tasks.PLANNING}: {str(e)[:200]}", file=sys.stderr)
+            if told:
+                with contextlib.suppress(OSError):
+                    told.touch()
         return False
     print(f"linear {issue['identifier']} -> {fc_tasks.PLANNING}" + (" (the team had no such state: made it)" if new else ""), file=sys.stderr)
     return True
