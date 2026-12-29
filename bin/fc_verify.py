@@ -548,7 +548,8 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
         layers_here = False
     layered = fc_layergate.layer_pass(cfg["main_repo"], proj, a, (rounds[-1].get("review") or {}).get("confirmed") or ()) if layers_here else []
     ok = ok and not layered
-    final = {"rounds": rounds, "passed": ok, "rejected_fixes": rejected, "fixes": fixes, "seconds": round(time.time() - t0, 1), "cost": fc_core.LEDGER.snapshot(), "head": sha}
+    final = {"rounds": rounds, "passed": ok, "rejected_fixes": rejected, "fixes": fixes, "seconds": round(time.time() - t0, 1), "cost": fc_core.LEDGER.snapshot(), "head": sha,
+             **({"unrouted": failed} if failed else {})}  # {task id: why}: the routes Linear did not take, which ended the verify
     full = not left_out and not getattr(a, "review_only", False)
     if full:  # compose verify (fc_ship) pushes only when this says so, and rewrites it with what happened
         final["submit"] = fc_tasks.verify_submit(proj, ok)
@@ -556,8 +557,6 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     if layered:
         final["layers"] = layered
         print("\n\n".join(layered))
-    if failed:
-        final["unrouted"] = failed  # {task id: why}: the routes Linear did not take, which ended the verify
     if left_out:
         final["left_out"] = left_out
     (proj / "results").mkdir(exist_ok=True)
