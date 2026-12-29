@@ -460,7 +460,10 @@ class Shapes(linear_once.Job):
                 self.out["calls"].append({"what": "a step of this script", "failed": {"reason": type(e).__name__}})
                 self.out["not_asked"] += 1
         answered = {c["what"] for c in self.out["calls"] if "answered" in c and "failed" not in c or c.get("failed", {}).get("reason") == "no object"}
-        self.through = self.out["not_asked"] == 0 and answered >= {n for n in NAMING if n != "labels of a team, with groups" or "a team" not in self.out["lacking"]}
+        silent = {n for n in NAMING if n != "labels of a team, with groups" or "a team" not in self.out["lacking"]} - answered
+        self.through = self.out["not_asked"] == 0 and not silent
+        for n in sorted(silent):  # without it Linear's own words are taken out: the run is not whole
+            self.lack(f"an answer about {n}")
         self.whole = self.out["complete"] = self.out["not_asked"] == 0 and not self.out["lacking"]
 
     def said_now(self):
@@ -582,7 +585,7 @@ class Shapes(linear_once.Job):
             for what, key, value in (("projects by name", "name", real(row, "name") or next((real(p, "name") for p in self.projects if p.get("id") == self.project), None)), ("projects by slug", "slugId", slug(row))):
                 if value:
                     self.ask(what, "ListProjects", {"view": {"type": "All"}, "limit": 2, "filter": {key: {"$is": value}}})
-                    self.ask(what + ", searched", "SearchEntities", {"queries": [Real(value[:200])], "entityType": "Project"})
+                    self.ask(what + ", searched", "SearchEntities", {"queries": [Real(" ".join(value.split()[:5])[:200])], "entityType": "Project"})
             self.documents = rows(self.ask("documents of a project, with their text", "ListDocuments", {"parent": {"type": "Project", "id": self.project}, "limit": 5, "select": {"content": True}}))
         if not self.documents:
             self.lack("a project with a document")
@@ -622,7 +625,9 @@ class Shapes(linear_once.Job):
             self.ask("a search: " + type, "SearchEntities", {"queries": [Real(title) if title else "plan"], "entityType": type})
 
     def people_there(self):
-        self.ask("who signed in, with the workspace", "GetCurrentUser", {"select": {"name": True, "email": True, "organization": True}})
+        for select in ({"name": True, "email": True, "organization": True}, {"organization": True}):  # one field it does not know refuses all
+            if self.ask("who signed in, with the workspace", "GetCurrentUser", {"select": select}):
+                break
         self.ask("who signed in", "GetCurrentUser", {})
         self.ask("people", "ListUsers", {"limit": 250})
 

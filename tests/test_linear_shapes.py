@@ -205,6 +205,13 @@ class Shapes(unittest.TestCase):
         self.assertIn("or did not show them: a project, a ticket", shown)
         self.assertEqual(self.of(out, "a tool that does not exist")["refusal"], ["Tool NoSuchTool not found"])  # the names there are, were told
 
+    def test_a_run_that_did_not_learn_the_names_is_not_whole(self):
+        """Then Linear's own words are taken out, and he must know that something is missing."""
+        self.over["ListUsers"] = "not for you"
+        code, shown, out = self.run_it("--keep-linears-own-words")
+        self.assertEqual((code, out["complete"], self.of(out, "types")["own_words"]), (1, False, ["<removed>"]))
+        self.assertIn("an answer about people", shown)
+
     def test_answers_that_are_only_text(self):
         prose = lambda text: {"content": [{"type": "text", "text": text}]}
         one = f"# KZQ-2: Kestrel blade 2 cracks\n  id: {ID(102)}\n  status: Simmering\n  statusType: started\n  Mirela: said no\n"
