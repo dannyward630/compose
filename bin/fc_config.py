@@ -557,8 +557,9 @@ def cmd_workspace(a):
         key = read_key(name, "Linear" if linear else "OpenRouter")
         if not key:
             sys.exit("no key read; copy it, then: pbpaste | compose workspace key " + name + (" --linear" if linear else ""))
+        left = fc_signopenrouter.left_by_pasting(AUTH_PATH, name, "linear" if linear else "openrouter", key)
         fc_auth.set_key(AUTH_PATH, name, "linear" if linear else "openrouter", key)
-        print(f"{name}: {'Linear' if linear else 'OpenRouter'} key set")
+        print(f"{name}: {'Linear' if linear else 'OpenRouter'} key set" + ("." + left if left else ""))
     elif action == "remove":
         if name == "default":
             sys.exit("default always exists; clear its key in the config's top level instead")

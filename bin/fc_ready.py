@@ -153,7 +153,7 @@ def account(kind, state, reply):
         for part in path:
             found = found.get(part) if isinstance(found, dict) else None
         return fc_signin.plain(found) or None
-    browser = bool(fc_auth.browser_key(auth, fc_config.WORKSPACE, kind))  # a key that a sign-in gave: it never ends by itself
+    browser = bool(fc_auth.browser_key(auth, fc_config.WORKSPACE, kind))  # a key that a sign-in gave: whether OpenRouter still takes it is in `keys`
     return {"kind": "link" if browser else how, "signed_in": browser or how == "link" and not needs, "needs_sign_in": needs,
             "lost_at": None if record.get("access") else record.get("lost_at"), "workspace": holder,
             "as": name("data", "viewer", "name"), "org": name("data", "viewer", "organization", "name")}

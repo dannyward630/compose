@@ -31,9 +31,9 @@ def workspace(action):
     return ok is True, "words that hold a secret" if any(s in text for s in fc_core.SECRET_VALUES) else text
 
 def doctor():
-    """The report of `compose doctor --json` in the throwaway home. The PATH holds no agent, so none is started."""
+    """The report of `compose doctor --json` in the throwaway home, with nothing else of the shell's environment. The PATH holds no agent, so none is started."""
     p = subprocess.run([sys.executable, str(BIN / "compose"), "doctor", "--json"], capture_output=True, text=True, timeout=90, stdin=subprocess.DEVNULL,
-                       cwd=os.environ["HOME"], env={**os.environ, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+                       cwd=os.environ["HOME"], env={**{k: os.environ[k] for k in ("HOME", "TMPDIR", "LANG", "COMPOSE_CONFIG") if k in os.environ}, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
     return json.loads(p.stdout)
 
 def work(real_home):
@@ -50,7 +50,7 @@ def work(real_home):
             os.environ["HOME"] = away
 
     fc_signin.open_page = opened
-    print("Allow Compose on the page that opens now.", flush=True)
+    print("OpenRouter's page opens now. It may name 127.0.0.1 and a port, not Compose: that is this script. Allow it.", flush=True)
     ok, why = workspace("connect")
     if not say(ok, "compose signed in and stored a key", why):
         return False
@@ -65,7 +65,7 @@ def work(real_home):
         gone, why = workspace("disconnect")
         return say(gone and key not in fc_config.AUTH_PATH.read_text(), "disconnect removed the key here", why) and ok
     finally:
-        print("The key still exists at OpenRouter: delete it at openrouter.ai/settings/keys, where its name starts with Compose.", flush=True)
+        print("The key still exists at OpenRouter: delete it at openrouter.ai/settings/keys, named \"Compose (default)\" unless you changed that.", flush=True)
 
 def main():
     real_home, ok, home = os.environ["HOME"], False, None

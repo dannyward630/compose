@@ -205,7 +205,7 @@ class OpenRouter(unittest.TestCase):
         [asked] = [q for name, q in self.kit.seen if name == "authorize"]
         self.assertEqual((asked["key_label"], set(asked)), ("Compose (acme)", {"callback_url", "code_challenge", "code_challenge_method", "state", "key_label"}))
         self.assertIn(self.kit.made[0], fc_core.SECRET_VALUES)
-        self.assertIn("The key of the sign-in before still exists there", self.run_it()[1])
+        self.assertIn('The key the sign-in before made, named "Compose (acme)" unless you changed that, still exists at OpenRouter: delete the older one at openrouter.ai/settings/keys.', self.run_it()[1])
         self.assertEqual(self.held(), (self.kit.made[1], "acme"))
         with fc_auth.change(self.path) as auth:  # as a compose does that knows no sign-ins
             auth["workspaces"]["acme"]["openrouter"] = "sk-pasted"
@@ -220,7 +220,7 @@ class OpenRouter(unittest.TestCase):
         self.assertIn("uses the default workspace's, so nothing", self.run_it("disconnect")[1])
         self.path.with_name("openrouter.key").write_text(self.kit.made[0])
         self.assertEqual(self.run_it("disconnect", "default"), (0, "Removed the OpenRouter key of workspace default.\n"
-                         'Its key "Compose (default)" still exists at OpenRouter: delete it at openrouter.ai/settings/keys.'))
+                         'The key the sign-in made, named "Compose (default)" unless you changed that, still exists at OpenRouter: delete it at openrouter.ai/settings/keys.'))
         self.assertEqual((self.held("default"), self.path.with_name("openrouter.key").exists()), ((None, None), False))
         fc_auth.set_key(self.path, "acme", "openrouter", "sk-pasted")
         self.assertEqual(self.run_it("disconnect"), (0, "Removed the OpenRouter key of workspace acme."))
@@ -246,8 +246,8 @@ class OpenRouter(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.kit.key_answer = answer
                 code, text = self.run_it()
-                self.assertRegex(text, said + (".*is listed at openrouter.ai/settings/keys" if unsure else ".*[^s]$"))
-                self.assertEqual((code, "is listed" in text, self.held()), (1, unsure, ("sk-old", None)))
+                self.assertRegex(text, said + (".*If the sign-in made a key, .*delete it at openrouter.ai/settings/keys" if unsure else ".*[^s]$"))
+                self.assertEqual((code, "If the sign-in made" in text, self.held()), (1, unsure, ("sk-old", None)))
                 self.assertNotIn("sk-or", text)
 
     def test_an_interruption_or_a_full_disk_stores_nothing_half_made_and_names_the_key_left_there(self):
@@ -279,9 +279,9 @@ class OpenRouter(unittest.TestCase):
                     finally:
                         signal.signal(sig, before)
                     mine.assert_not_called()
-                    self.assertEqual((code, 'key "Compose (acme)" still exists' in text, self.held()), (0, False, (self.kit.made[-1], "acme")) if stored else (ends, left, ("sk-old", None)))
+                    self.assertEqual((code, 'The key the sign-in made, named "Compose (acme)"' in text, self.held()), (0, False, (self.kit.made[-1], "acme")) if stored else (ends, left, ("sk-old", None)))
         with mock.patch.object(fc_auth, "write_auth", side_effect=OSError("disk full")):
-            self.assertRegex(self.run_it()[1], 'could not save the key .*so nothing was changed. Its key "Compose .acme." still exists')
+            self.assertRegex(self.run_it()[1], 'could not save the key .*so nothing was changed. The key the sign-in made, named "Compose .acme."')
 
     def test_the_script_for_the_real_try_shows_no_key_and_leaves_no_home(self):
         """scripts/openrouter_once.py in a process of its own, against the stand-in; only its call of `doctor` is stood in for."""
@@ -297,7 +297,7 @@ class OpenRouter(unittest.TestCase):
             self.kit.key_answer = answer
             r = subprocess.run([sys.executable, "-c", code, *(str(root / d) for d in ("bin", "tests", "scripts")), self.kit.url], capture_output=True, text=True, timeout=60, env={**os.environ, "TMPDIR": temp})
             self.assertEqual((r.stdout.count("passed: "), r.stdout.count("FAILED: "), r.returncode, r.stderr), (passed, failed, failed, ""), r.stdout)
-            self.assertFalse([w for w in (*self.kit.made, "sk-or", "25.5", "Compose (") if w in r.stdout])
+            self.assertFalse([w for w in (*self.kit.made, "sk-or", "25.5") if w in r.stdout])
             self.assertEqual(os.listdir(temp), [])
 
 

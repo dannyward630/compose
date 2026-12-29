@@ -8,11 +8,18 @@ EXCHANGE = "https://openrouter.ai/api/v1/auth/keys"
 
 
 def label(workspace):
-    """The name the key gets in the person's list at OpenRouter, which takes 100 characters."""
+    """The name OpenRouter's page suggests for the key, 100 characters at most: the person can change it there."""
     return f"Compose ({workspace})"[:100]
 
-def left_there(workspace):
-    return f'Its key "{label(workspace)}" still exists at OpenRouter: delete it at openrouter.ai/settings/keys.'
+def left_there(workspace, sign_in="sign-in", which="it"):
+    """The sentence for a key Compose no longer has. The app knows it by the address at its end."""
+    return f'The key the {sign_in} made, named "{label(workspace)}" unless you changed that, still exists at OpenRouter: delete {which} at openrouter.ai/settings/keys.'
+
+def left_by_pasting(path, workspace, kind, key):
+    """left_there after a space, when storing the pasted `key` of `kind` takes the place of another one from a sign-in, else "". Ask before it is stored."""
+    auth = fc_auth.read_auth(path)
+    signed_in = kind == "openrouter" and fc_auth.browser_key(auth, workspace, kind) == workspace
+    return " " + left_there(workspace) if signed_in and auth["workspaces"][workspace][kind] != key else ""
 
 def listed(auth, workspace):
     """What the list of workspaces says of `workspace`'s OpenRouter."""
@@ -23,7 +30,7 @@ def listed(auth, workspace):
 
 def _trouble(status, workspace):
     """NotConnected for an answer to the exchange that holds no key Compose can use."""
-    unsure = f' If a new key "{label(workspace)}" is listed at openrouter.ai/settings/keys, delete it there.' if status is None or status == 200 or status >= 500 else ""
+    unsure = f' If the sign-in made a key, named "{label(workspace)}" unless you changed that, delete it at openrouter.ai/settings/keys.' if status is None or status == 200 or status >= 500 else ""
     if status is None or status == 429 or status >= 500:
         return fc_signin.NotConnected("OpenRouter did not answer, so nothing was changed. Try again in a minute." + unsure)
     if status == 403:
@@ -65,8 +72,7 @@ def connect(path, workspace):
     except (KeyboardInterrupt, SystemExit) as e:
         print(" ".join(["Stopped, so nothing was changed.", *left]), file=sys.stderr)
         raise SystemExit(130 if isinstance(e, KeyboardInterrupt) else e.code) from None
-    print(f"Connected workspace {workspace} to OpenRouter." + (
-        f' The key of the sign-in before still exists there: delete the older "{label(workspace)}" at openrouter.ai/settings/keys.' if replaced else ""))
+    print(f"Connected workspace {workspace} to OpenRouter." + (" " + left_there(workspace, "sign-in before", "the older one") if replaced else ""))
 
 def disconnect(path, workspace):
     """Remove `workspace`'s own OpenRouter key here (fc_signin.remove_key), and say so when one from a sign-in still exists there."""

@@ -48,12 +48,14 @@ Keys reach pi and jev through the environment, and OpenCode through a key file `
 ### Signing in to OpenRouter instead of pasting a key
 
 `compose workspace connect <name>` opens OpenRouter's page in the browser and waits up to ten minutes for your answer.
-When you allow it, OpenRouter makes a new key named `Compose (<name>)`, and compose stores it where a pasted key goes.
+The page may name the app that asks as `127.0.0.1` with a port, not as Compose: that is the compose on this Mac.
+When you allow it, OpenRouter makes a new key, named `Compose (<name>)` unless you change that on the page, and compose stores it where a pasted key goes.
 From then on it works as a pasted key does, and `compose workspace` lists it as `signed in`.
 
 - The key takes the place of the one the workspace held, once it is saved: until then the old one stays.
 - compose sets no spending limit and no end date for the key; you can set both at OpenRouter.
 - Pasting a key replaces the sign-in, and signing in again replaces the key.
+  The key a sign-in made before stays alive at OpenRouter until you delete it there, and compose says so.
 - `compose workspace disconnect <name>` removes the key here only, and so does `compose workspace remove <name>`.
   OpenRouter does not let a key delete itself, so delete it at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys); compose reminds you of that.
 - Ctrl-C stops the sign-in and changes nothing here.

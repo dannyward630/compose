@@ -1,7 +1,7 @@
 """Key presence (never values), and saving entered keys."""
 import os
 from pathlib import Path
-import fc_core, fc_auth, fc_config, fc_prompt, fc_signlinear
+import fc_core, fc_auth, fc_config, fc_prompt, fc_signlinear, fc_signopenrouter
 
 
 def key_status(auth, workspace, framelink_env):
@@ -26,8 +26,9 @@ def save_key(kind, value, workspace, framelink_env):
         fc_core.atomic_write(env, "\n".join([*kept, f"FIGMA_API_KEY={value}"]) + "\n", keep_secrets=True)
         os.chmod(env, 0o600)
         return "Figma token saved to the Framelink env file"
+    left = fc_signopenrouter.left_by_pasting(fc_config.AUTH_PATH, workspace, kind, value)
     fc_auth.set_key(fc_config.AUTH_PATH, workspace, kind, value)
-    return f"{kind} key saved to auth.json for workspace {workspace}"
+    return f"{kind} key saved to auth.json for workspace {workspace}" + ("." + left if left else "")
 
 def skipped_line(kind, workspace):
     """What stops working without the key of kind, and the command to set it later."""
