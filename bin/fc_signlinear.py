@@ -1,6 +1,6 @@
 """Linear by a browser sign-in: signing in and out, the Authorization value a call to Linear's server for agents sends (fc_linearmcp), and the
 one place that sends a GraphQL request to Linear's ordinary API, with a pasted key. compose registers itself with Linear's own server (MCP), once for each workspace."""
-import json, os, re, sys, threading, time, urllib.parse, urllib.request
+import json, os, re, signal, sys, threading, time, urllib.parse, urllib.request
 import fc_auth, fc_core, fc_signin
 
 MCP = "https://mcp.linear.app/mcp"  # what the sign-in is for; its published metadata names every other address
@@ -136,6 +136,32 @@ def header(path, holder, refused=None):
 
 
 # ---------- signing in and out ----------
+class _Stop:
+    """Ctrl-C, a SIGTERM (the app's Cancel) or a SIGHUP while `connect` signs in. The first one ends it with an exception, so that a sign-in that is
+    not stored is revoked on the way out, and later ones change nothing. While `held` one only waits: it counts at the next `with`, or never when
+    the sign-in was stored by then. `with` lets one in for its block, and holds again before the block's end is acted on."""
+    SIGNALS = signal.SIGINT, signal.SIGTERM, signal.SIGHUP
+
+    def __init__(self):
+        self.held, self.came = False, None
+
+    def __call__(self, sig, frame=None):
+        if self.held:
+            self.came = self.came or sig
+            return
+        self.held = True
+        raise KeyboardInterrupt if sig == signal.SIGINT else SystemExit(128 + sig)
+
+    def __enter__(self):
+        self.held = False
+        if self.came:
+            self(self.came)
+
+    def __exit__(self, *raised):
+        self.held = True
+
+_stop = _Stop()
+
 def _tokens(out):
     """What is stored of a token reply, {} when it holds no usable access token. A token goes in a header, and http.client quotes a header it refuses in its error."""
     fine = lambda t: isinstance(t, str) and re.fullmatch(r"[!-~]+", t)
@@ -181,7 +207,7 @@ def _person(path, workspace, record):
     limit a sign-in to some teams, and Linear does not say so. NotConnected when Linear does not say who it is; None when only the teams could not be asked."""
     UNSAVED[workspace] = record
     try:
-        viewer = door(path, workspace, "{ viewer { id name organization { name } } }", {})["viewer"]
+        viewer = door(path, workspace, "{ viewer { id name organization { name } } }", {}, 20)["viewer"]
         who = fc_signin.plain(viewer["name"]), fc_signin.plain(viewer["organization"]["name"])
         try:
             teams = [fc_signin.plain(t["name"]) for t in door(path, workspace, "{ teams(first: 1000) { nodes { name } } }", {}, 20)["teams"]["nodes"]]
@@ -198,7 +224,8 @@ def _person(path, workspace, record):
         del UNSAVED[workspace]
 
 def sign_in(workspace, keep, registered=dict):
-    """What `keep(record)` returns, called with the finished sign-in, which nothing has stored yet; when it raises, the sign-in is revoked.
+    """What `keep(record)` returns, called with the finished sign-in, which nothing has stored yet; when it raises, or is
+    interrupted, the sign-in is revoked.
     `registered()` is what is held of an earlier registration, whose client is used again when it fits. fc_signin.NotConnected when it did not work."""
     meta = _discover()
     kept = registered()
@@ -215,6 +242,7 @@ def sign_in(workspace, keep, registered=dict):
     def finish(code, verifier, redirect_uri, query):
         if query.get("iss", meta["issuer"]) != meta["issuer"]:
             raise fc_signin.NotConnected("The answer to the sign-in did not come from Linear, so nothing was changed.")
+        _stop.held = True  # once the code is sent there may be a sign-in to revoke, so its answer is waited for
         status, out = fc_signin.request(meta["token_endpoint"], form={"grant_type": "authorization_code", "code": code, "code_verifier": verifier,
                                                                       "redirect_uri": redirect_uri, "client_id": client[0], "resource": MCP})
         tokens = _tokens(out) if status == 200 else {}
@@ -224,11 +252,12 @@ def sign_in(workspace, keep, registered=dict):
                   **({"revocation_endpoint": meta["revocation_endpoint"]} if _https(meta.get("revocation_endpoint")) else {}), **tokens}
         _know(record, workspace)
         try:
-            if out.get("scope") is not None and "write" not in re.findall(r"[\w:]+", str(out["scope"])):
-                raise fc_signin.NotConnected("Linear allowed Compose to read only, and it must write too, so nothing was changed. Sign in again and allow both.")
-            return keep(record)
-        except Exception:
-            revoke(record)
+            with _stop:
+                if out.get("scope") is not None and "write" not in re.findall(r"[\w:]+", str(out["scope"])):
+                    raise fc_signin.NotConnected("Linear allowed Compose to read only, and it must write too, so nothing was changed. Sign in again and allow both.")
+                return keep(record)
+        except BaseException as e:
+            revoke(record, 5 if isinstance(e, Exception) else 2)  # who interrupted it waits for this
             raise
 
     return fc_signin.sign_in("Linear", address, finish)
@@ -247,22 +276,32 @@ def connect(path, workspace):
     def store(record):
         who = _person(path, workspace, record)
         with fc_auth.change(path) as auth:
+            _stop.held = True  # from here on it is stored: an interruption must neither undo that nor revoke it
             auth.get("workspaces", {}).get(workspace, {}).pop("linear", None)
             auth.setdefault("oauth", {}).setdefault(workspace, {})["linear"] = record
         return who
 
-    name, org, teams = sign_in(workspace, store, registered)
+    global _stop
+    _stop = _Stop()
+    before = {s: signal.getsignal(s) for s in _Stop.SIGNALS}
+    try:
+        for s in before:
+            signal.signal(s, _stop)
+        name, org, teams = sign_in(workspace, store, registered)
+    finally:
+        for s, handler in before.items():
+            signal.signal(s, handler)
     print(f"Connected Linear workspace {org} as {name}")
     if teams is None:
         print("Compose could not ask Linear which teams it can see.")
     else:
         print("Teams it can see: " + (", ".join(teams[:5]) or "none") + (f" and {len(teams) - 5} more" if len(teams) > 5 else ""))
 
-def revoke(record):
-    """Tell Linear that a sign-in deleted here has ended, as far as it answers: the refresh token first, 5 seconds each."""
+def revoke(record, seconds=5):
+    """Tell Linear that a sign-in deleted here has ended, as far as it answers: the refresh token first, `seconds` each."""
     for kind in ("refresh", "access"):
         if record.get(kind) and record.get("revocation_endpoint"):
-            fc_signin.request(record["revocation_endpoint"], form={"token": record[kind], "token_type_hint": kind + "_token", "client_id": record.get("client_id") or ""}, seconds=5)
+            fc_signin.request(record["revocation_endpoint"], form={"token": record[kind], "token_type_hint": kind + "_token", "client_id": record.get("client_id") or ""}, seconds=seconds)
 
 def disconnect(path, workspace):
     """End `workspace`'s own browser sign-in, or remove its pasted key (fc_signin.remove_key), and print one line. fc_signin.NotConnected, with nothing changed, when it has neither."""

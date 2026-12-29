@@ -277,7 +277,7 @@ def call(path, holder, tool, arguments, write, deadline):
     `path`. `write` says that it changes something, and nothing is sent after `deadline` (time.monotonic()). It raises:
     fc_signlinear.SignInNeeded; fc_linearwait's LinearBusy, and LinearNoAnswer for a read; an OSError for a write that may have gone through,
     and never for one that did not; Refused; a RuntimeError with one sentence for the rest."""
-    result = _asked(path, holder, "tools/call", {"name": tool, "arguments": arguments}, tool, write, deadline)
+    result = _asked(path, holder, "tools/call", {"name": tool, "arguments": arguments}, tool, write, deadline, max(1, round(deadline - time.monotonic())))
     if isinstance(result, dict):
         if result.get("resultType") == "input_required":
             raise _asks_a_person()

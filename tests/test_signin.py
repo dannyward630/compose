@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import http.server, io, os, socket, subprocess, sys, tempfile, threading, time, unittest
+import http.server, io, os, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 import urllib.parse
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -247,6 +247,57 @@ class Linear(unittest.TestCase):
                 self.assertRegex(self.run_it(fc_signlinear.connect), said)
                 self.assertEqual(fc_auth.read_auth(self.path), {"workspaces": {"acme": {"linear": "lin_old"}}})
                 self.assertEqual((self.kit.count("revoke") - revoked, self.kit.live), (2, set()))
+
+    def test_an_interruption_revokes_a_sign_in_that_is_not_stored_and_never_one_that_is(self):
+        me, tokens, change, write = threading.main_thread().ident, self.kit.tokens, fc_auth.change, fc_auth.write_auth
+        for sig, ends in ((signal.SIGINT, KeyboardInterrupt), (signal.SIGTERM, SystemExit), (signal.SIGHUP, SystemExit)):
+            def then(do, first=True):  # `do`, and the signal to this process before or after it
+                def run(*a):
+                    if first: signal.pthread_kill(me, sig)
+                    out = do(*a)
+                    if not first: signal.pthread_kill(me, sig)
+                    return out
+                return run
+            for when, patch, stored in (
+                    ("the code is exchanged", mock.patch.object(self.kit, "tokens", then(tokens)), False),
+                    ("Linear is asked who it is", mock.patch.object(self.kit, "answers", {"GetCurrentUser": then(lambda a: time.sleep(0.5) or self.ME)}), False),
+                    ("right before it is stored", mock.patch.object(fc_auth, "change", then(change)), False),
+                    ("it is being stored", mock.patch.object(fc_auth, "write_auth", then(write)), True), ("right after it", mock.patch.object(fc_auth, "write_auth", then(write, False)), True)):
+                with self.subTest(when=when, sig=sig):
+                    fc_auth.write_auth(self.path, {"workspaces": {"acme": {"linear": "lin_old"}}, "oauth": {"acme": {"linear": {"access": "x"}}} if when == "right before it is stored" else {}})
+                    held, revoked = fc_auth.read_auth(self.path), self.kit.count("revoke")
+                    mine = mock.Mock()
+                    before = signal.signal(sig, mine)
+                    try:
+                        with patch:
+                            if stored:
+                                self.assertIn("Connected Linear workspace Acme", self.run_it(fc_signlinear.connect))
+                            else:
+                                with self.assertRaises(ends) as e:
+                                    self.run_it(fc_signlinear.connect)
+                                self.assertEqual(getattr(e.exception, "code", 128 + sig), 128 + sig)
+                        self.assertIs(signal.getsignal(sig), mine)
+                    finally:
+                        signal.signal(sig, before)
+                    mine.assert_not_called()
+                    self.assertEqual(self.browser.done()[-1][0], 200 if stored else 500)
+                    if stored:
+                        self.assertIn("Bearer " + self.record()["access"], self.kit.live)
+                        self.assertEqual(self.kit.count("revoke"), revoked)
+                        self.kit.live.clear(); self.kit.refreshes.clear()
+                    else:
+                        self.assertEqual((fc_auth.read_auth(self.path), self.kit.count("revoke") - revoked, self.kit.live, self.kit.refreshes), (held, 2, set(), set()))
+                        self.assertEqual(fc_signlinear.UNSAVED, {})
+
+    def test_an_interruption_does_not_wait_long_for_a_revocation_nobody_answers(self):
+        asked, ask = [], fc_signin.request
+        def request(url, seconds=20, **kw):
+            if url.endswith("/revoke"):
+                return asked.append(seconds) or (None, {})
+            return ask(url, seconds=seconds, **kw)
+        with mock.patch.object(fc_signin, "request", request), mock.patch.object(fc_signlinear, "door", side_effect=KeyboardInterrupt) as door, self.assertRaises(KeyboardInterrupt):
+            self.run_it(fc_signlinear.connect)
+        self.assertEqual((asked, door.call_args.args[-1]), ([2, 2], 20))
 
     def test_metadata_or_an_answer_of_another_server_is_refused(self):
         for change in ({"issuer": "https://evil.test"}, {"code_challenge_methods_supported": ["plain"]}, {"token_endpoint": "http://evil.test/token"}):
