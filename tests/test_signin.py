@@ -486,11 +486,23 @@ class Linear(unittest.TestCase):
                     for ws in ("acme", "other"):
                         stored(ws).write_text("{}")
                     fc_lineartools.keep(self.path, "acme", at=1)
+                    printed = Path.home() / ".compose" / "linear-get" / "a-b.json"  # what `linear get` keeps for half a minute
+                    printed.parent.mkdir(parents=True, exist_ok=True)
+                    printed.write_text("{}")
                     drop, held = fc_linearstore.drop, []
                     with mock.patch.object(fc_linearstore, "drop", side_effect=lambda *a: (held.append((self.record() or {}).get("access")), drop(*a))):
                         self.run_it(end)
+                    self.assertFalse(printed.exists())
                     self.assertEqual((len(held), old["access"] in held), (1, False))  # after auth.json was changed
                     self.assertEqual((stored("acme").exists(), stored("other").exists(), fc_signlinear.tools_file(self.path, "acme").exists()), (False, True, False))
+
+    def test_a_key_in_a_keys_place_deletes_no_file(self):
+        fc_signlinear.tools_file(self.path, "acme").unlink()
+        printed = Path.home() / ".compose" / "linear-get" / "a-b.json"
+        printed.parent.mkdir(parents=True, exist_ok=True)
+        printed.write_text("{}")
+        fc_signlinear.set_key(self.path, "acme", "linear", "lin_new")
+        self.assertTrue(printed.exists())
 
     def test_a_damaged_file_is_one_sentence(self):
         for text in ("[]", '{"workspaces": []}', '{"oauth": {"acme": {"linear": "x"}}}', "[" * 200000):

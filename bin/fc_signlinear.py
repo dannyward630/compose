@@ -53,11 +53,14 @@ def tools_file(path, workspace):
     return Path(path).with_name(f"linear-tools-{workspace}.json")
 
 def forget(path, workspace):
-    """Delete what a sign-in of `workspace` left beside the auth.json at `path`: what it found out about the tools, and the tickets it read. Call it
+    """Delete what a sign-in of `workspace` left on this Mac: what it found out about the tools, and the tickets it read. Call it
     after auth.json was changed. A file that cannot be deleted undoes nothing: no other sign-in uses what is in it."""
     with contextlib.suppress(OSError):
-        tools_file(path, workspace).unlink(missing_ok=True)
-        if Path(path).with_name("linear-issues").exists():  # else nobody ever read through a sign-in, and that module is not loaded for a pasted key
+        found = tools_file(path, workspace)
+        if found.exists() or Path(path).with_name("linear-issues").exists():  # else nobody ever asked through a sign-in: a pasted key loads no module of it, and its files stay
+            found.unlink(missing_ok=True)
+            for issue in (Path.home() / ".compose" / "linear-get").glob("*.json"):  # what `linear get` printed in the last seconds (fc_linear_cmd)
+                issue.unlink(missing_ok=True)
             import fc_linearstore
             fc_linearstore.drop(Path(path), workspace)
 

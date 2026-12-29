@@ -59,7 +59,7 @@ def _shape(value, words):
 
 def _fields(select):
     """The ways fields are selected; their names are not in the schemas."""
-    return _different([{k: "fields" if k == "select" else v for k, v in how.items()} if isinstance(how, dict) else how for how in select.values()])
+    return _different([{k: "fields" if k == "select" else "a number" if k == "offset" else v for k, v in how.items()} if isinstance(how, dict) else how for how in select.values()])
 
 def words_of(schema):
     """Every value an enum or a const of the schema names."""

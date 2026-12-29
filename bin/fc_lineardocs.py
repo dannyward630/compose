@@ -1,6 +1,6 @@
 """Projects, their milestones and documents, for a workspace that is signed in in the browser (fc_linearagent)."""
-import re, time
-import fc_lineardoor, fc_linearedits, fc_lineargql
+import time
+import fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearstore
 
 Unknown, Refused, Changed, FIELDS, MAYBE, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Refused, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.MAYBE, fc_lineardoor.PAGE
 expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
@@ -8,17 +8,17 @@ root, select, thing, plain, rows, items, nodes, missing, field_of = (
     fc_lineardoor.root, fc_lineardoor.select, fc_lineardoor.thing, fc_lineardoor.plain, fc_lineardoor.rows, fc_lineardoor.items, fc_lineardoor.nodes,
     fc_lineardoor.missing, fc_lineardoor.field_of)
 
-_page, _text = {"limit": PAGE, "skip": 0}, {"content": [{"type": "replace", "value": TEXT}]}
+_page, _new_text = {"limit": PAGE, "skip": 0}, {"content": [{"type": "replace", "value": TEXT}]}
 expect("RetrieveEntities", *({"entities": [{"type": kind, "id": id}], "selectByType": {kind: select}} for id in (ID, "shop-abc123") for kind, select in {
-    "Project": {"id": True, "lead": {"select": {"id": True}}, "teams": {"offset": 0, "limit": PAGE, "select": {"id": True}}}, "Document": {"id": True}}.items()))
+    "Project": {"id": True, "lead": {"select": {"id": True}}, "teams": {"offset": 0, "limit": PAGE, "select": {"id": True}}}, "Document": {"id": True}}.items()),
+       *({"entities": [{"type": kind, "id": ID}], "selectByType": {kind: {"id": True, "content": {"offset": 0, "limit": PAGE}}}} for kind in ("Project", "Document")))
 expect("ListProjects", {"view": {"type": "All"}, "orderBy": "createdAt", **_page, "select": {"id": True, "lead": {"select": {"id": True}}, "teams": {"offset": 0, "limit": PAGE, "select": {"id": True}}}})
 expect("ListDocuments", {**_page, "select": {"id": True}}, {"parent": {"type": "Project", "id": ID}, **_page, "select": {"id": True}})
 expect("ListIssues", {"view": {"type": "Project", "projectId": ID}, "archiveMode": "all", "orderBy": "updatedAt", "orderDirection": "DESC", "limit": 2, "select": {"id": True}})
 expect("CreateDocument", {"title": TEXT, "content": TEXT, "parent": {"type": "Project", "id": ID}})
-expect("UpdateDocument", {"document": {"id": ID}, "title": TEXT}, {"document": {"id": ID}, **_text})
-expect("UpdateProject", {"project": {"id": ID}, **_text})
+expect("UpdateDocument", {"document": {"id": ID}, "title": TEXT}, {"document": {"id": ID}, **_new_text})
+expect("UpdateProject", {"project": {"id": ID}, **_new_text})
 
-UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 SEEN_SECONDS = 60  # how long the titles a search read serve the next one: `ground` asks for ten terms in a row
 _slugs = {}   # (workspace, a project's slug) -> its id, neither of which ever changes
 _titles = {}  # workspace -> (when, every document the person can see, without its text)
@@ -145,7 +145,7 @@ def _newest(door, project, arguments, field):
 def _project(door, field):
     _only(field.arguments, "id")
     id, own = field.arguments["id"], _own(field.tree)
-    row = {"id": id} if not own and UUID.fullmatch(id) else _there(door, "Project", id, select("Project", own))
+    row = {"id": id} if not own and fc_linearstore.UUID.fullmatch(id) else _there(door, "Project", id, select("Project", own))
     return project_thing(door, row, field.tree)
 
 @root("projects")

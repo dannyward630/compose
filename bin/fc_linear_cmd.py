@@ -2,7 +2,7 @@
 import hashlib, json, os, re, select, sys, time, urllib.parse
 from pathlib import Path
 
-import fc_core, fc_config, fc_labels, fc_layout, fc_linear, fc_linearapi, fc_linearlock, fc_plan, fc_states, fc_tasks
+import fc_core, fc_config, fc_labels, fc_layout, fc_linear, fc_linearapi, fc_linearlock, fc_plan, fc_signlinear, fc_states, fc_tasks
 
 
 def issue_line(issue):
@@ -215,10 +215,10 @@ def await_write(read, old, new):
     old = (old or "").strip()
     if fc_plan.same_markdown(new, old):
         return
-    if (now := fc_linearlock.settle(read, old, new, SETTLE_SECONDS, SETTLE_POLL)) == old:
+    if (now := fc_linearlock.settle(read, old, new, SETTLE_SECONDS, SETTLE_POLL, signed_in := bool(fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY)))) == old:
         print(f"warning: Linear still serves the old text {SETTLE_SECONDS}s after the write: read it again, and write the next change only once it shows", file=sys.stderr)
         return False  # #597: the caller decides whether a write that is not shown is a success
-    fc_linearlock.check(old, new, now)
+    fc_linearlock.check(old, new, now, signed_in)
 
 def verb_project(a):
     writes = writes_body(a, "project")

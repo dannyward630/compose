@@ -1011,6 +1011,23 @@ class LinearStaleRead(unittest.TestCase):
         self.assertEqual(fc.fc_linear_cmd.fc_linearlock.lost(old, new, served), [])
         self.assertTrue(fc.fc_linear_cmd.fc_linearlock.lost(old, new, old))  # a write that is not there is still lost
 
+    def test_with_a_sign_in_a_link_shown_as_a_tag_is_the_write_and_another_text_is_never_called_lost(self):
+        old = self.stored
+        new = old + "\n- Blocked by [ENG-3](https://linear.app/acme/issue/ENG-3/the-form), says @ann\n"
+        shown = old + '\n* Blocked by <issue id="00000009-0000-4000-8000-000000000003">ENG-3</issue>, says <user id="u1">Ann Lee</user>\n'
+        wait = lambda served: fc.fc_linear_cmd.await_write(lambda: served, old, new)
+        with mock.patch.dict(fc.fc_linear_cmd.fc_signlinear.TOKENS, {KEY: "work"}):
+            self.assertIsNone(wait(shown))
+            self.assertEqual(self.clock[0], 0)
+            for other in (shown.replace("ENG-3<", "ENG-4<"), shown.replace("Blocked", "Freed"), old + "\n## Planner\n"):
+                with self.subTest(other), self.assertRaisesRegex(fc.fc_linear_cmd.fc_linearlock.LostWrite, "^Linear took the change, and shows another text .* Do not repeat the change before you looked in Linear"):
+                    wait(other)
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertIs(wait(old), False)
+            self.assertIn("still serves the old text", err.getvalue())
+        with self.assertRaisesRegex(fc.fc_linear_cmd.fc_linearlock.LostWrite, "^another write replaced this one"):  # a key's words stay
+            wait(shown)
+
     def test_a_write_that_never_shows_is_lost_only_after_the_wait(self):
         planner = self.stored + "\n## Planner\n\nmine\n"
         with self.assertRaisesRegex(fc.fc_linear_cmd.fc_linearlock.LostWrite, "another write replaced this one.*compose decisions"):

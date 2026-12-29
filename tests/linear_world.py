@@ -134,7 +134,7 @@ WRITES = {}  # mutation -> what the ordinary API answers for its arguments, DATA
 ENTITIES = {}  # kind -> the whole row of an id, or None: what RetrieveEntities picks from
 
 def picked(row, select):
-    """What a tool gives of `row` for a selection: a list in a window with its page, the first lines of a text; ValueError for a field it does not have."""
+    """What a tool gives of `row` for a selection: a list in a window with its page, a text's lines too; ValueError for a field it does not have."""
     out = {"id": row["id"]} if "id" in row else {}
     for name, how in select.items():
         if name not in row:
@@ -145,7 +145,8 @@ def picked(row, select):
             window = _page([inside(x) for x in value], {"skip": how.get("offset", 0), "limit": how.get("limit", 50)})
             value = window if "limit" in how else window["items"]
         elif isinstance(value, str) and "limit" in how:
-            value = "\n".join(value.split("\n")[:how["limit"]])
+            window = _page(value.split("\n"), {"skip": how.get("offset", 0), "limit": how["limit"]})
+            value = {"page": window["page"], "text": "\n".join(window["items"])}
         elif value is not None:
             value = inside(value)
         out[name] = value
@@ -289,14 +290,9 @@ def _add_comment(issue, body):
     COMMENTS.append({"id": uid(10, 9), "issue": issue, "body": body, "createdAt": "2026-12-22T08:00:00.000Z", "user": USERS[0]["id"]})
     return {"success": True}
 
-def _uncomment(id):
-    COMMENTS[:] = [c for c in COMMENTS if c["id"] != id]
-    return {"success": True}
-
 TOOLS.update({"CreateIssue": lambda a: {"issue": _new_ticket({**_as_key(a), "teamId": a["team"]["id"], "description": a.get("description", ""), "labelIds": [l["id"] for l in a.get("labels", ())]})},
-              "PostComment": lambda a: {"comment": _add_comment(a["target"]["id"], a["body"]) and {"id": uid(10, 9)}}, "DeleteComment": lambda a: _uncomment(a["comment"]["id"])})
-CHANGES.update({"issueCreate": lambda a: {"success": True, "issue": _new_ticket(a["input"])}, "commentCreate": lambda a: _add_comment(a["input"]["issueId"], a["input"]["body"]),
-                "commentDelete": lambda a: _uncomment(a["id"])})
+              "PostComment": lambda a: {"comment": _add_comment(a["target"]["id"], a["body"]) and {"id": uid(10, 9)}}})
+CHANGES.update({"issueCreate": lambda a: {"success": True, "issue": _new_ticket(a["input"])}, "commentCreate": lambda a: _add_comment(a["input"]["issueId"], a["input"]["body"])})
 
 def _relate_by_key(a):
     a = a["input"]

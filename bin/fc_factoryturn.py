@@ -482,6 +482,8 @@ def turn(repo, state, now, stopping=None, saved=None):
     stopping() says a stop came while the turn runs; saved(story, record) persists each dispatch as it happens. Returns the event lines:
     whatever goes wrong ends the turn with a turn-failed line after the lines it already made, said once until a turn goes through."""
     out = []
+    if edits := sys.modules.get("fc_linearedits"):  # signed in to Linear in the browser: an edit of this turn is made from what this turn reads
+        edits.forget_readings()
     try:
         if labels := fc_config.FACTORY["labels"]:
             BY_LABEL[0](repo, state, labels, now, stopping, saved, out)

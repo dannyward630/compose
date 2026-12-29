@@ -404,7 +404,8 @@ A smoke run and `--review-only` touch nothing on GitHub; the next full verify's 
 
 ### Linear endpoint
 
-`LINEAR_URL` replaces the Linear GraphQL endpoint (`https://api.linear.app/graphql`) for every GraphQL call the CLI makes to Linear, the check of the key or sign-in in `doctor` and the preflight included.
+`LINEAR_URL` replaces the Linear GraphQL endpoint (`https://api.linear.app/graphql`) for every call the CLI makes to Linear with a key, the check of the key in `doctor` and the preflight included.
+The questions of a workspace that is signed in go to Linear's server for agents instead, the check of the sign-in in `doctor` too, and `LINEAR_URL` does not move them.
 An e2e case points it at a fake server on `$E2E_PORT` to drive `run` with nothing written on Linear.
 
 ## Fixers side by side

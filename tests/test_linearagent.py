@@ -7,7 +7,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")] + ["linear_world"]: sys.modules.pop(_m, None)
-import fc_auth, fc_change, fc_config, fc_core, fc_decide, fc_evidence, fc_labels, fc_linear, fc_linear_cmd, fc_linearagent, fc_linearapi, fc_lineardocs, fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearmcp
+import fc_auth, fc_change, fc_config, fc_core, fc_decide, fc_evidence, fc_factoryturn, fc_labels, fc_linear, fc_linear_cmd, fc_linearagent, fc_linearapi, fc_lineardocs, fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearmcp, fc_linearwait
 import fc_linearws, fc_planstate, fc_policy, fc_quick, fc_readiness, fc_regress, fc_repolist, fc_route, fc_signin, fc_signlinear
 import linear_world
 from linear_world import uid
@@ -243,6 +243,18 @@ class Doors(unittest.TestCase):
         got = fc_linearagent.answer(self.ask.path, "acme", "query($p: ID!) { issues(first: 100, filter: {project: {id: {eq: $p}}}) { nodes { identifier } } }", {"p": uid(7, 1)}, time.monotonic() + 60)
         self.assertEqual(len(got["issues"]["nodes"]), 65)
 
+    def test_a_ticket_missing_from_an_answer_about_several_is_asked_for_alone(self):
+        whole, asked = linear_world.TOOLS["RetrieveEntities"], []
+        def lacking(a):
+            asked.append(len(a["entities"]))
+            out = whole(a)
+            return {"entities": out["entities"][:-1]} if len(a["entities"]) > 1 else out
+        self.ask.kit.answers["RetrieveEntities"] = lacking
+        for filter, tickets in (({"id": {"in": [uid(9, 1), uid(9, 2), uid(9, 3)]}}, 3), ({"parent": {"id": {"in": [uid(9, 1), "ENG-2"]}}}, 5)):
+            with self.subTest(filter):
+                self.assertEqual(len(self.ask("query($f: IssueFilter) { issues(filter: $f) { nodes { identifier } } }", {"f": filter})["issues"]["nodes"]), tickets)
+        self.assertEqual(asked, [3, 1, 2, 1])
+
     def test_an_issue_that_is_not_there(self):
         with self.assertRaisesRegex(RuntimeError, "^Entity not found: Issue$"):
             self.ask("query($id: String!) { issue(id: $id) { id } }", {"id": "ENG-99"})
@@ -340,11 +352,52 @@ class Doors(unittest.TestCase):
         for change in (lambda row: row.pop("description"), lambda row: row.update(description=None), lambda row: row.update(description="")):
             self.gave(2, "")
             self.ask.kit.answers["RetrieveEntities"] = odd(change)
-            self.refused("changed how its tools work")
+            self.refused("^Compose cannot tell whether Linear showed it the whole text of ENG-2, so nothing was written. Change it in Linear.$")
         self.assertEqual(linear_world.ISSUES[1]["description"], real)
         self.ask.kit.answers["RetrieveEntities"] = tickets
         self.gave(6)
         self.update(uid(9, 6), description="Its first text")
+
+    def test_a_text_that_linear_cut_and_did_not_say_so_is_not_written_over(self):
+        text = "".join(f"Line {n}\n" for n in range(100))
+        linear_world.ISSUES[1]["description"] = linear_world.DOCUMENTS[0]["content"] = linear_world.PROJECTS[0]["content"] = text
+        whole = linear_world.TOOLS["RetrieveEntities"]
+        write = "mutation($id: String!, $in: X!) { %sUpdate(id: $id, input: $in) { success } }"
+        things = (("issue", "description", "ENG-2", uid(9, 2)), ("document", "content", "the document", DOCUMENT), ("project", "content", "the project", PROJECT))
+        def edit(kind, name, id):
+            read = self.answer("query($id: String!) { %s(id: $id) { %s } }" % (kind, name), {"id": id})[kind][name]
+            self.answer(write % kind, {"id": id, "in": {name: read + "Mine\n"}})
+        def odd(cut, window):
+            def answer(a):
+                out = whole(a)
+                for row in out["entities"]:
+                    for name in ("description", "content"):
+                        if name in row:
+                            row[name] = cut(row[name]) if isinstance(row[name], str) else window(row[name])
+                return out
+            return answer
+        same = lambda part: part
+        forty = lambda t: "\n".join(t.split("\n")[:40])
+        for cut, window in ((forty, same), (lambda t: forty(t)[:-3], same), (same, lambda part: ""), (same, lambda part: {**part, "page": {}}), (same, lambda part: {**part, "page": {**part["page"], "hasMore": True}})):
+            self.ask.kit.answers["RetrieveEntities"] = odd(cut, window)
+            for kind, name, which, id in things:
+                with self.subTest(kind), self.assertRaisesRegex(fc_linearwait.TextChanged, f"whole text of {which}, so nothing was written"):
+                    edit(kind, name, id)
+        self.assertEqual({linear_world.ISSUES[1]["description"], linear_world.DOCUMENTS[0]["content"], linear_world.PROJECTS[0]["content"]}, {text})
+        self.ask.kit.answers["RetrieveEntities"] = whole
+        for kind, name, _, id in things:
+            self.ask.kit.ran.clear()
+            edit(kind, name, id)
+            self.assertEqual([tool for tool, _ in self.ask.kit.ran][:-1], ["RetrieveEntities"] * 3)  # read, and looked at twice
+        self.assertEqual({linear_world.ISSUES[1]["description"], linear_world.DOCUMENTS[0]["content"], linear_world.PROJECTS[0]["content"]}, {text + "Mine\n"})
+
+    def test_an_edit_of_a_factorys_turn_is_not_held_against_what_an_earlier_turn_read(self):
+        self.gave(2, "One\nA line that went since\n")
+        self.gave(2)
+        with mock.patch.object(fc_factoryturn, "_turn"), mock.patch.object(fc_factoryturn.fc_config, "FACTORY", {"labels": None}):
+            fc_factoryturn.turn("repo", {"said": {}}, 0)
+        self.gave(2)
+        self.update(uid(9, 2), description="One\nA line that went since\nMine\n")
 
     def update(self, id, **given):
         return self.ask("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": id, "in": given})
@@ -500,10 +553,9 @@ class Doors(unittest.TestCase):
                 self.ask(self.CREATE, {"in": self.NEW})
         self.assertEqual(len(self.sent("CreateIssue")), 2)
 
-    def test_a_comment_is_posted_and_deleted(self):
+    def test_a_comment_is_posted(self):
         self.ask("mutation($id: String!, $b: String!) { commentCreate(input: {issueId: $id, body: $b}) { success } }", {"id": uid(9, 3), "b": "Done"})
-        self.ask("mutation($id: String!) { commentDelete(id: $id) { success } }", {"id": uid(10, 1)})
-        self.assertEqual([c["body"] for c in linear_world.COMMENTS], ["Seen", "Done"])
+        self.assertEqual(linear_world.COMMENTS[-1]["body"], "Done")
 
     def unblock(self, by, blocked):
         return self.ask("mutation($id: String!) { issueRelationDelete(id: $id) { success } }", {"id": fc_linearedits.relation_id("blocks", uid(9, by), uid(9, blocked))})

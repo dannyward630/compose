@@ -486,6 +486,9 @@ All of these live in `~/.compose/` (the folder of `config.json`).
 | `pi-providers.js` | The pi extension generated from `providers`. | No. It is rewritten when `providers` changes. |
 | `<name>.key` | A 0600 key file for OpenCode: `openrouter.key`, or `<provider>.key` for a keyed local provider. A turn run for another Mac under a named workspace has its own: `<workspace>.<name>.key`. | No. `compose` writes it. |
 | `usage/` | What was counted of each Claude Code session log, so a log is not read whole again. Once a day the files of logs that are gone are deleted, and of logs reached through a link out of `~/.claude/projects`; none while a folder in there cannot be read. | No. A deleted file costs one read of its log. |
+| `linear-issues/` | For a workspace that is signed in to Linear: the tickets of the projects it read. | No. A deleted file costs one full read. Signing out, or in again, deletes it. |
+| `linear-tools-<name>.json` | For a workspace that is signed in to Linear: when its tools were last looked at, and which of them changed. | No. |
+| `told-no-state-<team>` | That you were told once to add a state named "Planning" to that team in Linear. | No. |
 
 ## The access record
 

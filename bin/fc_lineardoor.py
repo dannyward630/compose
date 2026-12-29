@@ -104,7 +104,7 @@ class Door:
         if len(ids) == len(found) == 1:  # also one asked for by its slug, its address or a former identifier
             return found
         by = {str(row.get(k)).lower(): row for row in found for k in ("id", "identifier", "slugId", "url") if row.get(k)}
-        return [by.get(str(i).lower()) for i in ids]
+        return [by.get(str(i).lower()) or (self._some(kind, [i], select)[0] if len(ids) > 1 else None) for i in ids]  # one that an answer about several lacks is asked for alone: only that says it is gone
 
 
 # ---------- reading an answer ----------

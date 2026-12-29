@@ -96,6 +96,12 @@ class Hook(unittest.TestCase):
         self.keys({"default": {}, "work": {"linear": "lin-key"}}, active="work")
         self.assertIsNotNone(self.decide("mcp__claude_ai_Linear__get_issue"))
 
+    def test_the_reason_names_a_key_or_the_connection_the_workspace_has(self):
+        self.assertIn("it uses the workspace's own key, prints", self.decide("mcp__linear__get_issue"))
+        for record in ({"access": "t"}, {"lost_at": 1}):
+            self.auth.write_text(json.dumps({"oauth": {"default": {"linear": record}}}))
+            self.assertIn("it uses the workspace's own connection, prints", self.decide("mcp__linear__get_issue"))
+
     def test_unreadable_files_allow_and_never_raise(self):
         for broken in ("{not json", "[]", '"x"'):
             self.config.write_text(broken)

@@ -5,7 +5,7 @@ import fc_lineardoor, fc_linearstore, fc_linearteams, fc_linearwait
 
 Unknown, Changed, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Changed, fc_lineardoor.PAGE
 expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
-root, items = fc_lineardoor.root, fc_lineardoor.items
+root, items, UUID = fc_lineardoor.root, fc_lineardoor.items, fc_linearstore.UUID
 
 
 # ---------- what was given out, and is about to be changed ----------
@@ -21,6 +21,10 @@ def gave(kind, id, text):
     at, text = (kind, id.lower()), text or ""
     stale = _memory().get(("replaced", *at))  # Linear may serve the text from before our own write for a while
     _memory()[at] = [t for t in _memory().get(at, []) if t not in (text, stale)] + [text]
+
+def forget_readings():
+    """For a process that goes on for hours: what this thread read before is no longer what its next edits are made from."""
+    _memory().clear()
 
 def found(door, kind, id, select):
     """The row of the one thing `id` names, with everything selected in it."""
@@ -40,12 +44,14 @@ def replace(door, kind, id, new, tool, arguments):
     _memory()["replaced", kind, id.lower()] = read[-1]
     return answer
 
-def _empty(part):
-    """Whether the first lines of a text, asked for as a window, say that there is no text. To confirm with the real server: its form."""
-    if isinstance(part, dict) and isinstance(part.get("page"), dict):
-        inside = [v for k, v in part.items() if k != "page"]
-        return part["page"].get("hasMore") is False and not part["page"].get("totalCount") and not any(inside)
-    return part is None or part == ""
+def _whole(part, last, at):
+    """Whether the window of a text's lines from `at` on, asked for as `part`, is no more than the last line that was read, and says that nothing follows
+    it. To confirm with the real server: its form, which is refused when it is another one."""
+    page = part.get("page") if isinstance(part, dict) else None
+    if not isinstance(page, dict) or page.get("hasMore") is not False or type(page.get("totalCount", 0)) is not int or page.get("totalCount", 0) > at + PAGE:
+        return False
+    inside = [line for name, value in part.items() if name != "page" for line in (value if isinstance(value, list) else [value])]
+    return all(isinstance(line, str) for line in inside) and "\n".join(inside).strip() == last.strip()
 
 def _holds(new, old, now):
     """Whether `new` keeps what is different between the readings `old` and `now`, line by line: then it loses nothing, whichever it was made from."""
@@ -54,7 +60,7 @@ def _holds(new, old, now):
     return bool(moved) and all(will[line] >= there[line] if there[line] > was[line] else will[line] <= there[line] for line in moved)
 
 def check(door, kind, id, read, new):
-    """Raise TextChanged unless the text of a thing is still the one last given out, of all those in `read`, and `new` was made from it."""
+    """Raise TextChanged unless the text of a thing is still the one last given out, of all those in `read`, `new` was made from it, and it is whole."""
     name, word = TEXTS[kind]
     row = door.entities(kind, [id], {"id": True, name: True, **({"identifier": True} if kind == "Issue" else {})})[0]
     if not row:
@@ -62,12 +68,13 @@ def check(door, kind, id, read, new):
     now, which = row.get(name), row.get("identifier") or f"The {word}"
     if not isinstance(now, (str, type(None))):
         raise Changed
-    if not now and not _empty(found(door, kind, id, {name: {"offset": 0, "limit": PAGE}})[name]):  # it was left out of the answer; more lines than one, for the first may be blank
-        raise Changed
     if not read:
         raise fc_linearwait.TextChanged(f"Read {row.get('identifier') or 'the ' + word} first: this command has not seen its text, so nothing was written.")
     if read[-1] != (now or "") or not all(_holds(new, old, read[-1]) for old in read[:-1]):
         raise fc_linearwait.TextChanged(f"{which} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
+    lines = (now or "").split("\n")  # an answer may leave a text out, or cut a long one, and not say so: what it did not show would be deleted
+    if not _whole(found(door, kind, id, {name: {"offset": len(lines) - 1, "limit": PAGE}})[name], lines[-1], len(lines) - 1):
+        raise fc_linearwait.TextChanged(f"Compose cannot tell whether Linear showed it the whole text of {row.get('identifier') or 'the ' + word}, so nothing was written. Change it in Linear.")
 
 def labels_given(part):
     """Remember the labels each ticket in an answer was given out with: its list may have been cut, and a write of the whole list must spare the rest."""
@@ -91,7 +98,6 @@ expect("UpdateIssue", _ticket, {**_ticket, "title": TEXT, "priority": 1, "state"
 expect("CreateIssue", {"title": TEXT, "team": {"id": ID}},
        {"title": TEXT, "team": {"id": ID}, "description": TEXT, "project": {"id": ID}, "state": {"id": ID}, "labels": [{"id": ID}], "priority": 1, "milestone": {"id": ID}, "assignee": {"id": ID}, "parent": {"id": ID}})
 expect("PostComment", {"body": TEXT, "target": {"type": "Issue", "id": ID}})
-expect("DeleteComment", {"comment": {"id": ID}})
 
 RELATIONS = {  # a relation as a ticket shows it, without "is" and in small letters -> (GraphQL's type, whether the ticket is its `issue`). To confirm
     # with the real server; a bare "blocks" or "duplicate" does not say which of the two does it, and is not taken: a blocker read
@@ -110,7 +116,6 @@ def relation_id(type, issue, relatedIssue):
     fc_linearissues gives this one to whoever reads relations, and issueRelationDelete takes it apart."""
     return f"{type}:{issue}:{relatedIssue}"
 
-_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 INPUTS = {  # GraphQL's input -> (the tool's, whether it names a thing by its id, whether null clears it)
     "title": ("title", False, False), "priority": ("priority", False, False), "stateId": ("state", True, False), "assigneeId": ("assignee", True, True),
     "projectMilestoneId": ("milestone", True, True), "parentId": ("parent", True, True), "projectId": ("project", True, True)}
@@ -136,7 +141,7 @@ def _asks(field, **known):
                 raise Unknown(name)
 
 def _uuid(door, id):
-    return id if _UUID.fullmatch(id) else found(door, "Issue", id, {})["id"]
+    return id if UUID.fullmatch(id) else found(door, "Issue", id, {})["id"]
 
 def _plain_inputs(given, others):
     """The tool's inputs for a ticket's fields in `given`; `others` are left to the caller, and one that nobody knows is refused."""
@@ -242,12 +247,6 @@ def _comment_create(door, field):
     _change(door, "PostComment", {"body": given["body"], "target": {"type": "Issue", "id": id}}, [id])
     return {"success": True}
 
-@root("commentDelete", "mutation")
-def _comment_delete(door, field):
-    _asks(field, success=())
-    _change(door, "DeleteComment", {"comment": {"id": field.arguments["id"]}}, [])
-    return {"success": True}
-
 PUT_BACK = {("blocks", True): ("isBlocking", "blocks"), ("blocks", False): ("isBlockedBy", "is blocked by"), ("related", True): ("isRelatedTo", "is related to")}
 
 @root("issueRelationCreate", "mutation")
@@ -269,7 +268,7 @@ def _relation_delete(door, field):
     as it was (a duplicate moves its ticket to another state) keeps the whole change from being sent."""
     _asks(field, success=())
     type, a, b = (*str(field.arguments["id"]).split(":"), "", "")[:3]
-    if not (_UUID.fullmatch(a) and _UUID.fullmatch(b)):
+    if not (UUID.fullmatch(a) and UUID.fullmatch(b)):
         raise Unknown(field.arguments["id"])
     row, shown = _every(door, a, "relations", {"type": True, "issue": {"select": {"id": True, "identifier": True}}}, {"identifier": True})
     if any(r["issue"] is not None and not (isinstance(r["issue"], dict) and r["issue"].get("id")) for r in shown):

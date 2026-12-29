@@ -124,6 +124,12 @@ class Door(unittest.TestCase):
         got = self.call()
         self.assertEqual((type(got), str(got), len(self.kit.calls)), (fc_linearwait.LinearNoAnswer, "Linear did not answer a read (HTTP 503) after 4 tries", 4))
 
+    def test_a_lost_write_names_what_to_look_at(self):
+        for tool, sent, thing in (("UpdateDocument", {"document": {"id": "d"}}, "the document"), ("UpdateProject", {"project": {"id": "p"}}, "the project"), ("PostComment", WRITE[1], "the issue")):
+            self.kit.answers[tool], self.kit.faults = {}, ["cut"]
+            with self.subTest(tool):
+                self.assertIn(f"so read {thing} before repeating it", str(self.call((tool, sent, True))))
+
     def test_a_write_whose_connection_never_opened_is_tried_once_more(self):
         """The connection has a limit of its own: one that stays closed leaves time for a second."""
         opened, tries = socket.create_connection, []

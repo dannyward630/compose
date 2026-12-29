@@ -270,11 +270,11 @@ LINEAR_KINDS = {  # these take what they read, search or suggest as an input
                        "issuelabel": "list_issue_labels"}}
 
 def linear_key_set():
-    """Whether the active workspace (its own, else default's) has a Linear key or a sign-in, an ended one too: a Linear MCP has an account of its own, which may be another Linear's. Read from the files,
+    """How the active workspace is connected to Linear, "key" or "link" (its own, else default's; an ended sign-in too), else False: a Linear MCP has an account of its own, which may be another Linear's. Read from the files,
     not through apply_config, which moves keys and exits on a bad config: a hook never stops a tool call for compose's own trouble."""
     try:
         cfg = json.loads(fc_config.CONFIG_PATH.read_text()) if fc_config.CONFIG_PATH.exists() else {}
-        return bool(fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), cfg.get("workspace") or "default", "linear"))
+        return (fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), cfg.get("workspace") or "default", "linear") or [False])[0]
     except (OSError, ValueError, AttributeError):
         return False
 
@@ -283,7 +283,7 @@ def linear_decision(tool, tool_input=None):
     session, with or without a role, where the workspace has a Linear key or sign-in (linear_key_set), so the work is `compose linear`'s. Without one, or with
     COMPOSE_ALLOW_LINEAR_MCP set in the session's environment, it stands. The reason names the equivalent command."""
     m = re.fullmatch(r"mcp__(.+?)__(.+)", tool or "")
-    if not m or "linear" not in m.group(1).lower() or os.environ.get("COMPOSE_ALLOW_LINEAR_MCP") or not linear_key_set():
+    if not m or "linear" not in m.group(1).lower() or os.environ.get("COMPOSE_ALLOW_LINEAR_MCP") or not (held := linear_key_set()):
         return None
     name = m.group(2).lower().replace("-", "_")
     ti = tool_input if isinstance(tool_input, dict) else {}
@@ -298,7 +298,7 @@ def linear_decision(tool, tool_input=None):
     ident = next((v for v in named if isinstance(v, str) and re.fullmatch(r"[\w:./-]{1,80}", v)), "<id>")
     use = LINEAR_USE.get(LINEAR_SAME.get(name, name))
     how = (f"Instead: {use.replace('{id}', ident)}" if use else f"compose linear has no verb for `{m.group(2)}`: `compose linear --help` lists what it has, and for the rest ask the product owner instead of using the MCP")
-    return (f"compose: this machine's Linear work goes through `compose linear`, never the Linear MCP (`{m.group(2)}`): it uses the workspace's own connection, prints one line "
+    return (f"compose: this machine's Linear work goes through `compose linear`, never the Linear MCP (`{m.group(2)}`): it uses the workspace's own {'key' if held == 'key' else 'connection'}, prints one line "
             f"per item instead of the whole issue into your context, and keeps the fleet's one rate limit. {how}."
             + (" Add --any-project for an issue outside this repo's Linear project; `compose linear --help` lists every verb." if use else ""))
 

@@ -205,7 +205,7 @@ The commands are the same either way, but a sign-in cannot do all of what a key 
 - It cannot create the Planning state: add a state named "Planning" to the team in Linear's settings, and compose uses it.
 - It cannot delete a comment by its id: delete it in Linear.
 - It cannot save a picture exactly as it was uploaded: open it in Linear to save the original.
-- A search finds tickets by the words in their title and text.
+- A search finds tickets by the words in their title and text, and documents (`compose linear doc search`) by the words in their title only.
 
 #### When Linear changes its tools
 

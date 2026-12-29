@@ -136,9 +136,11 @@ def _refusal(tool, text, code=None):
 def _asks_a_person():
     return RuntimeError("Linear wants an answer from a person before it does this, so do this step in Linear.")
 
-def _unanswered(why, write):
+THINGS = {"CreateDocument": "project's documents", "UpdateDocument": "document", "UpdateProject": "project", "CreateIssueLabel": "team's labels"}  # what a person looks at after a lost write, else the issue
+
+def _unanswered(why, write, tool=None):
     """No answer, as fc_linearwait.answered repeats a read for it. A write's caller gets it, an OSError, as the ordinary API's gives one: it may have run."""
-    return ConnectionError(f"Linear's answer to a write was lost ({why}). It may still have gone through, so read the issue before repeating it" if write else str(why))
+    return ConnectionError(f"Linear's answer to a write was lost ({why}). It may still have gone through, so read the {THINGS.get(tool, 'issue')} before repeating it" if write else str(why))
 
 def _unsent(why):
     """A write that certainly did not run: no OSError, which means that it may have."""
@@ -244,7 +246,7 @@ def _try(path, holder, method, params, tool, write, until, limited, gates, befor
                 raise
             raise _unsent(f"Linear could not be reached ({e})") from None
         except ConnectionError as e:
-            raise _unanswered(e, write) from None
+            raise _unanswered(e, write, tool) from None
         if status in (401, 429):
             gates.clear()  # it did not run
         if status != 401:
@@ -259,14 +261,14 @@ def _try(path, holder, method, params, tool, write, until, limited, gates, befor
     if status == 403 and re.search(r'\berror="?insufficient_scope\b', " ".join(came.get_all("WWW-Authenticate") or ())):
         raise RuntimeError(f"The Linear sign-in of workspace {holder} lacks a right this needs, so sign in again and allow all it asks for: compose workspace connect {holder} --linear")
     if status >= 500:
-        raise _unanswered(f"HTTP {status}", write)
+        raise _unanswered(f"HTTP {status}", write, tool)
     error = (answer or {}).get("error")
     if isinstance(error, dict):
         raise _asks_a_person() if error.get("code") == -32021 else _refusal(tool, str(error.get("message") or ""), error.get("code"))
     if status >= 300 or answer and "error" in answer:
         raise RuntimeError(f"Linear refused this request (HTTP status {status})" + (": the person signed in may not have access to this." if status == 403 else "."))
     if not answer:
-        raise _unanswered("no whole answer came", write)
+        raise _unanswered("no whole answer came", write, tool)
     return answer["result"]
 
 def _asked(path, holder, method, params, tool, write, deadline, limit=fc_linearwait.CALL_SECONDS, before=None):
@@ -275,7 +277,7 @@ def _asked(path, holder, method, params, tool, write, deadline, limit=fc_linearw
     def late():  # after the deadline, so no gate lets anything leave any more
         if not write:
             return fc_linearwait.LinearNoAnswer(f"{fc_linearwait.NO_ANSWER} within {limit}s")
-        return _unanswered(LATE, True) if any(g.close() for g in gates[-1:]) else _unsent("The time for this was over before Linear could be asked")
+        return _unanswered(LATE, True, tool) if any(g.close() for g in gates[-1:]) else _unsent("The time for this was over before Linear could be asked")
     return fc_linearwait.answered(lambda limited: _try(path, holder, method, params, tool, write, deadline, limited, gates, before), write, deadline, PACE, lambda: None, limit, late)
 
 
@@ -301,7 +303,7 @@ def call(path, holder, tool, arguments, write, deadline, structured=False, befor
         if out is not None:
             return out
     if write:
-        raise _unanswered("it holds nothing Compose can read", True)
+        raise _unanswered("it holds nothing Compose can read", True, tool)
     failed = RuntimeError("Linear gave an answer Compose cannot use.")
     failed.content = result.get("content") if isinstance(result, dict) else None
     raise failed
