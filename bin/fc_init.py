@@ -410,6 +410,31 @@ def record_key(proj, key):
         fc_core.atomic_write(proj / "verify.json", json.dumps({**cfg, "ticket_key": key}, indent=2))
         print(f"ticket key {key}: PR titles start with `{key}: `")
 
+def first_commit(here):
+    """One empty commit. Where git has no identity, the part it lacks is named for this commit alone; their own always wins."""
+    ident = []
+    if any(fc_core.sh(["git", "var", v], here, check=False).returncode for v in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
+        for part, value in (("name", "compose"), ("email", "compose@localhost")):
+            theirs = part == "email" and os.environ.get("EMAIL")  # git reads it below user.email, so -c would win over it
+            if not theirs and not fc_core.sh(["git", "config", f"user.{part}"], here, check=False).stdout.strip():
+                ident += ["-c", f"user.{part}={value}"]
+    fc_core.sh(["git", *ident, "commit", "-q", "--allow-empty", "-m", "Initial commit"], here)
+
+def undo_init(here):
+    """Take away the `.git` a failed first save made, only while it surely holds no commit; says what became of it."""
+    dot = here / ".git"
+    try:
+        if not os.path.lexists(dot):
+            return f"{here} is as it was"
+        if dot.is_dir() and not dot.is_symlink():
+            p = fc_core.sh(["git", f"--git-dir={dot}", "rev-list", "-n", "1", "--all"], here, check=False)
+            if not p.returncode and not p.stdout.strip():
+                shutil.rmtree(dot)
+                return f"{here} is as it was"
+    except OSError:
+        pass
+    return f"{dot} is left where it is: compose could not tell that removing it is safe"
+
 def new_repo(here):
     """Make the empty folder `here` a git repo with one empty commit, keeping the trust Claude Code gave it through a parent folder.
     A folder with files is left alone: what to commit is not compose's to pick, and its files could turn on settings nobody has looked at."""
@@ -418,11 +443,18 @@ def new_repo(here):
     if any(p.name not in (".compose", ".DS_Store") for p in here.iterdir()):
         sys.exit(f"{here} is not a git repository and has files in it: make it one and commit what belongs in it, then run this again")
     trusted = fc_claude.claude_trusted(here)
-    fc_core.sh(["git", "init", "-q", "-b", "main"], here)
+    try:
+        fc_core.sh(["git", "init", "-q", "-b", "main"], here)
+        first_commit(here)
+    except BaseException as e:  # a Ctrl-C too
+        said = undo_init(here)
+        if not isinstance(e, RuntimeError):  # not git's own failure: it goes on as it is
+            print(said, file=sys.stderr)
+            raise
+        sys.exit(f"the first save in {here} failed: {str(e).strip()}\n{said}")
     print(f"git      {here} was an empty folder; it is a git repository now")
     if trusted and fc_claude.claude_trusted(here) is False and fc_claude.keep_trust(here):
         print(f"trust    Claude Code trusted {here} through a folder above it; recorded for the new repository too")
-    fc_core.sh(["git", "commit", "-q", "--allow-empty", "-m", "Initial commit"], here)
 
 def cmd_init(a):
     """Create the project's worktree `../compose-<name>` on its branch (`compose/<name>`, or --branch; from the branch the user is on,

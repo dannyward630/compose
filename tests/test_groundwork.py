@@ -361,17 +361,57 @@ class ClaudeTrust(unittest.TestCase):
         def init(folder, accepted):
             made.clear(); claude.write_text(json.dumps({"oauthAccount": 1, "projects": {str(accepted): yes}}))
             with mock.patch.object(Path, "home", return_value=self.home), mock.patch.object(fc.fc_core, "checkout", found), mock.patch("builtins.print"), \
-                    mock.patch.object(fc.fc_core, "sh", lambda cmd, *a, **k: made.append(cmd[1])), mock.patch.object(fc.fc_claude.time, "sleep"):
+                    mock.patch.object(fc.fc_core, "sh", lambda cmd, *a, **k: made.append(cmd[1]) or SimpleNamespace(returncode=0)), mock.patch.object(fc.fc_claude.time, "sleep"):
                 fc.fc_init.new_repo(folder)
             return json.loads(claude.read_text())
         self.assertEqual(init(outer / "new", outer), {"oauthAccount": 1, "projects": {str(outer): yes, str(outer / "new"): yes}})
-        self.assertEqual((made, claude.stat().st_mode & 0o777, [p.name for p in self.home.iterdir()]), (["init", "commit"], 0o600, [".claude.json"]))
+        self.assertEqual(([c for c in made if c != "var"], claude.stat().st_mode & 0o777, [p.name for p in self.home.iterdir()]), (["init", "commit"], 0o600, [".claude.json"]))
         self.assertNotIn(str(outer / "new"), init(outer / "new", "/elsewhere")["projects"])  # never trusted: still the product owner's to answer
         (self.home / ".claude.json.lock").mkdir()  # a running session is writing the file: nothing is written over it
         self.assertNotIn(str(outer / "new"), init(outer / "new", outer)["projects"])
         with self.assertRaises(SystemExit):
             init(outer / "full", outer)
         self.assertEqual(made, [])
+
+    def first_save(self, config=(), lacking=True, commit=None, history=""):
+        """new_repo on an empty folder with git faked: (the folder, the commit's command). `commit` is raised by the commit."""
+        here, ran = Path(tempfile.mkdtemp()).resolve(), []
+        def sh(cmd, cwd, **k):
+            if "init" in cmd:
+                (here / ".git").mkdir()
+            if "commit" in cmd:
+                ran.extend(cmd)
+                (here / "meanwhile.txt").write_text("x")
+                if commit:
+                    raise commit
+            return SimpleNamespace(returncode=int(lacking and "var" in cmd), stdout=history if "rev-list" in cmd else dict(config).get(cmd[-1], ""))
+        with mock.patch.object(fc.fc_core, "sh", sh), mock.patch.object(fc.fc_claude, "claude_trusted", side_effect=[True, False]), \
+                mock.patch.object(fc.fc_claude, "keep_trust") as trust, mock.patch("builtins.print"):
+            try:
+                fc.fc_init.new_repo(here)
+            except BaseException as e:
+                trust.assert_not_called()
+                return here, e
+        return here, ran
+
+    def test_the_first_commit_names_only_what_git_lacks(self):
+        given = lambda **k: [a for a in self.first_save(**k)[1] if a.startswith("user.")]
+        both = ["user.name=compose", "user.email=compose@localhost"]
+        with mock.patch.dict(os.environ, {"EMAIL": ""}):
+            self.assertEqual(given(), both)
+            self.assertEqual(given(config={"user.name": "Ann"}), both[1:])
+            self.assertEqual(given(lacking=False), [])
+        with mock.patch.dict(os.environ, {"EMAIL": "ann@example.com"}):
+            self.assertEqual(given(), both[:1])
+
+    def test_a_failed_first_save_takes_away_only_the_git_folder_it_made(self):
+        here, e = self.first_save(commit=RuntimeError("hook said no"))
+        self.assertEqual([p.name for p in here.iterdir()], ["meanwhile.txt"])
+        self.assertRegex(str(e.code), "(?s)hook said no.*as it was")
+        here, e = self.first_save(commit=KeyboardInterrupt())
+        self.assertEqual((type(e), (here / ".git").exists()), (KeyboardInterrupt, False))
+        here, e = self.first_save(commit=KeyboardInterrupt(), history="abc123")  # the commit was made: the repository is sound
+        self.assertTrue((here / ".git").exists())
 
 
 class DesignerBrief(unittest.TestCase):
