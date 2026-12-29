@@ -282,6 +282,25 @@ class TeammateSteer(HoldCase):
         with mock.patch.object(fc.fc_herdr, "herdr", lambda *a, **k: {} if a[1] == "get" else None):
             self.assertNotIn("teammate", self.hold(only="002", reason="x"))
 
+    def test_escape_is_pressed_only_on_a_turn_and_the_lead_hears_when_the_teammate_was_not_paused(self):
+        agent = fc.fc_herdr.agent_name(self.proj.name, "tests-002")
+        trust = {"ask": "trust", "program": "codex"}
+        for status, screen, did, said, flag in (("working", None, ["send-keys", "prompt"], "is paused", True), ("idle", None, ["prompt"], "is paused", True),
+                                                (None, None, ["prompt"], "may still be at work", True), ("unknown", None, ["prompt"], "may still be at work", True),
+                                                ("blocked", None, ["prompt"], "is not paused: it waits at a question", None),  # the host refuses the prompt
+                                                ("idle", trust, [], "is not paused: it waits at a question", None), ("working", trust, [], "is not paused: it waits at a question", None)):
+            with self.subTest(status=status, screen=screen):
+                calls = []
+                def herdr(*args, **kw):
+                    if args[1] == "get":
+                        return {"agent": {"agent_status": status}}
+                    calls.append(args[1])
+                    return None if status == "blocked" else {}
+                with mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_change.fc_screens, "on", return_value=screen):
+                    self.assertIn(f"its test teammate {'was told to pause, but its turn could not be stopped, so it ' if 'may' in said else ''}{said}", self.hold(only="002", reason="x"))
+                    self.assertEqual((calls, fc.fc_tasks.held(self.proj)["002"].get("teammate")), (did, flag))
+                    self.hold(release="002")
+
 
 class PauseKeeps(unittest.TestCase):
     """What a pause keeps and where, decided from plain facts; the git plumbing that writes the ref stays untested."""

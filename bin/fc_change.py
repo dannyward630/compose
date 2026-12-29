@@ -1,6 +1,6 @@
 import json, os, re, sys, threading, time
 from pathlib import Path
-import fc_core, fc_config, fc_herdr, fc_fleet, fc_plan, fc_tasks, fc_worktree, fc_linear, fc_models, fc_stack
+import fc_core, fc_config, fc_herdr, fc_fleet, fc_plan, fc_tasks, fc_worktree, fc_linear, fc_models, fc_stack, fc_screens
 
 
 # ---------- changing course: reflect, hold, change ----------
@@ -168,15 +168,25 @@ TEAMMATE_PAUSE = "Paused: {reason}. Stop now, keep what you wrote, and wait for 
 TEAMMATE_RELEASE = "Released: carry on. Read your brief again first, it may have changed: compose linear get {issue} --body."
 
 def steer_teammate(proj, tid, text, release=False):
-    """Interrupt the task's live test teammate and send it `text`; False when there is none (or outside herdr) or, unless it is
-    a `release`, when its turn is over. A release only prompts: the teammate the pause stopped is idle (`done`), waiting for it."""
+    """Send the task's live test teammate `text`, stopping its turn first unless it is a `release`. Returns whether it took it, and what
+    became of it in words for the team lead: "" when there is none (or outside herdr) or, unless it is a `release`, when its turn is over.
+    Escape goes only to a turn the host sees running: at a question it would answer for the person. A release only prompts: the
+    teammate the pause stopped is idle (`done`), waiting for it."""
     agent = fc_herdr.agent_name(proj.name, f"tests-{tid}")
     got = fc_fleet.agent(agent)
-    if got is None or (not release and got.get("agent_status") == "done"):
-        return False
-    if not release:
-        fc_fleet.send_keys(agent, "esc")
-    return fc_fleet.prompt(agent, text)[1] is None
+    status = (got or {}).get("agent_status")
+    if got is None or (not release and status == "done"):
+        return False, ""
+    if fc_screens.on(agent):  # the host may call it idle or working, and text typed there would answer it
+        err = "agent_blocked"
+    else:
+        stopped = status in ("idle", "blocked") or status == "working" and not release and fc_fleet.send_keys(agent, "esc")
+        err = fc_fleet.prompt(agent, text)[1]  # a host refuses one at a question
+    if err == "agent_blocked":
+        return False, "is not paused: it waits at a question and carries on once that is answered, so tell it to stop then"
+    if err:
+        return False, f"is not paused: it did not take the prompt ({err})"
+    return True, "is paused" if stopped else "was told to pause, but its turn could not be stopped, so it may still be at work"
 
 def save_hold(proj, hold):
     """hold.json, written whole: a run re-reading mid-write never sees a torn file, and two holds never share a temp name."""
@@ -202,9 +212,11 @@ def hold_tasks(proj, ids, reason):
         status = json.loads(res.read_text()).get("status") if res.exists() else None
         late = "; it is running now: the run pauses it within seconds and keeps its work" if status == "running" and fc_tasks.run_alive(proj) else ""
         # an unproven fix's tests-<id> is its regression writer, which the hold leaves to finish its proof
-        if status != "unproven" and steer_teammate(proj, tid, TEAMMATE_PAUSE.format(reason=reason)):
+        took, became = steer_teammate(proj, tid, TEAMMATE_PAUSE.format(reason=reason)) if status != "unproven" else (False, "")
+        if took:
             steered.append(tid)  # the release prompts exactly the teammates a hold paused
-            late += "; its test teammate is paused"
+        if became:
+            late += f"; its test teammate {became}"
         lines.append(f"{tid} held  {reason}{late}")
         fc_linear.linear_note(tasks[tid], f"Held: {reason}{late}")
     if steered:  # read again: a hold or release that landed during the herdr calls stands, and only the flags are added
