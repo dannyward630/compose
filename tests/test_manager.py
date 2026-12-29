@@ -293,7 +293,7 @@ class AnotherHerdrSession(Seat):
             held.append(key)
             return lock(proj, key) if len(held) > 2 else None
         with mock.patch.object(fc.fc_watch, "watch_lock", busy):
-            self.assertEqual(ParkedWatch.watch(self, OLD, look, takeover=True), [])
+            self.assertIn("event timeout", ParkedWatch.watch(self, OLD, look, takeover=True)[0])
             self.assertEqual((held, self.owner("chat-ui")), (["manager-w1-p1"] * 3, OLD))
             held.clear()
             with mock.patch.object(fc.fc_manager, "HANDOVER", 0):  # an old claim: the watch that holds it is this manager's own
