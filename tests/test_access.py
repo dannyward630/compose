@@ -9,7 +9,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_access, fc_claude, fc_config, fc_core
+import fc_access, fc_claude, fc_config, fc_core, fc_host
 
 
 class Access(unittest.TestCase):
@@ -141,7 +141,7 @@ class Access(unittest.TestCase):
         records.parent.mkdir(parents=True)
         held = lambda folders, level=None: json.dumps({"level": level, "folders": folders})
         for path, text, action in ((records, held([]), "show"), (records, held(None), "trust"), (records, held({}, "ask"), "set"), (records, '{"folders": {}}', "show"),
-                                   (records, held({shop: {"at": "x"}}), "untrust"), (records, held({shop: {"wrote": True}}), "show"), (records, "[]", "set"), (records, "{", "show"), (records, "[" * 200000, "show"),
+                                   (records, held({shop: {"at": "x"}}), "untrust"), (records, held({shop: {"wrote": True}}), "show"), (records, held({shop: {"at": "x", "wrote": True, "files": [1]}}), "untrust"), (records, "[]", "set"), (records, "{", "show"), (records, "[" * 200000, "show"),
                                    (self.claude, "[]", "trust"), (self.claude, '{"projects": []}', "trust"), (self.claude, '{"proj', "trust")):
             records.unlink(missing_ok=True)
             self.claude.write_text("{}")
@@ -168,6 +168,22 @@ class Access(unittest.TestCase):
             self.assertIs(fc_claude.claude_trusted(self.shop), True)
         self.assertIsNone(self.entry(self.shop))
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}): self.assertIs(fc_claude.claude_trusted(self.shop), False)
+        os.chdir(self.home); self.addCleanup(os.chdir, Path(__file__).parent)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "claude-work"}):
+            self.assertEqual((fc_claude.state_file(), fc_host.pane_env()["CLAUDE_CONFIG_DIR"]), (Path.cwd() / "claude-work" / ".claude.json", str(Path.cwd() / "claude-work")))
+
+    def test_untrust_takes_the_trust_back_in_each_file_it_was_written_to_whatever_the_variable_says_then(self):
+        work = self.home / "claude-work" / ".claude.json"; work.parent.mkdir()
+        work.write_text(json.dumps({"projects": {}}))
+        given = lambda: (self.entry(self.shop), json.loads(work.read_text())["projects"].get(str(self.shop), {}).get("hasTrustDialogAccepted"))
+        fc_access.trust(self.shop)
+        records = json.loads(fc_config.access_file().read_text())
+        del records["folders"][str(self.shop)]["files"]  # an older compose's record: it wrote ~/.claude.json
+        fc_config.access_file().write_text(json.dumps(records))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(work.parent)}): fc_access.trust(self.shop)
+        self.assertEqual(given(), (True, True))
+        fc_access.untrust(self.shop)
+        self.assertEqual((given(), self.records()), ((False, False), []))
 
     @unittest.skipUnless(sys.platform == "darwin", "a Mac's disk finds a name typed in any case")
     def test_a_folder_typed_in_the_wrong_case_is_recorded_as_the_disk_spells_it(self):

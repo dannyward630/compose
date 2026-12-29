@@ -135,8 +135,9 @@ def claude_json(system, user, model, timeout=300, effort=None):
     return str(out.get("result") or "")
 
 def state_file():
-    """The .claude.json Claude Code keeps folder trust in: in its config folder when $CLAUDE_CONFIG_DIR names one, else in the home folder."""
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
+    """The .claude.json Claude Code keeps folder trust in: in its config folder when $CLAUDE_CONFIG_DIR names one, else in the home folder.
+    Absolute, as the one a pane is given (fc_host.pane_env)."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()).absolute() / ".claude.json"
 
 def claude_trusted(path):
     """Whether Claude Code has accepted its folder-trust dialog for `path` (None when it cannot tell), by Claude Code's own rule:
@@ -155,12 +156,12 @@ def claude_trusted(path):
     folders = [p for p in (path, *path.parents) if not top or p.is_relative_to(top)] + ([main] if main else [])
     return any(isinstance(e := projects.get(str(p)), dict) and e.get("hasTrustDialogAccepted") for p in folders)
 
-def keep_trust(folder, yes=True):
-    """Record Claude Code's trust for `folder`, or with `yes` false take it back. True when the file says so. Trust is recorded for a repo
+def keep_trust(folder, yes=True, file=None):
+    """Record Claude Code's trust for `folder` in state_file(), or in the `file` it was written to, or with `yes` false take it back. True when the file says so. Trust is recorded for a repo
     compose has just made of an empty folder Claude Code trusted through a parent a moment before (git init ends that trust), and for a
     folder the person trusts (`compose access`). This entry is what Claude Code's docs name for trusting a folder by hand.
     Running sessions rewrite the file, so this takes the lock they take, and writes nothing when it cannot get it or the file moved meanwhile."""
-    path = state_file().resolve()
+    path = Path(file or state_file()).resolve()
     lock, tmp = path.with_name(path.name + ".lock"), None
     for _ in range(50):
         try:

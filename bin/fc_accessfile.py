@@ -20,12 +20,12 @@ def access_file(home=None) -> Path:
     return (home / "Library" / "Application Support" / "Compose" if sys.platform == "darwin" else home / ".local" / "share" / "compose") / "access.json"
 
 def read():
-    """{"level": one of LEVELS or None, "folders": {folder: {"at": ..., "wrote": ...}}}; `wrote` says compose wrote Claude Code's entry,
-    so only then is it taken back. A damaged record raises ValueError: it is never read as no choice."""
+    """{"level": one of LEVELS or None, "folders": {folder: {"at": ..., "wrote": ..., "files": [...]}}}; `wrote` says compose wrote Claude Code's entry,
+    so only then is it taken back, in each of `files` (an older record names none: it is in ~/.claude.json). A damaged record raises ValueError: it is never read as no choice."""
     path = access_file()
     try:
         record = json.loads(path.read_text())
-        if (record["level"] is None or record["level"] in LEVELS) and all(isinstance(r, dict) and {"at", "wrote"} <= r.keys() for r in record["folders"].values()):
+        if (record["level"] is None or record["level"] in LEVELS) and all(isinstance(r, dict) and {"at", "wrote"} <= r.keys() and isinstance(r.get("files", []), list) and all(isinstance(f, str) for f in r.get("files", [])) for r in record["folders"].values()):
             return record
     except FileNotFoundError:
         return {"level": None, "folders": {}}

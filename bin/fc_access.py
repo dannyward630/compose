@@ -15,9 +15,8 @@ def _old():
     trusted = fc_config.CONFIG_PATH.with_name("trusted.json")
     return cfg if isinstance(cfg, dict) and "access" in cfg else None, trusted if trusted.exists() else None
 
-def _claude_file(folder):
-    """Whether Claude Code has its .claude.json, refusing one compose cannot write `folder`'s trust into: it is named, never called busy."""
-    path = fc_claude.state_file()
+def _claude_file(folder, path):
+    """Whether Claude Code's .claude.json `path` is there, refusing one compose cannot write `folder`'s trust into: it is named, never called busy."""
     if not path.exists():
         return False
     try:
@@ -27,6 +26,10 @@ def _claude_file(folder):
     except (ValueError, AttributeError):
         raise ValueError(f"{path} is not what Claude Code writes there: fix it, then try again.")
     return True
+
+def _files(entry):
+    """The files compose wrote this folder's trust into. A record from before they were kept means the one in the home folder."""
+    return entry.get("files", [str(Path.home() / ".claude.json")]) if entry.get("wrote") else []
 
 def _save(record):
     fc_core.atomic_write(fc_accessfile.access_file(), json.dumps(record, indent=2) + "\n", keep_secrets=True)  # a path is kept exactly
@@ -100,16 +103,16 @@ def trust(folder):
     with _locked():
         record = fc_accessfile.read()  # before Claude Code's file is written: an unreadable record must not leave a trust nobody can take back
         records = record["folders"]
-        wrote = records.get(str(main), {}).get("wrote", False)
-        added = _claude_file(main) and not fc_claude.claude_trusted(main)
+        files, file = _files(records.get(str(main), {})), fc_claude.state_file()
+        added = _claude_file(main, file) and not fc_claude.claude_trusted(main)
         if added and not fc_claude.keep_trust(main):
             raise ValueError(f"Claude Code's settings were busy, so {main} was not trusted. Try again.")
-        records[str(main)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "wrote": wrote or added}
+        records[str(main)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "wrote": bool(files or added), "files": list(dict.fromkeys(files + [str(file)] * added))}
         try:
             _save(record)
         except OSError as e:
             if added and not fc_claude.keep_trust(main, yes=False):  # a trust with no record could never be taken back
-                raise ValueError(f"compose could not record {main} ({e}) or take the trust back, so it is still trusted in {fc_claude.state_file()}.")
+                raise ValueError(f"compose could not record {main} ({e}) or take the trust back, so it is still trusted in {file}.")
             raise
 
 def untrust(folder):
@@ -123,8 +126,9 @@ def untrust(folder):
         key = next((k for k in (given, str(asked), str(main)) if k in records), None)
         if key is None:
             raise ValueError(f"compose has no record of trusting {main}.")
-        if records[key]["wrote"] and _claude_file(key) and not fc_claude.keep_trust(key, yes=False):
-            raise ValueError(f"Claude Code's settings were busy, so {key} is still trusted. Try again.")
+        for file in map(Path, _files(records[key])):  # where trust wrote it, whatever $CLAUDE_CONFIG_DIR says now
+            if _claude_file(key, file) and not fc_claude.keep_trust(key, yes=False, file=file):
+                raise ValueError(f"Claude Code's settings were busy, so {key} is still trusted. Try again.")
         del records[key]
         _save(record)
     return key

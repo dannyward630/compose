@@ -29,7 +29,7 @@ herdr agent names stop at 32 characters, so a longer `<slug>-<role>` keeps its r
 Project `clean-recut-branches` has team lead `clean-recut-branche-orchestrator`, and `init` says so when it creates such a project.
 Use the name `compose crew list` shows in every `herdr agent` command; `watch --from` takes the role.
 
-New panes get `PATH` and each harness row's `home_env` (`CODEX_HOME` for Codex, `GROK_HOME` for Grok) from the caller.
+New panes get `PATH` and each harness row's `home_env` (`CODEX_HOME` for Codex, `GROK_HOME` for Grok) from the caller, and `CLAUDE_CONFIG_DIR` made absolute when it is set, so a teammate's Claude Code uses the folder whose trust compose read.
 A pane on a sign-in screen gets no key: compose stops and names the pane and the screen.
 
 herdr starts an agent by typing its command into the new pane's interactive shell, since `agent start` cannot launch the command as the pane's process.

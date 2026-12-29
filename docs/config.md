@@ -494,7 +494,7 @@ It is kept there because agents have to write in `~/.compose/`, and an agent mus
 It hangs on the home folder alone, so `COMPOSE_CONFIG` does not move it.
 `full` counts only while `HOME` is your account's own home folder; under any other, teammates start as if you had picked none, since an agent can plant a `HOME` with a record of its own.
 `compose access show` prints what the record under the present `HOME` says, and it and `set` say on stderr when that `full` does not count.
-It holds `{"level": "full" | "checked" | null, "folders": {"<path>": {"at": ..., "wrote": true}}}`; `null` is no choice yet, and teammates then start as with `checked`.
+It holds `{"level": "full" | "checked" | null, "folders": {"<path>": {"at": ..., "wrote": true, "files": ["<path>"]}}}`, where `files` are the `.claude.json` files compose wrote the trust into; `null` is no choice yet, and teammates then start as with `checked`.
 `wrote` says compose wrote Claude Code's entry.
 Change it through `compose access`, never by hand.
 An `access` key in `config.json` and a `trusted.json` beside it are from an older compose and count for nothing, since an agent could have written them.

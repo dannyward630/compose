@@ -173,10 +173,10 @@ What still could change the record, or start an agent past its level:
 - Each trust record is keyed by the resolved `hooks.json` path, so a symlinked `CODEX_HOME` still matches.
 - compose never passes `--dangerously-bypass-hook-trust`.
 
-- herdr gives every new pane the row's `home_env` (`CODEX_HOME`, `GROK_HOME`) when the caller has it set, and `PATH`; the pane rules are in [herdr.md](herdr.md).
+- herdr gives every new pane the row's `home_env` (`CODEX_HOME`, `GROK_HOME`) when the caller has it set, `CLAUDE_CONFIG_DIR` the same way, made absolute, and `PATH`; the pane rules are in [herdr.md](herdr.md).
 - Before a Codex `crew start`, it runs the row's read-only sign-in check, `codex login status`, with the pane's home.
 - Before a Grok start compose runs `grok models`, which reads the sign-in and starts no agent, and asks once more if the first answer does not say you are logged in, since an expired token is said to be refreshed by the first.
-- compose never signs in, and it never presses a key on a sign-in screen it can tell: a failed check exits with `login_message`'s text, which names the `codex login` or `grok login` to run yourself.
+- compose never signs in, and it never presses a key on a sign-in screen it can tell: a failed check exits with `login_message`'s text, which names the `codex login` or `grok login` to run yourself, or says that the program is not installed.
 - compose cannot tell Grok's sign-in or trust screen yet, so it types a Grok teammate's brief once, and never presses Enter after it or types it again.
   A Grok not seen to start on its brief within about 20 seconds keeps its tab and is reported `blocked`, so look in the tab.
 

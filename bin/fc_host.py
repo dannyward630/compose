@@ -125,11 +125,13 @@ SHELL_GUARD = (("DISABLE_AUTO_UPDATE", "true"), ("DISABLE_UPDATE_PROMPT", "true"
 def pane_env():
     """The variables a new pane gets from the caller, as {name: value}: SHELL_GUARD, then the caller's COMPOSE_CONFIG and HOME (a scratch
     config stays scratch in the CLI, agent, or teammate that pane runs), each harness row's home variable when set (the pane's harness
-    must use the home compose wrote hooks, trust and skills into, and its sign-in), and PATH (compose decides a harness is installed by
+    must use the home compose wrote hooks, trust and skills into, and its sign-in), CLAUDE_CONFIG_DIR made absolute (the pane's Claude Code reads folder trust in the file compose does), and PATH (compose decides a harness is installed by
     its own PATH, so the pane must run with that PATH)."""
     out = dict(SHELL_GUARD)
     homes = [h for k in fc_harness.rows() if (h := fc_harness.HARNESSES[k].get("home_env")) and os.environ.get(h)]
     out.update({k: os.environ[k] for k in ("COMPOSE_CONFIG", "HOME", *homes, "PATH") if os.environ.get(k)})
+    if own := os.environ.get("CLAUDE_CONFIG_DIR"):
+        out["CLAUDE_CONFIG_DIR"] = str(Path(own).absolute())
     return out
 
 def with_env(env, argv):
