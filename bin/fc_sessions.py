@@ -66,20 +66,22 @@ def with_subagents(path):
 
 
 def _saved_name(p):
-    return hashlib.sha1(str(p).encode()).hexdigest() + ".json"
+    return hashlib.sha1(os.fsencode(str(p))).hexdigest() + ".json"
 
 
 def _prune(d):
     """Once a day, drop from the cache folder `d` the files of logs that are gone (Claude Code deletes its old ones) and what a save cut
-    short left. Not by age: a file is as old as its log's last line, and an old log still there would be read whole again."""
+    short left. Not by age: a file is as old as its log's last line, and an old log still there would be read whole again.
+    A log reached through a link out of ~/.claude/projects is not seen here: its file goes too, and costs one full read a day."""
     mark, day_ago = d / "pruned", time.time() - 86400
     if mark.exists() and mark.stat().st_mtime > day_ago:
         return
     mark.touch()  # first, so another process does not do it too; both doing it is harmless
     files = list(d.iterdir())  # before the logs: a log begun since keeps its file
-    found = os.walk((Path.home() / ".claude" / "projects").resolve())
+    errors = []
+    found = os.walk((Path.home() / ".claude" / "projects").resolve(), onerror=errors.append)
     logs = {_saved_name(os.path.join(at, f)) for at, _, names in found for f in names if f.endswith(".jsonl")}
-    for f in files if logs else []:  # not one log: the folder is away or unreadable
+    for f in files if logs and not errors else []:  # a folder that is away or unreadable says nothing of its logs
         with contextlib.suppress(FileNotFoundError):
             if f.suffix == ".json" and f.name not in logs or f.suffix == ".tmp" and f.stat().st_mtime < day_ago:
                 f.unlink()

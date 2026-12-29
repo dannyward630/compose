@@ -222,6 +222,11 @@ class SessionDiskCache(unittest.TestCase):
         self.assertEqual({f.name for f in d.iterdir()}, {*map(name, kept), "new.tmp", "pruned"})
         fill()
         os.utime(d / "pruned", (1_000_000, 1_000_000))
+        kept[1].parent.chmod(0)
+        fc_sessions._prune(d)
+        kept[1].parent.chmod(0o755)
+        self.assertEqual({f.name for f in d.iterdir()}, full - {self.saved.name})  # a folder that cannot be read may hold any of them
+        os.utime(d / "pruned", (1_000_000, 1_000_000))
         shutil.rmtree(logs)
         fc_sessions._prune(d)
         self.assertEqual({f.name for f in d.iterdir()}, full - {self.saved.name})  # no log at all: the folder is away, not emptied
