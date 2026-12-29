@@ -25,6 +25,8 @@ def table(timeout=None):
     return rows
 
 def tree(pid, table):
+    if not fc_started.real_pid(pid):  # from a damaged file: under 1 and 0 hangs every process there is
+        return []
     found = [pid]
     for p, pp, _, _ in table:
         if pp in found and p not in found:
@@ -51,6 +53,8 @@ def fold(lines):
     return [l for l in lines if l not in back] + [f"event shed=resumed n={len(back)} project={names}"]
 
 def alive(pid):
+    if not fc_started.real_pid(pid):
+        return False
     try:
         os.kill(pid, 0)
         return True
@@ -60,7 +64,7 @@ def alive(pid):
         return True
 
 def signal_tree(pids, sig):
-    for p in pids:
+    for p in filter(fc_started.real_pid, pids):
         try:
             os.kill(p, sig)
         except (ProcessLookupError, PermissionError):  # exited since the ps read, or not ours: the rest of the tree still gets it
@@ -145,7 +149,7 @@ def tick():
                 if not r["alive"]:
                     fc_started.forget(r["pid"])
                     cwd = r["cwd"]
-                    if r["kind"] == "teammate" and cwd and not any(o["kind"] == "teammate" and o["alive"] and o["cwd"] == cwd for o in recs):
+                    if r["kind"] == "teammate" and cwd and not any(o["alive"] and o["kind"] in ("teammate", None) and o["cwd"] in (cwd, None) for o in recs):  # None: a damaged record, which may be a teammate there
                         fc_worktree.stop_listeners_under(cwd)
                         why = "dev server of a done crew"
                         s["freed"].append({"pid": r["pid"], "kind": r["kind"], "project": name, "why": why, "at": time.time()})

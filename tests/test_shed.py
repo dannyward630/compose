@@ -67,6 +67,10 @@ class ShedFree(unittest.TestCase):
         lines = fc_shed.tick()
         self.stop.assert_called_once_with("/w/a")
         self.assertEqual((sorted(self.forgot), self.sigs, any("why=dev server of a done crew" in l for l in lines)), ([100, 101], [], True))
+    def test_a_live_record_that_does_not_say_where_or_what_it_is_keeps_the_dev_server(self):
+        for unknown in ({"kind": "teammate", "cwd": None}, {"kind": None, "cwd": "/w/a"}, {"kind": None, "cwd": None}):
+            self.recs.clear(); self.rec(100, kind="teammate", alive=False, cwd="/w/a"); self.rec(102, "proj", **unknown)
+            with self.subTest(unknown): fc_shed.tick(); self.stop.assert_not_called()
 STOP, CONT = signal.SIGSTOP, signal.SIGCONT
 def paused(pid, kind): return f"event shed=paused pid={pid} kind={kind} project=proj  (resumes in reverse once the load falls below 8.0)"
 def resumed(pid, kind): return f"event shed=resumed pid={pid} kind={kind} project=proj"
@@ -134,6 +138,11 @@ class ShedPause(unittest.TestCase):
             self.assertEqual((got[0], got[1]), ([paused(400, "teammate")], [(400, STOP), (401, STOP)]))  # the gone root does not stop the rest of its tree
             self.go(1195); self.assertEqual(self.go(1200, 7.0), ([resumed(200, "teammate")], [(200, CONT), (201, CONT)]))
         self.assertEqual([e["pid"] for e in fc_shed.state()["paused"]], [400])
+    def test_a_number_that_is_no_process_id_is_never_signalled_nor_alive(self):
+        for pid in (-1, 0, 1, True, 10 ** 400):
+            with self.subTest(pid), mock.patch("os.kill") as kill:
+                fc_shed.signal_tree([pid], CONT); fc_shed.signal_tree(fc_shed.tree(pid, [(500, 1, 0.0, "x"), (501, 0, 0.0, "y")]), CONT)
+                self.assertEqual((kill.call_count, fc_shed.alive(pid)), (0, False))
     def test_a_tick_never_stops_the_tree_it_runs_in_and_pauses_the_next_one(self):
         """#538: the tick of a watch inside a teammate's session stopped that tree root first, froze itself holding shed.lock, and nothing was resumed."""
         self.table += [(os.getpid(), 400, 0.0, "compose watch")]  # the newest teammate's tree holds this tick

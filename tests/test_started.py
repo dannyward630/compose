@@ -46,6 +46,16 @@ class Started(unittest.TestCase):
         none = {"pid": os.getpid(), "project": None, "waiter": None, "until": None, "cwd": None, "alive": True}
         self.assertEqual(fc_started.entries(), [{**none, "kind": "teammate", "at": 1.0}, {**none, "kind": None, "at": 2.0}])
 
+    def test_a_number_that_is_no_process_id_is_no_pid_and_no_waiter(self):
+        self.dir().mkdir(parents=True)
+        for i, bad in enumerate((-1, 0, 1, True, 2 ** 31, 10 ** 400)):
+            (self.dir() / f"p{i}.json").write_text(json.dumps({"pid": bad, "at": 1}))
+            (self.dir() / f"w{i}.json").write_text(json.dumps({"pid": os.getpid(), "waiter": bad, "until": True, "at": i}))
+        (self.dir() / "at.json").write_text(json.dumps({"pid": os.getpid(), "at": 10 ** 400}))
+        with mock.patch("os.kill") as kill:
+            self.assertEqual([(e["pid"], e["waiter"], e["until"]) for e in fc_started.entries()], [(os.getpid(), None, None)] * 6)
+        self.assertEqual({c.args for c in kill.call_args_list}, {(os.getpid(), 0)})
+
     def test_alive_follows_the_process(self):
         fc_started.record(os.getpid(), "k", "p")
         fc_started.record(dead_pid(), "k", "p")
