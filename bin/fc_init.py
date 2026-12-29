@@ -1,4 +1,4 @@
-import http.client, json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
+import http.client, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
 from pathlib import Path
 import fc_auth, fc_browser, fc_checks, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_signlinear, fc_where
 
@@ -414,26 +414,47 @@ def first_commit(here):
     """One empty commit. Where git has no identity, the part it lacks is named for this commit alone; their own always wins."""
     ident = []
     if any(fc_core.sh(["git", "var", v], here, check=False).returncode for v in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
-        for part, value in (("name", "compose"), ("email", "compose@localhost")):
-            theirs = part == "email" and os.environ.get("EMAIL")  # git reads it below user.email, so -c would win over it
-            if not theirs and not fc_core.sh(["git", "config", f"user.{part}"], here, check=False).stdout.strip():
+        # EMAIL is theirs, and git ignores it under user.useConfigOnly
+        for part, value in (("name", "compose"), ("email", os.environ.get("EMAIL") or "compose@localhost")):
+            if not fc_core.sh(["git", "config", f"user.{part}"], here, check=False).stdout.strip():
                 ident += ["-c", f"user.{part}={value}"]
     fc_core.sh(["git", *ident, "commit", "-q", "--allow-empty", "-m", "Initial commit"], here)
 
-def undo_init(here):
-    """Take away the `.git` a failed first save made, only while it surely holds no commit; says what became of it."""
-    dot = here / ".git"
+def first_save(here):
+    """Make the repository and its first commit aside, in `.compose/`, then move it to `here/.git` in one rename, so nothing
+    at the person's `.git` is ever deleted. `.compose` because a leftover there still leaves the folder counting as empty."""
+    holder, aside, target = here / ".compose", None, here / ".git"
+    made_holder = not os.path.lexists(holder)
     try:
-        if not os.path.lexists(dot):
-            return f"{here} is as it was"
-        if dot.is_dir() and not dot.is_symlink():
-            p = fc_core.sh(["git", f"--git-dir={dot}", "rev-list", "-n", "1", "--all"], here, check=False)
-            if not p.returncode and not p.stdout.strip():
-                shutil.rmtree(dot)
-                return f"{here} is as it was"
-    except OSError:
-        pass
-    return f"{dot} is left where it is: compose could not tell that removing it is safe"
+        while aside is None:
+            holder.mkdir(exist_ok=True)
+            try:
+                aside = Path(tempfile.mkdtemp(prefix="first-save-", dir=holder))
+            except FileNotFoundError:  # another run just removed the empty .compose
+                pass
+        fc_core.sh(["git", "init", "-q", "-b", "main"], aside)
+        made = aside / ".git"
+        if made.is_symlink() or not made.is_dir():  # checked before the commit, which would land in that other repository
+            named = f": GIT_DIR is set to {os.environ['GIT_DIR']}; unset it and run this again" if os.environ.get("GIT_DIR") else ""
+            sys.exit(f"git did not make the repository in {here}{named}\n{here} is as it was")
+        first_commit(aside)
+        try:
+            os.rename(made, target)  # fails on a `.git` that holds anything, and on a file or a link
+        except OSError:
+            if not os.path.lexists(target):
+                raise
+            sys.exit(f"a repository appeared in {here} meanwhile; it was left alone. Run the command again")
+    except (RuntimeError, OSError) as e:
+        words = str(e).split("\n", 1)[-1].strip()  # a RuntimeError from sh starts with the command
+        sys.exit(f"the first save failed: {words}\n{here} is as it was")
+    finally:
+        if aside:
+            shutil.rmtree(aside, ignore_errors=True)
+        if made_holder:
+            try:
+                holder.rmdir()
+            except OSError:
+                pass
 
 def new_repo(here):
     """Make the empty folder `here` a git repo with one empty commit, keeping the trust Claude Code gave it through a parent folder.
@@ -443,15 +464,7 @@ def new_repo(here):
     if any(p.name not in (".compose", ".DS_Store") for p in here.iterdir()):
         sys.exit(f"{here} is not a git repository and has files in it: make it one and commit what belongs in it, then run this again")
     trusted = fc_claude.claude_trusted(here)
-    try:
-        fc_core.sh(["git", "init", "-q", "-b", "main"], here)
-        first_commit(here)
-    except BaseException as e:  # a Ctrl-C too
-        said = undo_init(here)
-        if not isinstance(e, RuntimeError):  # not git's own failure: it goes on as it is
-            print(said, file=sys.stderr)
-            raise
-        sys.exit(f"the first save in {here} failed: {str(e).strip()}\n{said}")
+    first_save(here)
     print(f"git      {here} was an empty folder; it is a git repository now")
     if trusted and fc_claude.claude_trusted(here) is False and fc_claude.keep_trust(here):
         print(f"trust    Claude Code trusted {here} through a folder above it; recorded for the new repository too")

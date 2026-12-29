@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, io, json, os, re, subprocess, sys, tempfile, threading, time, unittest
+import importlib.machinery, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -359,9 +359,10 @@ class ClaudeTrust(unittest.TestCase):
         claude, yes = self.home / ".claude.json", {"hasTrustDialogAccepted": True}
         found = lambda p: fc.fc_core.Checkout((p, p / ".git", p / ".git")) if made else None
         def init(folder, accepted):
+            shutil.rmtree(folder / ".git", ignore_errors=True)
             made.clear(); claude.write_text(json.dumps({"oauthAccount": 1, "projects": {str(accepted): yes}}))
             with mock.patch.object(Path, "home", return_value=self.home), mock.patch.object(fc.fc_core, "checkout", found), mock.patch("builtins.print"), \
-                    mock.patch.object(fc.fc_core, "sh", lambda cmd, *a, **k: made.append(cmd[1]) or SimpleNamespace(returncode=0)), mock.patch.object(fc.fc_claude.time, "sleep"):
+                    mock.patch.object(fc.fc_core, "sh", lambda cmd, cwd, **k: made.append(cmd[1]) or cmd[1] == "init" and (cwd / ".git").mkdir() or SimpleNamespace(returncode=0)), mock.patch.object(fc.fc_claude.time, "sleep"):
                 fc.fc_init.new_repo(folder)
             return json.loads(claude.read_text())
         self.assertEqual(init(outer / "new", outer), {"oauthAccount": 1, "projects": {str(outer): yes, str(outer / "new"): yes}})
@@ -373,18 +374,22 @@ class ClaudeTrust(unittest.TestCase):
             init(outer / "full", outer)
         self.assertEqual(made, [])
 
-    def first_save(self, config=(), lacking=True, commit=None, history=""):
-        """new_repo on an empty folder with git faked: (the folder, the commit's command). `commit` is raised by the commit."""
+    def first_save(self, config=(), lacking=True, commit=None, meanwhile=None, compose=False, elsewhere=False):
+        """new_repo on an empty folder with git faked: (the folder, the commit's command or what was raised)."""
         here, ran = Path(tempfile.mkdtemp()).resolve(), []
+        if compose:
+            (here / ".compose").mkdir()
         def sh(cmd, cwd, **k):
-            if "init" in cmd:
-                (here / ".git").mkdir()
+            if "init" in cmd and not elsewhere:
+                (cwd / ".git").mkdir()
+                (cwd / ".git" / "HEAD").write_text("ours")
             if "commit" in cmd:
                 ran.extend(cmd)
-                (here / "meanwhile.txt").write_text("x")
+                if meanwhile:
+                    meanwhile(here)
                 if commit:
                     raise commit
-            return SimpleNamespace(returncode=int(lacking and "var" in cmd), stdout=history if "rev-list" in cmd else dict(config).get(cmd[-1], ""))
+            return SimpleNamespace(returncode=int(lacking and "var" in cmd), stdout=dict(config).get(cmd[-1], ""))
         with mock.patch.object(fc.fc_core, "sh", sh), mock.patch.object(fc.fc_claude, "claude_trusted", side_effect=[True, False]), \
                 mock.patch.object(fc.fc_claude, "keep_trust") as trust, mock.patch("builtins.print"):
             try:
@@ -401,17 +406,38 @@ class ClaudeTrust(unittest.TestCase):
             self.assertEqual(given(), both)
             self.assertEqual(given(config={"user.name": "Ann"}), both[1:])
             self.assertEqual(given(lacking=False), [])
-        with mock.patch.dict(os.environ, {"EMAIL": "ann@example.com"}):
-            self.assertEqual(given(), both[:1])
+        with mock.patch.dict(os.environ, {"EMAIL": "ann@example.com"}):  # git ignores it under useConfigOnly
+            self.assertEqual(given(), [both[0], "user.email=ann@example.com"])
 
-    def test_a_failed_first_save_takes_away_only_the_git_folder_it_made(self):
-        here, e = self.first_save(commit=RuntimeError("hook said no"))
-        self.assertEqual([p.name for p in here.iterdir()], ["meanwhile.txt"])
-        self.assertRegex(str(e.code), "(?s)hook said no.*as it was")
+    def names(self, folder):
+        return sorted(p.name for p in folder.iterdir())
+
+    def test_the_repository_is_moved_in_only_with_its_first_commit(self):
+        drop = lambda here: (here / "meanwhile.txt").write_text("x")
+        here, _ = self.first_save(meanwhile=drop)
+        self.assertEqual((self.names(here), (here / ".git" / "HEAD").read_text()), ([".git", "meanwhile.txt"], "ours"))
+        here, e = self.first_save(meanwhile=drop, commit=RuntimeError("['git', 'commit']\n\nhook said no"))
+        self.assertEqual(self.names(here), ["meanwhile.txt"])
+        self.assertEqual(e.code, f"the first save failed: hook said no\n{here} is as it was")
         here, e = self.first_save(commit=KeyboardInterrupt())
-        self.assertEqual((type(e), (here / ".git").exists()), (KeyboardInterrupt, False))
-        here, e = self.first_save(commit=KeyboardInterrupt(), history="abc123")  # the commit was made: the repository is sound
-        self.assertTrue((here / ".git").exists())
+        self.assertEqual((type(e), self.names(here)), (KeyboardInterrupt, []))
+        here, e = self.first_save(commit=KeyboardInterrupt(), compose=True)
+        self.assertEqual((self.names(here), self.names(here / ".compose")), ([".compose"], []))
+
+    def test_a_repository_that_appears_meanwhile_is_left_alone(self):
+        def theirs(here):
+            (here / ".git").mkdir()
+            (here / ".git" / "index").write_text("staged")
+        here, e = self.first_save(meanwhile=theirs)
+        self.assertEqual((self.names(here), self.names(here / ".git"), (here / ".git" / "index").read_text()), ([".git"], ["index"], "staged"))
+        self.assertIn("appeared", e.code)
+
+    def test_nothing_is_committed_when_git_puts_the_repository_elsewhere(self):
+        with mock.patch.dict(os.environ, {"GIT_DIR": "/elsewhere"}), mock.patch.object(fc.fc_init, "first_commit") as commit:
+            here, e = self.first_save(elsewhere=True)
+        commit.assert_not_called()
+        self.assertEqual(self.names(here), [])
+        self.assertIn("GIT_DIR", e.code)
 
 
 class DesignerBrief(unittest.TestCase):
