@@ -13,6 +13,7 @@ fc_auth
 fc_signin
 fc_signlinear
 fc_linearmcp
+fc_lineargql
 fc_config
 fc_where
 fc_pace
