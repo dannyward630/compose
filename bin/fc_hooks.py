@@ -256,7 +256,17 @@ LINEAR_USE = {  # a Linear MCP tool's `compose linear` equivalent: what the deny
     "get_attachment": "compose linear attachments <issue id> (compose linear download <upload url> saves an uploaded file and prints its path)",
 }
 LINEAR_SAME = {"create_issue": "save_issue", "update_issue": "save_issue", "list_my_issues": "list_issues", "search_issues": "list_issues", "create_comment": "save_comment",
-               "update_comment": "save_comment", "list_issue_comments": "list_comments", "get_issue_comments": "list_comments", "create_document": "save_document", "update_document": "save_document"}
+               "update_comment": "save_comment", "list_issue_comments": "list_comments", "get_issue_comments": "list_comments", "create_document": "save_document", "update_document": "save_document",
+               # the names of Linear's server since 2026
+               "listissues": "list_issues", "createissue": "save_issue", "updateissue": "save_issue", "bulkupdateissue": "save_issue", "postcomment": "save_comment", "editcomment": "save_comment",
+               "deletecomment": "delete_comment", "getcurrentuser": "whoami", "listusers": "list_users", "listteams": "list_teams", "listissuelabels": "list_issue_labels",
+               "createissuelabel": "create_issue_label", "listprojects": "list_projects", "updateproject": "save_project", "listdocuments": "list_documents", "createdocument": "save_document",
+               "updatedocument": "save_document", "extractimages": "extract_images", "viewimage": "extract_images", "readfile": "extract_images"}
+LINEAR_KINDS = {  # RetrieveEntities and SearchEntities take what they read or search as an input
+    "retrieveentities": {"issue": "get_issue", "project": "get_project", "document": "get_document", "team": "get_team", "user": "get_user", "projectmilestone": "get_milestone",
+                         "workflowstate": "get_issue_status"},
+    "searchentities": {"issue": "list_issues", "combined": "list_issues", "project": "list_projects", "document": "list_documents", "team": "list_teams", "user": "list_users",
+                       "issuelabel": "list_issue_labels"}}
 
 def linear_key_set():
     """Whether the active workspace (its own, else default's) has a Linear key or a sign-in, an ended one too: a Linear MCP has an account of its own, which may be another Linear's. Read from the files,
@@ -276,7 +286,14 @@ def linear_decision(tool, tool_input=None):
         return None
     name = m.group(2).lower().replace("-", "_")
     ti = tool_input if isinstance(tool_input, dict) else {}
-    ident = next((v for v in (ti.get("id"), ti.get("issueId"), ti.get("issue")) if isinstance(v, str) and re.fullmatch(r"[\w:./-]{1,80}", v)), "<id>")
+    first = ti["entities"][0] if name == "retrieveentities" and isinstance(ti.get("entities"), list) and ti["entities"] else ti.get("target")
+    first = first if isinstance(first, dict) else {}
+    if name in LINEAR_KINDS:
+        name = LINEAR_KINDS[name].get(str(first.get("type") or ti.get("entityType")).lower(), name)
+    elif name == "postcomment" and str(first.get("type", "Issue")).lower() != "issue":
+        name = ""  # compose comments on issues only
+    named = (v.get("id") if isinstance(v, dict) else v for v in (ti.get("id"), ti.get("issueId"), ti.get("issue"), first))
+    ident = next((v for v in named if isinstance(v, str) and re.fullmatch(r"[\w:./-]{1,80}", v)), "<id>")
     use = LINEAR_USE.get(LINEAR_SAME.get(name, name))
     how = (f"Instead: {use.replace('{id}', ident)}" if use else f"compose linear has no verb for `{m.group(2)}`: `compose linear --help` lists what it has, and for the rest ask the product owner instead of using the MCP")
     return (f"compose: this machine's Linear work goes through `compose linear`, never the Linear MCP (`{m.group(2)}`): it uses the workspace's own key, prints one line "
