@@ -73,6 +73,7 @@ Every key lives in `~/.compose/auth.json`, mode 600 in a directory of mode 700.
 Keys never go in git, on Linear issues, or on a command line.
 
 1. Enter the keys in `compose setup`, or set one later: `pbpaste | compose workspace key <name>` for a workspace's OpenRouter key, and with `--linear` for its Linear key ([workspaces.md](workspaces.md)).
+   `compose workspace connect <name>` signs in to OpenRouter in the browser instead, and with `--linear` to Linear.
    Jev, TypeSafe's decision model, runs through OpenRouter's System One endpoint on the same OpenRouter key, so you need no TypeSafe account.
 2. Create the OpenRouter preset `glm-5-3-flash-fast` under Settings > Presets.
    Use model `z-ai/glm-5.3-flash`, provider order Together then CoreWeave, and fallbacks off.

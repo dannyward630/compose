@@ -15,6 +15,7 @@ compose workspace personal                # switch; run and verify print `worksp
 pbpaste | compose workspace add client-x  # create one with the key on the clipboard
 pbpaste | compose workspace key client-x  # set or rotate its key; add --linear for its Linear key
 pbpaste | compose workspace key client-x --provider lmstudio  # the key of a local provider, see Local models
+compose workspace connect client-x              # sign in to OpenRouter in the browser, instead of pasting a key
 compose workspace connect client-x --linear     # sign in to Linear in the browser, instead of a key
 compose workspace disconnect client-x --linear  # end that sign-in, or remove the Linear key
 compose workspace disconnect client-x           # remove its OpenRouter key
@@ -39,10 +40,25 @@ Type `! pbpaste | compose workspace key <name>` instead.
 Its shape is `{"workspaces": {"default": {"openrouter": ..., "linear": ..., "provider:<name>": ...}, "<name>": {...}}}`.
 A workspace without its own OpenRouter key bills `default`'s, unless it was added with an empty key.
 Jev runs through OpenRouter, so its calls bill to the active workspace's OpenRouter key too; there is no separate TypeSafe key.
-A Linear sign-in is stored beside them, under `"oauth"`, by workspace.
+A Linear sign-in is stored beside them, under `"oauth"`, by workspace, and so is the note that an OpenRouter key came from a sign-in.
 A `typesafe` entry an older `auth.json` still holds is never read, and you can delete it.
 The first `compose` command after an upgrade moves any key still in `config.json` or `~/.compose/.env` into `auth.json` and prints one line per key.
 Keys reach pi and jev through the environment, and OpenCode through a key file `compose` writes from `auth.json`, never through a command line.
+
+### Signing in to OpenRouter instead of pasting a key
+
+`compose workspace connect <name>` opens OpenRouter's page in the browser and waits up to ten minutes for your answer.
+When you allow it, OpenRouter makes a new key named `Compose (<name>)`, and compose stores it where a pasted key goes.
+From then on it works as a pasted key does, and `compose workspace` lists it as `signed in`.
+
+- The key takes the place of the one the workspace held, once it is saved: until then the old one stays.
+- compose sets no spending limit and no end date for the key; you can set both at OpenRouter.
+- Pasting a key replaces the sign-in, and signing in again replaces the key.
+- `compose workspace disconnect <name>` removes the key here only, and so does `compose workspace remove <name>`.
+  OpenRouter does not let a key delete itself, so delete it at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys); compose reminds you of that.
+- Ctrl-C stops the sign-in and changes nothing here.
+  When OpenRouter had already made the key, compose says so, and you delete it on the same page.
+- On a machine with no browser, paste a key.
 
 ## Config
 
