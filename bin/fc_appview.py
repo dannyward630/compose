@@ -1,7 +1,7 @@
 """What the Mac app draws of a project, in plain words: the stage a feature is at, who is on it, who asks what, and the product."""
 import re, urllib.parse
 from pathlib import Path
-import fc_accept, fc_core, fc_host, fc_shed, fc_status, fc_waiting
+import fc_accept, fc_core, fc_host, fc_shed, fc_spend, fc_status, fc_waiting
 
 STEPS = ("shape", "plan", "design", "build", "review", "verify", "ship")
 ROLES = ("lead", "planner", "designer", "tests", "builder", "verify", "other")
@@ -107,7 +107,7 @@ def team(proj, rows, in_flight=()):
             last = None
         if last and not isinstance(last.get("state"), str):
             last = None
-        role = _role(record)
+        role = fc_spend.role(record)
         status = {"needs-user": "stuck", "blocked": "stuck", "done": "done"}.get(last.get("state"), "working") if last else "idle"
         # a start held at a question is asked of the product owner by its own item, whoever the teammate reports to
         if status == "stuck" and (fc_waiting.holds(proj, path.stem, None) if last.get("asked") else fc_waiting.reaches_owner(proj, path.stem, record)):
@@ -167,19 +167,6 @@ def _task(proj, row):
     return {"id": row["id"], "issue": row.get("linear") or "", "title": row["title"], "attempt": row["attempts"] + (_builder(row) == "working"),
             "since": row.get("started_at"), "agent": fc_host.agent_name(proj.name, row["id"])}
 
-def _role(record):
-    """The app's role for a crew record, whose own is often a family and what it is on: `planner-895`, `design-003`, `tests-1721`."""
-    role = str(record.get("role") or "")
-    if role == "orchestrator":
-        return "lead"
-    if role.startswith("planner"):
-        return "planner"
-    if role.startswith("design"):
-        return "designer"
-    if role == "verify" or re.match(r"handtest|ht\d", role):  # `handtest-qa`; a team lead names a round's hand testers `ht5-setup`
-        return "verify"
-    return "tests" if "test" in role else "other"
-
 def _agent_record(proj, agent):
     """The crew record of the teammate the host lists as `agent`; None when there is none that can be read."""
     for f in sorted((proj / "results" / "crew").glob("*.json")):
@@ -201,7 +188,7 @@ def asked_by(proj, item):
         record = _agent_record(proj, name) if key.startswith("agent:") else fc_waiting._crew_record(proj, name)
     except ValueError:
         return ""
-    return _role(record) if record else ""
+    return fc_spend.role(record) if record else ""
 
 def options(item, questions):
     """What the product owner can pick for a waiting item, the recommended one first. `questions` is `{id: question}` as

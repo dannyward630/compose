@@ -14,7 +14,7 @@ verify hosts are doing (fc_machines): the only mode that logs in to another mach
 sits: the one place where the terminal host is asked."""
 import contextlib, functools, json, re, signal, subprocess, sys, time
 from pathlib import Path
-import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_credit, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_machines, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
+import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_machines, fc_repos, fc_rex, fc_spend, fc_status, fc_tasks, fc_waiting
 
 ISSUE_LINE = re.compile(r"^(?:-\s*)?(?:Fixes|Closes|Resolves|Part of)\b[^A-Za-z0-9]*([A-Z][A-Z0-9]*-\d+)", re.I | re.M)
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
@@ -80,97 +80,17 @@ def gh_states(gh_repo, numbers):
     return {r["number"]: {"state": "draft" if r.get("isDraft") and r.get("state") == "OPEN" else (r.get("state") or "").lower(),
                           "review": (r.get("reviewDecision") or "").lower()} for r in found.values() if isinstance(r, dict) and r.get("number")}
 
-def billed(split):
-    """(dollars, whether that is all) OpenRouter billed, from a record's `providers`; None when a line from before they carried dollars names
-    another provider that may have been paid. Jev is reached through OpenRouter; the older `typesafe` rows, on a key of their own, held no dollars."""
-    ours = {p: v for p, v in split.items() if p == "jev" or fc_credit.via_openrouter(p)}
-    if all("cost" in v for v in split.values()):
-        return sum(v["cost"] for v in ours.values()), all(v.get("priced", True) for v in ours.values())
-    return None if any(p not in ours and p != "typesafe" and not p.endswith("-subscription") for p in split) else "all"
-
-def line_paid(proj, e):
-    """`billed` of a run-end or verify-end line. A verify line from before it named its providers is all OpenRouter's when it passed at once
-    (only judges and reviewers ran, and those pay nobody else), else what the kept result of that verify says: a fixer may have run on any model."""
-    split = e.get("providers") or {}
-    if not e.get("cost"):
-        return 0, all(v.get("priced", True) for v in split.values())
-    if not split and e["kind"] == "verify-end" and not (e.get("rounds") == 1 and e.get("outcome") == "pass"):
-        kept = (read(proj / "results" / f"{n}.json", {}).get("cost") or {} for n in ("verify", "smoke", "review"))
-        if not (split := next((fc_history.providers(c) for c in kept if c.get("total") == e["cost"]), {})):
-            return None
-    got = billed(split) if split else "all"
-    return (e["cost"], True) if got == "all" else got
-
-def paid(proj, row, model):
-    """The dollars of a task's kept result that OpenRouter billed; None when nothing says what ran it. pi and OpenCode put a list price on
-    every provider's turns, a subscription's too, so the model's id decides (fc_credit.via_openrouter), turn by turn when a fallback
-    changed who bills. `model` is the history's: a task finished by hand no longer names its own."""
-    result = read(proj / "results" / f"{row['id']}.json", {})
-    log = result.get("log") or []
-    if switches := [e["fallback"] for e in log if e.get("fallback")]:
-        chain = [switches[0]["from"], *(s["to"] for s in switches)]
-    else:
-        own = result.get("model")
-        chain = [model if own in (None, "orchestrator") else own]
-    if None in chain:
-        return None
-    if len({fc_credit.via_openrouter(m) for m in chain}) == 1:  # the log misses a turn that gave up on rate limits
-        return row["cost"] if fc_credit.via_openrouter(chain[0]) else 0
-    ran, total = chain[0], 0
-    for e in log:
-        if fc_credit.via_openrouter(ran):
-            total += (e.get("usage") or {}).get("cost") or 0
-        ran = (e.get("fallback") or {}).get("to", ran)
-    return total
-
-def _spans(past):
-    """[(from, to, run-end line)] of the runs that ended with their whole bill. A run's start line is the last one no later than its end
-    less the seconds it took, so a run that died, or one beside it, is not taken for its start."""
-    starts, out = [e["at"] for e in past if e["kind"] == "run-start"], []
-    for e in past:
-        if e["kind"] == "run-end" and "cost" in e:
-            latest, lost = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(fc_core.report_time(e["at"]) - (e.get("seconds") or 0) + d)) for d in (2, -2))
-            out.append((max((s for s in starts if s <= latest), default=lost), e["at"], e))  # with its start line lost, its first task is still inside
-    return out
-
-def bill(proj, rows, past):
-    """(dollars, whether that is all) OpenRouter billed for the project's runs and verifies, each once. A run's end line holds its tasks, its
-    own calls and its judges, so what falls inside one is not looked at again; the rest are the tasks of runs that died or are still going:
-    a history line each, and for a task's newest go its result, which tells more. `rows` are the board's."""
-    spans, inside = [], lambda at: any(a <= at <= b for a, b, _ in spans)
-    found = [line_paid(proj, e) for e in past if e["kind"] == "verify-end"]
-    for span in _spans(past):
-        if (got := line_paid(proj, span[2])) is not None:
-            spans.append(span)
-        found.append(got)  # a run that cannot be told apart is counted by its tasks, and the sum is not all
-    tasks = [e for e in past if e["kind"] == "task"]
-    models, newest = {e.get("task"): e.get("model") for e in tasks}, {e.get("task"): e["at"] for e in tasks}
-    kept = set()
-    for r in rows:
-        began, last = r.get("started_at"), newest.get(r["id"])
-        if r.get("cost") and not (inside(began) if began else last and inside(last)):
-            dollars = paid(proj, r, models.get(r["id"]))
-            found.append(None if dollars is None else (dollars, True))
-            if last and (not began or began <= last):
-                kept.add(r["id"])  # its history line is the same go
-    for e in tasks:
-        if e.get("cost") and not inside(e["at"]) and not (e.get("task") in kept and e["at"] == newest[e.get("task")]):
-            found.append((e["cost"] if fc_credit.via_openrouter(e["model"]) else 0, True) if e.get("model") else None)
-    return sum(f[0] for f in found if f), all(f and f[1] for f in found)
-
 def cost(repo, proj, rows):
-    """What the project cost: `real`, every dollar OpenRouter billed for its runs, verifies and teammates and nothing else (`bill`), and
+    """What the project cost: `real`, every dollar OpenRouter billed for its runs, verifies and teammates and nothing else (fc_spend.bill), and
     `list` dollars (the list price of Claude Code on the subscription, which paid nothing) of the tasks' newest results and every teammate
     session, with a row per teammate and run provider. `unpriced` when a model has no price, or a record does not say who billed it. The other readers of these
-    records (budgets, the night, `compose usage`) count every provider's dollars."""
+    records (budgets, the night) count every provider's dollars."""
     past = fc_history.read(repo, proj.name, 0)
     runs = [e for e in past if e["kind"] == "run-end"]
-    real, whole = bill(proj, rows, past)
+    real, whole = fc_spend.bill(proj, rows, past)
     out, listed, unpriced = [], sum(r.get("reference_cost") or 0 for r in rows), not whole
     for r in fc_cost.rows(proj, runs):
-        p = fc_cost.priced(r)
-        if p and p[0] and not fc_credit.via_openrouter(r["model"]):  # a session's log names the model, not who billed it
-            p = None
+        p = fc_spend.session(r)
         unpriced = unpriced or p is None
         real, listed = real + (p or (0, 0))[0], listed + (p or (0, 0))[1]
         out.append({"name": r["name"], "role": r["role"], "model": r["model"], "turns": r["turns"] or 0,

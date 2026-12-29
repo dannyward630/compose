@@ -7,11 +7,12 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_usage  # noqa: E402
+import fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_spend, fc_usage  # noqa: E402
 
 DAY = time.strftime("%Y-%m-%d")
 NOON, BEFORE = DAY + " 12:00:00", "2020-01-01 12:00:00"
 ALL_PROJECTS, ROWS = fc_core.all_projects, fc_cost.rows  # the real ones, which setUp stands in for
+PAID = "openrouter/paid-x"
 NOTHING = {"input": 0, "cache_created": 0, "cache_read": 0, "output": 0}
 
 
@@ -31,7 +32,9 @@ def said(model, **usage):
 
 
 def line(project, kind, at=NOON, **fields):
-    return {"at": at, "project": project, "kind": kind, **fields}
+    """A line of the history; OpenRouter billed it unless `fields` say otherwise."""
+    who = {"task": {"model": PAID}, "verify-end": {"rounds": 1, "outcome": "pass"}}.get(kind, {})
+    return {"at": at, "project": project, "kind": kind, **who, **fields}
 
 
 class Usage(unittest.TestCase):
@@ -48,7 +51,7 @@ class Usage(unittest.TestCase):
             p = mock.patch.object(target, name, stand_in)
             p.start()
             self.addCleanup(p.stop)
-        price = mock.patch.dict(fc_cost.fc_config.PRICES, {"claude-x": (1.0, 1.0), "paid-x": (2.0, 2.0)})
+        price = mock.patch.dict(fc_cost.fc_config.PRICES, {"claude-x": (1.0, 1.0), PAID: (2.0, 2.0), "other-x": (2.0, 2.0)})
         price.start()
         self.addCleanup(price.stop)
 
@@ -64,7 +67,7 @@ class Usage(unittest.TestCase):
         return {w["project"]: w for w in fc_usage.work(self.repo, "key", DAY)}
 
     def test_history_lines_and_result_files_are_each_counted_once(self):
-        self.project("a", ["001", "002"], {"001": {"cost": 9, "reference_cost": 9}, "002": {"cost": 4, "reference_cost": 0}})
+        self.project("a", ["001", "002"], {"001": {"cost": 2, "model": PAID}, "002": {"cost": 4, "reference_cost": 0, "model": PAID}})
         self.lines = [line("a", "task", task="001", cost=1, reference_cost=10), line("a", "task", task="001", cost=2),
                       line("a", "task", BEFORE, task="003", cost=8), line("a", "verify-end", reference_cost=5)]
         a = self.work()["a"]
@@ -75,14 +78,33 @@ class Usage(unittest.TestCase):
     def test_a_run_adds_only_what_it_cost_beyond_its_tasks(self):
         self.project("a")
         start, task, end = ("run-start", "task", "run-end")
-        self.lines = [line("a", start), line("a", task, cost=1, reference_cost=2), line("a", end, cost=1, reference_cost=2),
-                      line("a", start, BEFORE), line("a", task, BEFORE, cost=1, reference_cost=5), line("a", end, cost=4, reference_cost=3),
-                      line("a", end, cost=100), line("a", start), line("a", end)]  # no start; interrupted
+        noon = fc_core.report_time(NOON)
+        self.lines = [line("a", start, DAY + " 01:00:00"), line("a", task, DAY + " 01:10:00", cost=1, reference_cost=2), line("a", end, DAY + " 01:20:00", cost=1, reference_cost=2, seconds=1200),
+                      line("a", start, BEFORE), line("a", task, BEFORE, cost=1, reference_cost=5), line("a", end, cost=4, reference_cost=3, seconds=noon - fc_core.report_time(BEFORE)),
+                      line("a", start, DAY + " 13:00:00"), line("a", end, DAY + " 13:10:00", seconds=600)]  # interrupted
         a = self.work()["a"]
         self.assertEqual((a["total"]["real"], a["total"]["list"], a["today"]["real"], a["today"]["list"]), (5, 7, 4, 2))
 
+    def test_only_what_openrouter_billed_is_paid_and_all_of_it_is_work(self):
+        self.project("a", ["009"], {"009": {"cost": 32, "model": "pi:openai-codex/gpt-6"}})
+        both = {"openrouter": {"cost": 3.0}, "openai-codex": {"cost": 5.0}}
+        run = lambda **end: [line("a", "run-start", BEFORE), line("a", "task", BEFORE, task="001", cost=1), line("a", "task", BEFORE, task="002", cost=4, model="pi:openai-codex/gpt-6"),
+                             line("a", "run-end", cost=8, seconds=fc_core.report_time(NOON) - fc_core.report_time(BEFORE), **end)]
+        for name, lines, want in (
+                ("a run on two providers", run(providers=both), (2, 3, 0, 3)),  # 1 the day before, the rest of its bill on the day it ended, and all 3 of its extra dollars as work
+                ("a run that does not say", run(providers={"openrouter": {}, "openai-codex": {}}), (0, 1, 1, 3)),
+                ("a task that does not say", [line("a", "task", cost=2, model=None)], (0, 0, 1, 2)),
+                ("a verify on two providers", [line("a", "verify-end", cost=8, providers=both)], (3, 3, 0, 8))):
+            with self.subTest(name):
+                self.lines, self.mates["a"] = lines, []
+                a = self.work()["a"]
+                self.assertEqual((a["today"]["real"], a["total"]["real"], a["total"]["uncounted"], round(a["used"]["today"] * fc_cost.UNIT, 4)), want)
+        self.lines, self.mates["a"] = [], [mate("builder", BEFORE, tokens(3_000_000), tokens(1_000_000), model="other-x", used=7)]
+        a = self.work()["a"]
+        self.assertEqual((a["total"]["real"], a["today"]["uncounted"], a["total"]["uncounted"], a["used"]["today"]), (0, 1, 1, 7))
+
     def test_a_bad_record_costs_only_itself(self):
-        self.project("a", ["002", "003"], {"002": [1], "003": {"cost": 2}})
+        self.project("a", ["002", "003"], {"002": [1], "003": {"cost": 2, "model": PAID}})
         self.lines = [line("a", "task", None, cost=1), line("a", "task", cost="x", reference_cost=3)]
         a = self.work()["a"]
         self.assertEqual((a["total"]["real"], a["total"]["list"], a["today"]["real"], a["today"]["list"]), (3, 3, 0, 3))
@@ -91,7 +113,7 @@ class Usage(unittest.TestCase):
         self.project("a")
         self.mates["a"] = [mate("planner", BEFORE, tokens(3_000_000), tokens(1_000_000)), mate("fix-3", NOON, None),
                            mate("tests-1", BEFORE, None), mate("lead", NOON, tokens(5), tokens(5), model="unpriced"),
-                           mate("builder", NOON, tokens(1_000_000), tokens(1_000_000), model="paid-x")]
+                           mate("builder", NOON, tokens(1_000_000), tokens(1_000_000), model=PAID)]
         a = self.work()["a"]
         self.assertEqual((a["today"]["real"], a["today"]["list"], a["today"]["uncounted"]), (2, 1, 2))
         self.assertEqual((a["total"]["real"], a["total"]["list"], a["total"]["uncounted"]), (2, 3, 3))
@@ -127,11 +149,11 @@ class Usage(unittest.TestCase):
                            "fix-3": "build", "groundwork2": "build", "repro": "build", "research": "plan", "review-2": "review",
                            "ht5-setup": "verify", "toolsmith": "other", "architect": "plan"}.items():
             with self.subTest(role):
-                self.assertEqual(fc_usage.kind({"role": role}), kind)
+                self.assertEqual(fc_spend.kind({"role": role}), kind)
 
     def test_used_adds_a_teammate_a_task_and_a_runs_own_calls_of_today(self):
         self.project("a")
-        self.lines = [line("a", "run-start"), line("a", "task", cost=4e-6, reference_cost=8e-6), line("a", "run-end", cost=8e-6, reference_cost=8e-6),
+        self.lines = [line("a", "run-start"), line("a", "task", cost=4e-6, reference_cost=8e-6), line("a", "run-end", seconds=0, cost=8e-6, reference_cost=8e-6),
                       line("a", "verify-end", reference_cost=2e-5), line("a", "task", BEFORE, cost=1)]
         self.mates["a"] = [mate("orchestrator", BEFORE, tokens(9), used=100, model="unpriced"), mate("builder", NOON, None),
                            mate("tests-1", BEFORE, None), mate("planner", BEFORE, tokens(9)), mate("designer", NOON, tokens(9), used=0),

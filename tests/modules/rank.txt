@@ -67,6 +67,7 @@ fc_vision
 fc_compact
 fc_credit
 fc_limits
+fc_spend
 fc_routejev
 fc_route
 fc_quick

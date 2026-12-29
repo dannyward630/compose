@@ -1,52 +1,13 @@
 """`compose usage`: what each subscription has left, and what the work cost, today and in all, by piece of work and by kind of
-work. It covers the active workspace and needs no repository. Dollars paid (`real`) and the list price of what a subscription
+work. It covers the active workspace and needs no repository. Dollars paid (`real`, what OpenRouter billed and nothing else) and the list price of what a subscription
 covered (`list`) are never added together: only the order of the pieces looks at both. `used` is the work in tokens weighed by
 their price (fc_cost.UNIT), for each piece today and, with --manager, for a manager's own conversation."""
 import argparse, contextlib, json, re, sys, threading, time
 from pathlib import Path
 
-import fc_appview, fc_config, fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_tasks
+import fc_config, fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_spend, fc_tasks
 
 KINDS = ("lead", "plan", "design", "test", "build", "review", "verify", "other")  # in the order printed
-ROLE_KIND = {"lead": "lead", "planner": "plan", "designer": "design", "tests": "test", "builder": "build", "verify": "verify"}
-BEGINS = {"fix": "build", "repro": "build", "groundwork": "build", "explore": "plan", "research": "plan", "review": "review",
-          **dict.fromkeys(fc_config.PLANNING_ROLES, "plan")}
-LINES = {"task": "build", "verify-end": "verify"}  # a run-end holds its tasks' dollars again: see _run_extra
-
-
-def kind(record):
-    """A crew row's kind of work."""
-    role = str(record.get("role") or "")
-    return ROLE_KIND.get(fc_appview._role(record)) or next((k for start, k in BEGINS.items() if role.startswith(start)), "other")
-
-
-def _add(spend, kind, real, listed):
-    sums = spend["kinds"].setdefault(kind, [0.0, 0.0])
-    sums[0] += real
-    sums[1] += listed
-
-
-def _number(x):
-    return fc_limits.number(x) or 0
-
-
-def _dollars(line):
-    return _number(line.get("cost")), _number(line.get("reference_cost"))
-
-
-def _run_extra(lines):
-    """(run-end line, (real, list)) of what each run cost beyond its tasks: its end holds the whole run's ledger, with the run's own
-    model calls that no task line has. An end with no start before it, or with no cost (an interrupted run), adds nothing."""
-    tasks = None  # the dollars of the task lines since the run began
-    for e in lines:
-        if e.get("kind") == "run-start":
-            tasks = [0.0, 0.0]
-        elif tasks and e.get("kind") == "task":
-            tasks = [a + b for a, b in zip(tasks, _dollars(e))]
-        elif tasks and e.get("kind") == "run-end":
-            yield e, [max(0.0, a - b) for a, b in zip(_dollars(e), tasks)]
-            tasks = None
-
 
 def _printed(spend):
     """The contract's `today` or `total`: the sums are taken from the rounded kinds, so the kinds add up to them as printed."""
@@ -57,50 +18,16 @@ def _printed(spend):
 
 def _used(used):
     """The contract's `used`: whole numbers, `today` the sum of the printed kinds."""
-    kinds = [{"kind": k, "used": round(used["kinds"].get(k, 0))} for k in KINDS]
+    kinds = [{"kind": k, "used": round(used["kinds"].get(k, [0])[0])} for k in KINDS]
     kinds = [k for k in kinds if k["used"] > 0]
     return {"today": sum(k["used"] for k in kinds), "uncounted": used["uncounted"], "kinds": kinds}
 
 
 def _piece(slug, proj, lines, day):
     """(title, today, total, used) of one project from its history lines and, while its folder stands, its result files and teammates."""
-    today, total, used = ({"kinds": {}, "uncounted": 0} for _ in range(3))
-    def add_used(kind, tokens):
-        used["kinds"][kind] = used["kinds"].get(kind, 0) + tokens
-    spent = [(e, LINES[str(e.get("kind"))], _dollars(e)) for e in lines if str(e.get("kind")) in LINES]
-    for e, k, dollars in spent + [(e, "build", extra) for e, extra in _run_extra(lines)]:
-        for spend in (total, today) if str(e.get("at"))[:10] == day else (total,):
-            _add(spend, k, *dollars)
-        if str(e.get("at"))[:10] == day:
-            add_used(k, sum(dollars) / fc_cost.UNIT)  # a history line holds dollars and no split of tokens
-    if not proj:
-        return slug, _printed(today), _printed(total), _used(used)
-    cache = fc_tasks.linear_cache(proj)
-    recorded = {str(e.get("task")) for e in lines if e.get("kind") == "task"}
-    for task in cache.get("tasks") or []:
-        if str(task["id"]) in recorded:
-            continue
-        try:
-            result = json.loads((proj / "results" / f"{task['id']}.json").read_text())
-        except (OSError, ValueError):
-            continue
-        if isinstance(result, dict):
-            _add(total, "build", *_dollars(result))  # the file names no day it was paid
-    for row in fc_cost.rows(proj, day=day):
-        if row["role"] == "run":  # a run provider: its dollars are in the task lines
-            continue
-        began = row["started_at"][:10] == day
-        if row["used"] is not None:
-            add_used(kind(row), row["used"])
-        if row["used"] is None and row["logged"] or began and row["input"] is None:  # a log that cannot be counted, or none of today's own
-            used["uncounted"] += 1
-        for spend, tokens in ((total, row), (today, row["day"])):
-            dollars = None if not tokens or tokens["input"] is None else fc_cost.priced({**row, **tokens})
-            if dollars:
-                _add(spend, kind(row), *dollars)
-            elif spend is total or began:
-                spend["uncounted"] += 1
-    return (cache.get("feature") or {}).get("title") or slug, _printed(today), _printed(total), _used(used)
+    spent = fc_spend.spent(proj, lines, day)
+    title = ((fc_tasks.linear_cache(proj) if proj else {}).get("feature") or {}).get("title")
+    return title or slug, _printed(spent["today"]), _printed(spent["total"]), _used(spent["used"])
 
 
 def _left_out(what):
