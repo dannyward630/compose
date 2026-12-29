@@ -2,7 +2,7 @@
 `both(test, ...)` sets it up. DATA is under GraphQL's names, a relation or a parent by id. The key's door gets its answer from DATA by
 fc_lineargql itself; the door for a sign-in gets it from the tools in TOOLS, written after the real list and, once it is there, after
 tests/linear_agent/shapes-*.json. Each group adds its tools and what DATA lacks in its own section."""
-import json, time
+import copy, json, time
 import fc_lineargql, linear_agent_kit
 
 def uid(kind, n):
@@ -32,6 +32,14 @@ ISSUES = [_issue(1, "Checkout", 3, [2]), _issue(2, "Pay by card", 3, [3, 5], 1, 
           _issue(5, "Pay later", 2, [3], 1, [2]), _issue(6, "An old idea", 6, [3], 1), _issue(7, "Put away", 5, [3], None, archived="2026-12-20T08:00:00.000Z")]
 COMMENTS = [{"id": uid(10, 1), "issue": uid(9, 3), "body": "* rerouted: red (run r1)", "createdAt": "2026-12-21T08:00:00.000Z", "user": uid(1, 2)}]
 
+DATA = [ISSUES, COMMENTS, LABELS, PROJECTS, DOCUMENTS]  # what a change may touch
+CHANGES = {}  # mutation -> what it does to DATA by its arguments, giving its answer
+
+def put(data):
+    for things, were in zip(DATA, copy.deepcopy(data)):
+        things[:] = were
+
+
 # ---------- what the ordinary API answers ----------
 def _by(things, id):
     return next((t for t in things if id is not None and str(id).lower() in {str(t.get(k)).lower() for k in ("id", "identifier", "slugId") if t.get(k)}), None)
@@ -52,7 +60,7 @@ def full(thing):
         return {**thing, "states": lambda a: STATES, "labels": lambda a: [l for l in map(full, LABELS) if fc_lineargql.passes(l, a.get("filter"))]}
     if thing in PROJECTS:
         return {**thing, "status": {"name": thing["status"]}, "lead": _by(USERS, thing["lead"]), "teams": lambda a: [full(t) for t in TEAMS], "projectMilestones": lambda a: MILESTONES,
-                "documents": lambda a: [full(d) for d in DOCUMENTS if d["project"] == thing["id"]], "issues": lambda a: _issues(a, lambda i: i["project"] == thing["id"])}
+                "documents": lambda a: [full(d) for d in sorted(DOCUMENTS, key=lambda d: (d["createdAt"], d["id"]), reverse=True) if d["project"] == thing["id"]], "issues": lambda a: _issues(a, lambda i: i["project"] == thing["id"])}
     if thing in DOCUMENTS:
         return {**thing, "project": lambda a: full(_by(PROJECTS, thing["project"]))}
     if thing in COMMENTS:
@@ -69,8 +77,8 @@ def key(query, variables):
     """What Linear's ordinary API answers to a question about DATA. RuntimeError "Entity not found: ..." for a thing it lacks."""
     q = fc_lineargql.parse(query, variables)
     def top(name, a):
-        if name in WRITES:
-            return WRITES[name](a)
+        if q.operation == "mutation":
+            return {**WRITES, **CHANGES}[name](a)
         one = {"issue": ISSUES, "project": PROJECTS, "document": DOCUMENTS, "team": TEAMS, "comment": COMMENTS}
         if name in one:
             if not (found := _by(one[name], a["id"])):
@@ -93,7 +101,7 @@ def key(query, variables):
 
 def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
     """ask(query, variables), which asks through both doors, checks that the answers are equal but for the order of a list that names no order and
-    for cursors, and gives the answer. `ask.kit` is the Agent, with what each tool was sent in `ran`."""
+    for cursors, and gives the answer; a change has to leave the same workspace too. `ask.kit` is the Agent, with what each tool was sent in `ran`."""
     kit, path = linear_agent_kit.use(test, fc_auth, fc_signin, fc_signlinear)
     kit.answers = dict(TOOLS)
     def even(v):
@@ -101,9 +109,14 @@ def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
             return {k: bool(x) if k == "endCursor" else even(x) for k, x in v.items()}
         return sorted((even(x) for x in v), key=lambda x: json.dumps(x, sort_keys=True)) if isinstance(v, list) else v
     def ask(query, variables=None):
+        before = copy.deepcopy(DATA)
         got = fc_linearagent.answer(path, "acme", query, variables or {}, time.monotonic() + 60)
+        after = copy.deepcopy(DATA)
+        put(before)
         test.assertEqual(even(got), even(key(query, variables or {})))
+        test.assertEqual(after, DATA)
         return got
+    test.addCleanup(put, copy.deepcopy(DATA))
     ask.kit, ask.path = kit, path
     return ask
 
@@ -154,3 +167,97 @@ WRITES["issueLabelCreate"] = lambda a: {"success": True, "issueLabel": {"id": MA
 
 
 # ---------- group: comments, projects, milestones, documents ----------
+WRITTEN = "2026-12-28T09:00:00.000Z"  # when every change is made
+
+def _change(things, name):
+    def change(a):
+        thing = _by(things, a["id"])
+        thing.update({**a["input"], **({"updatedAt": WRITTEN} if things is DOCUMENTS else {})})
+        return {"success": True}
+    CHANGES[name] = change
+
+def _new_document(a):
+    n = len(DOCUMENTS) + 1
+    DOCUMENTS.append({"id": uid(8, n), "title": a["input"]["title"], "content": a["input"]["content"], "url": f"https://linear.app/acme/document/doc-{n:012x}",
+                      "createdAt": WRITTEN, "updatedAt": WRITTEN, "project": a["input"]["projectId"]})
+    return {"success": True, "document": DOCUMENTS[-1]}
+
+_change(PROJECTS, "projectUpdate")
+_change(DOCUMENTS, "documentUpdate")
+CHANGES["documentCreate"] = _new_document
+
+def picked(row, select):
+    """What a tool gives of `row` for an EntitySelection; ValueError for a field it does not have."""
+    out = {"id": row["id"]}
+    for name, how in select.items():
+        if name not in row:
+            raise ValueError(f"Unknown field '{name}'")
+        value, how = row[name], how if isinstance(how, dict) else {}
+        if isinstance(value, list):
+            at, size = how.get("offset", 0), how.get("limit", 50)
+            some = [picked(x, how.get("select") or dict.fromkeys(x, True)) for x in value[at:at + size]]
+            value = {"page": {"offset": at, "count": len(some), "totalCount": len(value), "hasMore": len(value) > at + size}, "items": some} if "limit" in how else some
+        elif isinstance(value, dict) and "select" in how:
+            value = picked(value, how["select"])
+        out[name] = value
+    return out
+
+def page(name, found, a):
+    at, size = a.get("skip", 0), a.get("limit", 25)
+    return {"page": {"offset": at, "count": len(found[at:at + size]), "hasMore": len(found) > at + size}, name: [picked(r, a["select"]) for r in found[at:at + size]]}
+
+def _project_row(p):
+    return {**p, "lead": _by(USERS, p["lead"]), "teams": TEAMS, "milestones": MILESTONES}
+
+def _document_row(d):
+    return {**{k: v for k, v in d.items() if k != "project"}, "parent": {"entityName": "Project", **{k: _by(PROJECTS, d["project"])[k] for k in ("id", "name")}}}
+
+def _tool(name, mine=lambda a: True):
+    """The answer of a tool where `mine(arguments)`; another group's stays for the rest."""
+    def known(answer):
+        before = TOOLS.get(name)
+        def either(a):
+            if not mine(a):
+                return before(a)
+            try:
+                return answer(a)
+            except ValueError as e:
+                return str(e)
+        TOOLS[name] = either
+        return answer
+    return known
+
+@_tool("RetrieveEntities", lambda a: a["entities"][0]["type"] in ("Project", "Document"))
+def _retrieved(a):
+    kind = a["entities"][0]["type"]
+    things, row = (PROJECTS, _project_row) if kind == "Project" else (DOCUMENTS, _document_row)
+    found = [_by(things, e["id"]) for e in a["entities"]]
+    return {"entities": [picked(row(t), a["selectByType"][kind]) for t in found]} if all(found) else f"{kind} not found"
+
+@_tool("ListProjects")
+def _projects(a):
+    return page("projects", [_project_row(p) for p in PROJECTS], a)
+
+@_tool("ListDocuments")
+def _documents(a):
+    if "parent" in a and not _by(PROJECTS, a["parent"]["id"]):
+        return "Project not found"
+    return page("documents", [_document_row(d) for d in sorted(DOCUMENTS, key=lambda d: d["updatedAt"], reverse=True) if "parent" not in a or d["project"] == a["parent"]["id"]], a)
+
+@_tool("ListIssues", lambda a: a["limit"] == 2)
+def _newest(a):
+    assert (a["archiveMode"], a["orderBy"], a["orderDirection"]) == ("all", "updatedAt", "DESC")
+    return page("issues", sorted((i for i in ISSUES if i["project"] == a["view"]["projectId"]), key=lambda i: i["updatedAt"], reverse=True), a)
+
+def _edited(kind, things, change):
+    def answer(a):
+        id = a[kind]["id"]
+        if not _by(things, id):
+            return f"{kind} not found"
+        CHANGES[change]({"id": id, "input": {**{k: v for k, v in a.items() if k != kind}, **({"content": a["content"][0]["value"]} if "content" in a else {})}})
+        return {kind: {"id": id}}
+    return answer
+
+TOOLS["UpdateProject"] = _edited("project", PROJECTS, "projectUpdate")
+TOOLS["UpdateDocument"] = _edited("document", DOCUMENTS, "documentUpdate")
+TOOLS["CreateDocument"] = lambda a: {"document": {"id": _new_document({"input": {"title": a["title"], "content": a["content"], "projectId": a["parent"]["id"]}})["document"]["id"]}}

@@ -5,7 +5,7 @@ A verb that reads or writes an issue is scoped to the repo's Linear project like
 import json, mimetypes, re, sys, tempfile, urllib.parse
 from pathlib import Path
 
-import fc_config, fc_linear, fc_linear_cmd, fc_linearapi, fc_states
+import fc_config, fc_linear, fc_linear_cmd, fc_linearapi, fc_signlinear, fc_states
 
 VERBS = ("whoami", "users", "teams", "states", "projects", "milestones", "attachments", "download", "assign", "delete-comment")
 UPLOAD = re.compile(r"https://%s/[^\s)\"'<>\]]+" % re.escape(fc_linearapi.UPLOAD_HOST))
@@ -155,4 +155,7 @@ def verb_doc_search(a):
     if not term:
         sys.exit('doc search needs terms: compose linear doc search "<terms>"')
     docs = fc_linear.linear_gql("query($t: String!) { searchDocuments(term: $t, first: 50) { nodes { id title updatedAt url project { name } } } }", {"t": term})["searchDocuments"]["nodes"]
+    if fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY):  # a browser sign-in: fc_linearagent looks through the titles
+        print("(only documents with this in their title are found with a browser sign-in, not ones with it in their text"
+              + ("; these are 50, the most it gives, so there may be more: search for more words)" if len(docs) == 50 else ")"), file=sys.stderr)
     out(a, docs, lambda d: f"{d['id']} {d['updatedAt'][:10]} {d['title']}" + (f" ({d['project']['name']})" if d.get("project") else ""))

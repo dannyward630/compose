@@ -177,6 +177,12 @@ class Verbs(unittest.TestCase):
         self.assertEqual(self.run_verb("doc", "search", "tech", "doc"), ["d1 2026-11-12 Tech doc (Shop)", "d2 2026-10-01 Notes"])
         self.assertEqual(self.sent("searchDocuments"), [{"t": "tech doc"}])
         self.assertIn("doc search needs terms", self.fails("doc", "search"))
+        node = self.answers["searchDocuments"]["searchDocuments"]["nodes"][0]
+        for found, more in ((49, False), (50, True)):  # with a browser sign-in
+            self.answers["searchDocuments"]["searchDocuments"]["nodes"] = [node] * found
+            with mock.patch.dict(fc.fc_linearws.fc_signlinear.TOKENS, {KEY: "work"}), redirect_stderr(io.StringIO()) as err:
+                self.run_verb("doc", "search", "tech")
+            self.assertEqual("there may be more" in err.getvalue(), more)
 
     def test_list_takes_an_assignee_and_any_project_without_the_project_lookup(self):
         self.answers["issues(first: 100"] = self.page("issues", [{"identifier": "ENG-1", "title": "T", "state": {"name": "Todo"}, "labels": {"nodes": []}}])
