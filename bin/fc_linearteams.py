@@ -75,7 +75,6 @@ def _team_labels(value, row, door):
         return [label for label in kept[row["id"]] if fc_lineargql.passes(label, arguments.get("filter"))]
     return of
 
-# to confirm with the real server: that a person in a list or on a ticket has a `displayName`, as the one who is signed in does
 FIELDS["WorkflowState"] = {"id": ("id", True, plain), "name": ("name", True, plain), "type": ("stateType", True, state_type), "position": ("position", True, plain)}
 FIELDS["User"] = {name: (name, True, plain) for name in ("id", "name", "displayName", "email")}
 FIELDS["Team"] = {

@@ -187,7 +187,7 @@ Update every compose on the Mac before you connect the first time: an older one 
 - compose keeps the tickets of a project it read through a sign-in in `~/.compose/linear-issues`, readable by you alone, and asks Linear only for what changed.
   A ticket that was deleted or taken out of a project may stay in `compose prd` and `compose ground` for up to 10 minutes, and so may a ticket that just got its label be missing from the delivery plan and the factory.
   `compose linear list`, `compose reconcile list` and `compose reconcile check` always show what Linear has now.
-  Linear's server takes 1.5 to 2 seconds for each request, so the first read of a project with 200 tickets takes about a minute, and the next ones a few seconds.
+  Linear's server takes 0.3 to 2 seconds for each request, so the first read of a project with 200 tickets takes up to a minute, and the next ones a few seconds at most.
 - `compose workspace disconnect <name> --linear` deletes the sign-in here first, then tells Linear, and so does `compose workspace remove <name>`.
 - On a machine with no browser, use a key.
 
@@ -205,6 +205,8 @@ The commands are the same either way, but a sign-in cannot do all of what a key 
 
 - It cannot create the Planning state: add a state named "Planning" to the team in Linear's settings, and compose uses it.
 - It cannot delete a comment by its id: delete it in Linear.
+- It keeps one relation between two tickets, so a new blocker takes the place of a plain "related", which compose says; two tickets that are marked as duplicates stay so, and compose refuses to make one block the other.
+- A ticket that is merged into another one stays in Linear's Duplicate state.
 - It cannot save a picture exactly as it was uploaded: open it in Linear to save the original.
 - A search finds tickets by the words in their title and text, and documents (`compose linear doc search`) by the words in their title only.
 

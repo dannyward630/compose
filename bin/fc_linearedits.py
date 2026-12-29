@@ -22,9 +22,9 @@ def gave(kind, id, text):
     stale = _memory().get(("replaced", *at))  # Linear may serve the text from before our own write for a while
     _memory()[at] = [t for t in _memory().get(at, []) if t not in (text, stale)] + [text]
 
-def given(door, kind, id, text):
+def given(kind, id, text):
     """`gave`, for a text on its way to whoever asked for it: what they get has links in the place of Linear's tags (fc_lineartags)."""
-    out, links = fc_lineartags.shown(door, text)
+    out, links = fc_lineartags.shown(text)
     gave(kind, id, text)
     kept = _memory().setdefault(("links", kind, id.lower()), {})
     kept.update({link: tag if kept.get(link, tag) == tag else None for link, tag in links.items()})
@@ -32,9 +32,12 @@ def given(door, kind, id, text):
 
 def as_linear(kind, id, text):
     """A text about to be written, with the tags back that `given` made links of: a mention stays the one it was."""
-    out, unclear = fc_lineartags.tagged(text, _memory().pop(("links", kind, id.lower()), {}))
+    links = _memory().pop(("links", kind, id.lower()), {})
+    out, unclear = fc_lineartags.tagged(text, links)
     if unclear:
-        raise fc_linearwait.TextChanged(f"The text names {unclear} in two ways, and Compose cannot tell which one to keep, so nothing was written. Change it in Linear.")
+        raise fc_linearwait.TextChanged(f"The text names {unclear[0]} in two ways, and Compose cannot tell which one to keep, so nothing was written. Change it in Linear.")
+    if None in links:
+        raise fc_linearwait.TextChanged("Compose could not keep each mention in this text as it is, so nothing was written. Change it in Linear.")
     return out
 
 def forget_readings():
@@ -66,22 +69,12 @@ def replace(door, kind, id, new, tool, arguments):
     return answer
 
 def _whole(part, text):
-    """Whether the window of the lines of `text` from its last one on, asked for as `part`, holds that line and nothing after it, and says so. A text that
-    is null has a window that is null. To confirm with the real server: the form of a window, which is refused when it is another one."""
-    lines = (text or "").split("\n")
-    if part is None:
-        return text is None
-    page = part.get("page") if isinstance(part, dict) else None
-    inside = [value for name, value in part.items() if name != "page"] if isinstance(page, dict) else []
-    if len(inside) != 1 or page.get("hasMore") is not False:
-        return False
-    rest = inside[0].split("\n") if isinstance(inside[0], str) else [""] if inside[0] is None else inside[0]
-    if not isinstance(rest, list) or not rest or not all(isinstance(line, str) for line in rest) or "\n".join(rest).strip() != lines[-1].strip():
-        return False
-    fewest = len((text or "").rstrip().split("\n")) if (text or "").strip() else 0  # it may count the blank lines at the end, or not
-    if "totalCount" not in page:
-        return bool(lines[-1].strip()) or not text  # a blank last line does not prove that the window is of the text's end
-    return type(page["totalCount"]) is int and fewest <= page["totalCount"] < len(lines) + len(rest)
+    """Whether the window of the lines of `text` from its last one on, asked for as `part`, holds that line and nothing after it. It is a plain string. A
+    text that is null has a window that is null. To confirm with the real server: the words Linear adds to it, with which it is refused."""
+    if part is None or text is None:
+        return part is None and text is None
+    last = text.split("\n")[-1]
+    return isinstance(part, str) and part.rstrip() == last.rstrip() and (bool(last.strip()) or not text)  # a blank last line does not prove the place
 
 def _holds(new, old, now):
     """Whether `new` keeps what is different between the readings `old` and `now`, line by line: then it loses nothing, whichever it was made from."""
@@ -130,13 +123,13 @@ expect("RetrieveEntities", *({"entities": [{"type": "Issue", "id": ID}], "select
 expect("UpdateIssue", _ticket, {**_ticket, "title": TEXT, "priority": 1, "state": {"id": ID}, "assignee": {"id": ID}, "milestone": {"id": ID}, "parent": {"id": ID}, "project": {"id": ID},
                                 "labels": [{"type": "remove", "ids": [ID]}, {"type": "add", "ids": [ID]}], "description": [{"type": "replace", "value": TEXT}]},
        {**_ticket, "assignee": None, "milestone": None, "parent": None, "project": None},
-       *({**_ticket, "issueRelations": [{how: ID}]} for how in ("isBlocking", "isBlockedBy", "isRelatedTo", "isDuplicateOf", "unrelatedTo")))
+       *({**_ticket, "issueRelations": [{how: ID}]} for how in ("isBlocking", "isDuplicateOf", "unrelatedTo")))
 expect("CreateIssue", {"title": TEXT, "team": {"id": ID}},
        {"title": TEXT, "team": {"id": ID}, "description": TEXT, "project": {"id": ID}, "state": {"id": ID}, "labels": [{"id": ID}], "priority": 1, "milestone": {"id": ID}, "assignee": {"id": ID}, "parent": {"id": ID}})
 expect("PostComment", {"body": TEXT, "target": {"type": "Issue", "id": ID}})
 
-RELATIONS = {  # (a relation's type as a ticket shows it, its direction), in small letters -> (GraphQL's type, whether the ticket is its `issue`). To confirm
-    # with the real server: the two words for the direction. A blocker read the wrong way round starts work too early, so another pair is Changed
+RELATIONS = {  # (a relation's type as a ticket shows it, its direction), in small letters -> (GraphQL's type, whether the ticket is its `issue`).
+    # A blocker read the wrong way round starts work too early, so another pair is Changed
     ("blocks", "outbound"): ("blocks", True), ("blockedby", "inbound"): ("blocks", False), ("related", "outbound"): ("related", True), ("related", "inbound"): ("related", True),
     ("duplicate", "outbound"): ("duplicate", True), ("duplicate", "inbound"): ("duplicate", False)}
 RELATED = {"relationType": True, "direction": True}  # what `relation` reads of one
@@ -165,8 +158,6 @@ def _change(door, tool, arguments, ids, text=None):
         answer = door.write(tool, arguments) if text is None else replace(door, "Issue", ids[0], text, tool, arguments)
     finally:
         fc_linearstore.forget(door.path, door.holder, ids)
-    if answer.get("success") is False:  # to confirm with the real server: whether an answer says so at all
-        raise RuntimeError("Linear did not make this change, and gave no reason.")
     return answer
 
 def _asks(field, **known):
@@ -270,9 +261,9 @@ def _issue_create(door, field):
     sent.update({"labels": [{"id": label} for label in given["labelIds"]]} if given.get("labelIds") else {})
     _one_of_a_group(door, "A ticket", given["teamId"], list(dict.fromkeys(given.get("labelIds") or ())), {})
     answer = _change(door, "CreateIssue", sent, [])
-    for made in (answer.get("issue"), answer):  # to confirm with the real server: where the answer holds the new ticket
-        if isinstance(made, dict) and all(isinstance(made.get(name), str) and made[name] for name in ("id", "identifier")):
-            return {"success": True, "issue": {"id": made["id"], "identifier": made["identifier"]}}
+    made = answer.get("issue")
+    if isinstance(made, dict) and all(isinstance(made.get(name), str) and made[name] for name in ("id", "identifier")):
+        return {"success": True, "issue": {"id": made["id"], "identifier": made["identifier"]}}
     raise ConnectionError("Linear took the new ticket, but its answer does not name it, so look for it in Linear before creating it again")
 
 @root("commentCreate", "mutation")
@@ -285,7 +276,15 @@ def _comment_create(door, field):
     _change(door, "PostComment", {"body": given["body"], "target": {"type": "Issue", "id": id}}, [id])
     return {"success": True}
 
-PUT_BACK = {("blocks", True): ("isBlocking", "blocks"), ("blocks", False): ("isBlockedBy", "is blocked by"), ("related", True): ("isRelatedTo", "is related to")}
+SAID = {("blocks", True): "blocks", ("blocks", False): "is blocked by", ("related", True): "is related to", ("duplicate", True): "is a duplicate of"}
+
+def _between(door, a, b):
+    """(the identifier of the ticket `a`, that of `b`, what `relation` says of each relation between them): Linear keeps one, and a new one takes its place."""
+    row, shown = _every(door, a, "relations", {**RELATED, "issue": {"select": {"id": True, "identifier": True}}}, {"identifier": True})
+    if any(r["issue"] is not None and not (isinstance(r["issue"], dict) and r["issue"].get("id")) for r in shown):
+        raise Changed
+    there = [r for r in shown if r["issue"] and r["issue"]["id"].lower() == b.lower()]
+    return row["identifier"], there and there[0]["issue"].get("identifier") or "the other ticket", [relation(r) for r in there]
 
 @root("issueRelationCreate", "mutation")
 def _relation_create(door, field):
@@ -297,42 +296,26 @@ def _relation_create(door, field):
     if not how:
         raise Unknown(given["type"])
     a, b = _uuid(door, given["issueId"]), _uuid(door, given["relatedIssueId"])
+    one, other, there = _between(door, a, b)
+    if (given["type"], True) in there:
+        return {"success": True}
+    if any(type == "duplicate" for type, _ in there):  # to say so moved its ticket to another state
+        raise RuntimeError(f"Linear has {one} and {other} as duplicates, and keeps one relation between two tickets, so nothing was changed. Take that one off in Linear first.")
+    for before in there:
+        print(f"Linear keeps one relation between two tickets: {one} {SAID[given['type'], True]} {other} takes the place of {one} {SAID[before]} {other}", file=sys.stderr)
     _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{how: b}]}, [a, b])  # both: a duplicate may move to another state
     return {"success": True}
 
 @root("issueRelationDelete", "mutation")
 def _relation_delete(door, field):
-    """Linear only takes off every relation between two tickets at once, so what else is between them is put back after. What cannot be put back
-    as it was (a duplicate moves its ticket to another state) keeps the whole change from being sent."""
     _asks(field, success=())
     type, a, b = (*str(field.arguments["id"]).split(":"), "", "")[:3]
     if not (UUID.fullmatch(a) and UUID.fullmatch(b)):
         raise Unknown(field.arguments["id"])
-    row, shown = _every(door, a, "relations", {**RELATED, "issue": {"select": {"id": True, "identifier": True}}}, {"identifier": True})
-    if any(r["issue"] is not None and not (isinstance(r["issue"], dict) and r["issue"].get("id")) for r in shown):
-        raise Changed
-    between = [r for r in shown if r["issue"] and r["issue"]["id"].lower() == b.lower()]
-    others = [relation(r) for r in between]
-    if (type, True) not in others:
+    one, other, there = _between(door, a, b)
+    if (type, True) not in there:
         raise RuntimeError("Entity not found: IssueRelation")
-    others.remove((type, True))
-    one, other = row["identifier"], between[0]["issue"].get("identifier") or "the other ticket"
-    if any(o not in PUT_BACK for o in others):
-        raise RuntimeError(f"{one} and {other} have another relation too, which Compose could not put back after this one is taken off, so nothing was changed. Take it off in Linear.")
-    rest = " and ".join(f"{one} {PUT_BACK[o][1]} {other}" for o in others)
-    gone = False
-    try:
-        _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{"unrelatedTo": b}]}, [a, b])
-        gone = True
-        if others:
-            _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{PUT_BACK[o][0]: b} for o in others]}, [a, b])
-    except (OSError, RuntimeError, KeyboardInterrupt) as e:
-        if not rest or not gone and isinstance(e, RuntimeError):  # nothing else was between them, or nothing was sent
-            raise
-        said = f"The relation {'was' if gone else 'may have been'} taken off, and another one with it that may be missing now. Look in Linear, and add it if it is: {rest}"
-        if isinstance(e, KeyboardInterrupt):
-            print(said, file=sys.stderr)
-            raise
-        why = str(e).replace(" Nothing was changed in Linear.", "")  # said of the second write alone: the first one was made
-        raise (ConnectionError if isinstance(e, OSError) else RuntimeError)(f"{said} ({why})") from e
+    if len(there) > 1:  # Linear takes off every relation between two tickets at once
+        raise RuntimeError(f"{one} and {other} have another relation too, which would go with this one, so nothing was changed. Take it off in Linear.")
+    _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{"unrelatedTo": b}]}, [a, b])
     return {"success": True}

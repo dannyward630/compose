@@ -47,12 +47,16 @@ def _by(things, id):
 
 def full(thing):
     """A thing of DATA with every field a filter or a question may name: things in place of ids, connections as plain lists."""
+    texts = {name: thing[name].strip("\n") for name in ("description", "content") if thing and thing.get(name)}  # Linear keeps no empty lines around a text
+    return thing and {**full_of(thing), **texts}
+
+def full_of(thing):
     if thing in ISSUES:
         kids = lambda a: [full(i) for i in ISSUES if i["parent"] == thing["id"]]
         blocks = lambda of, by: {"id": uid(11, ISSUES.index(of) * 100 + ISSUES.index(by)), "type": "blocks", "issue": lambda a: full(by), "relatedIssue": lambda a: full(of)}
         return {**thing, "state": _by(STATES, thing["state"]), "labels": [full(_by(LABELS, l)) for l in thing["labels"]], "parent": full(_by(ISSUES, thing["parent"])), "children": kids,
                 "project": lambda a: full(_by(PROJECTS, thing["project"])), "team": lambda a: full(_by(TEAMS, thing["team"])), "projectMilestone": _by(MILESTONES, thing["projectMilestone"]),
-                "assignee": {**_by(USERS, thing["assignee"]), "isMe": thing["assignee"] == USERS[0]["id"]} if thing["assignee"] else None, "searchableContent": thing["title"] + " " + thing["description"],
+                "assignee": {**_by(USERS, thing["assignee"]), "isMe": thing["assignee"] == USERS[0]["id"]} if thing["assignee"] else None, "searchableContent": thing["title"] + " " + thing["description"].strip("\n"),
                 "inverseRelations": lambda a: [blocks(thing, _by(ISSUES, b)) for b in thing["blockedBy"]], "relations": lambda a: [blocks(i, thing) for i in ISSUES if thing["id"] in i["blockedBy"]],
                 "comments": lambda a: [full(c) for c in COMMENTS if c["issue"] == thing["id"]]}
     if thing in LABELS:
@@ -136,24 +140,24 @@ ENTITIES = {}  # kind -> the whole row of an id, or None: what RetrieveEntities 
 
 def _said():
     """{kind: its fields} as the real server listed them in its refusals, a word it was not let through with left out."""
-    calls = json.loads((Path(__file__).parent / "linear_agent" / "shapes-2026-12-29.json").read_text())["calls"]
-    return {kind: {f for f in fields.split(", ") if "<" not in f} for call in calls for text in call.get("refusal") or ()
-            for kind, fields in re.findall(r"- '([\w.]+)' has no field '\w+'. Available fields: ([^\n]*)", text)}
+    folder = Path(__file__).parent / "linear_agent"
+    calls = json.loads((folder / "shapes-2026-12-29.json").read_text())["calls"]
+    out = {kind: {f for f in fields.split(", ") if "<" not in f} for call in calls for text in call.get("refusal") or ()
+           for kind, fields in re.findall(r"- '([\w.]+)' has no field '\w+'. Available fields: ([^\n]*)", text)}
+    names = {"Issue.attachments": "Attachment", "Issue.projectMilestone": "ProjectMilestone", "Issue.comments": "Comment", "Issue.team": "Team", "Issue.team.issueStates": "WorkflowState"}
+    return {**out, **{names.get(kind, kind): set(fields) for kind, fields in json.loads((folder / "fields-2026-12-29.json").read_text()).items()}}  # from the write proof
 
 LISTS = _said()
-# fields a real answer gave: words blanked in the lists, and the kinds that no refusal listed
-PROVED = {"Issue": {"url", "description"}, "Project": {"url", "description", "targetDate"}, "Document": {"url"}, "IssueLabel": {"url", "description"}, "Team": {"id", "name", "key", "issueStates"},
-          "WorkflowState": {"id", "name", "stateType", "position"}, "User": {"id", "name", "email", "organization"}, "Comment": {"id", "createdAt", "author", "body", "isResolved", "isResolvingComment", "replies", "url"}}
-# fields compose asks for and nobody has seen: the write proof has to ask for them
-GUESSED = {"User": {"displayName"}, "Attachment": {"id", "title", "sourceType", "url"}, "ProjectMilestone": {"id", "name", "targetDate"}}
+# fields a real answer gave whose word was left out of the list
+PROVED = {"Issue": {"url", "description"}, "Project": {"url", "description", "targetDate"}, "Document": {"url"}, "IssueLabel": {"url", "description"}, "Team": {"issueStates"}, "User": {"organization"}}
 INSIDE = {"Issue": {"team": "Team", "project": "Project", "projectMilestone": "ProjectMilestone", "assignee": "User", "labels": "IssueLabel", "parentIssue": "Issue", "subIssues": "Issue", "comments": "Comment",
                     "relations": "Issue.relations", "attachments": "Attachment"}, "Issue.relations": {"issue": "Issue"}, "Comment": {"author": "User", "replies": "Comment"}, "Team": {"issueStates": "WorkflowState"},
           "IssueLabel": {"group": "IssueLabel"}, "Project": {"lead": "User", "teams": "Team", "milestones": "ProjectMilestone"}}  # what a field of a kind holds
 
 def picked(row, select, of):
-    """What a tool gives of `row`, a thing of the kind `of`, for a selection: a list in a window with its page, a text's lines too (that form is a
-    guess); ValueError, in Linear's words, for a field the real server does not have."""
-    has = LISTS.get(of, set()) | PROVED.get(of, set()) | GUESSED.get(of, set())
+    """What a tool gives of `row`, a thing of the kind `of`, for a selection: a list in a window with its page, a text's lines as a text;
+    ValueError, in Linear's words, for a field the real server does not have."""
+    has = LISTS.get(of, set()) | PROVED.get(of, set())
     if of and (lacks := [name for name in select if name not in has]):
         order = [name for name in ("relationType", "direction", "issue") if name in has] if of == "Issue.relations" else sorted(has)
         raise ValueError("Invalid selection:" + "".join(f"\n- '{of}' has no field '{name}'. Available fields: {', '.join(order)}" for name in lacks))
@@ -165,8 +169,7 @@ def picked(row, select, of):
             window = _window([inside(x) for x in value], how)
             value = window if "limit" in how or name == "subIssues" else window["items"]
         elif isinstance(value, str) and "limit" in how:
-            window = _window(value.split("\n"), how)
-            value = {"page": window["page"], "text": "\n".join(window["items"])}
+            value = "\n".join(_window(value.split("\n"), how)["items"])  # to confirm with the real server: the words it adds
         elif value is not None:
             value = inside(value)
         out[name] = value
@@ -199,14 +202,14 @@ def _listed(name, of, rows, a):
     return {**({} if name in ("issues", "users") else {"totalCount": total}), "page": page, name: window["items"]}
 
 LINK = re.compile(r"\[([^\]]+)\]\((https://linear\.app/acme/(issue|document|project)/[^)\s]+)\)")
-TAG = re.compile(r'<(issue|document|project) id="([^"]+)" />')  # which attributes a tag has is a guess, after the tag for a person
+TAG = re.compile(r'<(issue|document|project) id="([^"]+)" label="[^"]*" href="[^"]*" />')
 
 def in_tags(text):
     """A text of DATA as a tool shows it: a link that is titled as Linear titles its own is a tag."""
     def tag(m):
         things, title = {"issue": (ISSUES, "identifier"), "document": (DOCUMENTS, "title"), "project": (PROJECTS, "name")}[m[3]]
-        return next((f'<{m[3]} id="{t["id"]}" />' for t in things if (t[title], t["url"]) == (m[1], m[2])), m[0])
-    return LINK.sub(tag, text)
+        return next((f'<{m[3]} id="{t["id"]}" label="{t[title]}" href="{t["url"]}" />' for t in things if (t[title], t["url"]) == (m[1], m[2])), m[0])
+    return LINK.sub(tag, text.strip("\n"))  # Linear keeps no empty lines around a text
 
 def in_links(text):
     """A text a tool was sent as DATA keeps it, so that both doors have the same."""
@@ -307,15 +310,15 @@ def _put_fields(ticket, given):
             ticket[FIELD.get(name, name)] = value
 
 def _relate(ticket, how, other):
-    if how == "unrelatedTo":
-        for one, two in ((ticket, other), (_by(ISSUES, other), ticket["id"])):
-            one["blockedBy"] = [b for b in one["blockedBy"] if b != two]
-        OTHERS[:] = [o for o in OTHERS if {*o[1:]} != {ticket["id"], other}]
-    elif how in ("isBlocking", "isBlockedBy"):
-        blocked, by = (_by(ISSUES, other), ticket["id"]) if how == "isBlocking" else (ticket, other)
-        blocked["blockedBy"].append(by)
-    else:
-        OTHERS.append(({"isRelatedTo": "related", "isDuplicateOf": "duplicate"}[how], ticket["id"], other))
+    """Linear keeps one relation between two tickets: a new one takes the place of the one before."""
+    for one, two in ((ticket, other), (_by(ISSUES, other), ticket["id"])):
+        one["blockedBy"] = [b for b in one["blockedBy"] if b != two]
+    OTHERS[:] = [o for o in OTHERS if {*o[1:]} != {ticket["id"], other}]
+    if how == "isBlocking":
+        _by(ISSUES, other)["blockedBy"].append(ticket["id"])
+    elif how == "isDuplicateOf":
+        OTHERS.append(("duplicate", ticket["id"], other))
+        ticket["state"] = uid(3, 7)
 
 def _update_ticket(a):
     ticket = _by(ISSUES, a["issue"]["id"])
@@ -326,7 +329,7 @@ def _update_ticket(a):
         ticket["description"] = in_links(a["description"][0]["value"])
     for step in a.get("issueRelations", ()):
         _relate(ticket, *next(iter(step.items())))
-    return {"issue": {"id": ticket["id"], "identifier": ticket["identifier"]}}
+    return {"issue": {"id": ticket["id"], "title": ticket["title"], "identifier": ticket["identifier"]}}
 
 def _update_by_key(a):
     _put_fields(_by(ISSUES, a["id"]), a["input"])
@@ -338,14 +341,14 @@ CHANGES["issueUpdate"] = _update_by_key
 def _new_ticket(given):
     ISSUES.append(_issue(8, "", 1, []))
     _put_fields(ISSUES[-1], {"projectId": None, "priority": 0, **given})
-    return {"id": ISSUES[-1]["id"], "identifier": "ENG-8"}
+    return {"id": ISSUES[-1]["id"], "title": ISSUES[-1]["title"], "identifier": "ENG-8"}
 
 def _add_comment(issue, body):
     COMMENTS.append({"id": uid(10, 9), "issue": issue, "body": body, "createdAt": "2026-12-22T08:00:00.000Z", "user": USERS[0]["id"]})
     return {"success": True}
 
 TOOLS.update({"CreateIssue": lambda a: {"issue": _new_ticket({**_as_key(a), "teamId": a["team"]["id"], "description": a.get("description", ""), "labelIds": [l["id"] for l in a.get("labels", ())]})},
-              "PostComment": lambda a: {"comment": _add_comment(a["target"]["id"], a["body"]) and {"id": uid(10, 9)}}})
+              "PostComment": lambda a: {"comment": _add_comment(a["target"]["id"], a["body"]) and {"type": "Comment", "id": uid(10, 9), "parent": a["target"]}}})
 CHANGES.update({"issueCreate": lambda a: {"success": True, "issue": _new_ticket(a["input"])}, "commentCreate": lambda a: _add_comment(a["input"]["issueId"], a["input"]["body"])})
 
 def _relate_by_key(a):
@@ -408,9 +411,13 @@ def _edited(kind, things, change):
         if not _by(things, id):
             return f"{kind} not found"
         CHANGES[change]({"id": id, "input": {**{k: v for k, v in a.items() if k != kind}, **({"content": in_links(a["content"][0]["value"])} if "content" in a else {})}})
-        return {kind: {"id": id}}
+        return {kind: {"id": id, "title": _by(things, id).get("title")}}
     return answer
 
 TOOLS["UpdateProject"] = _edited("project", PROJECTS, "projectUpdate")
 TOOLS["UpdateDocument"] = _edited("document", DOCUMENTS, "documentUpdate")
-TOOLS["CreateDocument"] = lambda a: {"document": {"id": _new_document({"input": {"title": a["title"], "content": a["content"], "projectId": a["parent"]["id"]}})["document"]["id"]}}
+def _create_document(a):
+    made = _new_document({"input": {"title": a["title"], "content": in_links(a["content"]), "projectId": a["parent"]["id"]}})["document"]
+    return {"document": {"id": made["id"], "title": made["title"]}}
+
+TOOLS["CreateDocument"] = _create_document

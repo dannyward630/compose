@@ -1,6 +1,6 @@
 """Projects, their milestones and documents, for a workspace that is signed in in the browser (fc_linearagent)."""
 import re, time
-import fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearstore, fc_lineartags
+import fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearstore
 
 Unknown, Refused, Changed, FIELDS, MAYBE, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Refused, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.MAYBE, fc_lineardoor.PAGE
 expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
@@ -38,7 +38,7 @@ def _text(door, kind, id):
     return _there(door, kind, id, {"id": True, TEXTS[kind]: True}).get(TEXTS[kind])
 
 def _content(kind):
-    return TEXTS[kind], True, lambda value, row, door: fc_linearedits.given(door, kind, row["id"], value)
+    return TEXTS[kind], True, lambda value, row, door: fc_linearedits.given(kind, row["id"], value)
 
 def _slug(value, row, door):
     """The end of a project's address, by which compose's own files name it: the tools have no field for it."""
@@ -130,7 +130,6 @@ def _documents(door, project, arguments, tree):
 def _with_texts(door, found, tree):
     if any(f.name == "content" for f in tree):
         texts = door.entities("Document", [row["id"] for row in found], {"id": True, "body": True})
-        fc_lineartags.prepare(door, [text.get("body") for text in texts if text])
         found = [{**row, "body": text.get("body")} for row, text in zip(found, texts) if text and not text.get("trashed")]  # one deleted since is gone
     return [thing("Document", row, door) for row in found]
 
@@ -169,7 +168,7 @@ def _projects(door, field):
         if known and not _own(tree):
             return [project_thing(door, {"id": known}, tree)]
         found = passing([row for row in door.entities("Project", [want["eq"]], {**select("Project", _own(tree)), "name": True, "url": True}) if row and not row.get("trashed")])
-    if not found and not (one and name == "id"):  # also for a slug that was not found: the tool takes the whole end of the address, and the short one is to confirm with the real server
+    if not found and not (one and name == "id"):  # also for a slug that was not found
         listed = select("Project", [f for f in _own(tree) if f.name != "content"])
         found = passing(door.pages("ListProjects", {"view": {"type": "All"}, "orderBy": "createdAt", "select": {**listed, "name": True, "url": True}}))
         if any(f.name == "content" for f in tree):
@@ -201,13 +200,11 @@ def _search(door, field):
     return _with_texts(door, found[:field.arguments.get("first", PAGE)], nodes(field))
 
 def _written(door, kind, tool, arguments, text=None):
-    """The tool's answer; a `text` takes the place of the one there now. To confirm with the real server: that one which is no refusal means that the change was made."""
+    """The tool's answer, which names the thing and says nothing of whether the change was made; a `text` takes the place of the one there now."""
     try:
         answer = door.write(tool, arguments) if text is None else fc_linearedits.replace(door, kind, arguments[kind.lower()]["id"], text, tool, arguments)
     except Refused as e:
         raise _gone(kind) if missing(e) else e
-    if answer.get("success") is False:
-        raise RuntimeError(f"Linear did not change the {kind.lower()}.")
     return answer
 
 def _update(door, field, kind, tool, known):
@@ -244,7 +241,7 @@ def _document_create(door, field):
     if not asked:
         return {"success": True}
     try:
-        made = answer.get("document", answer)  # to confirm with the real server: where the answer holds the new document's id
+        made = answer.get("document")
         if not isinstance(made, dict) or not isinstance(made.get("id"), str):
             raise Changed
         document = _document_thing(door, made["id"], asked)

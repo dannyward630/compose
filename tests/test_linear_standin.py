@@ -71,17 +71,16 @@ class StandIn(unittest.TestCase):
         self.assertTrue(fc_linearmcp._refusal("NoSuchTool", "Tool NoSuchTool not found", -32602).suspect)
 
     def test_compose_asks_for_fields_the_real_server_has(self):
-        """The stand-in refuses any other in every test that asks through the door; here is each field of each kind compose knows, and what is not proven yet."""
-        inside = {"Issue": {"labels": "IssueLabel", "comments": "Comment", "attachments": "Attachment", "projectMilestone": "ProjectMilestone", "assignee": "User", "relations": "Issue.relations"}}
+        """The stand-in refuses any other in every test that asks through the door; here is each field of each kind compose knows."""
         asked = {kind: {name for name, how, _ in fields.values() if name} for kind, fields in fc_lineardoor.FIELDS.items()}
         issue = {name: how["select"] for name, how, _ in fc_lineardoor.FIELDS["Issue"].values() if name and isinstance(how, dict) and "select" in how}
-        for name, kind in inside["Issue"].items():
+        for name, kind in linear_world.INSIDE["Issue"].items():
             asked.setdefault(kind, set()).update(issue.get(name, ()))
         asked["IssueLabel"] |= set(agent.fc_linearteams.LABEL)
         asked["Issue.relations"] |= set(agent.fc_linearedits.RELATED)
-        known = lambda kind: linear_world.LISTS.get(kind, set()) | linear_world.PROVED.get(kind, set())
-        self.assertEqual({kind: names - known(kind) for kind, names in asked.items() if names - known(kind)}, linear_world.GUESSED)
-        self.assertEqual({kind for kind in asked if kind not in linear_world.LISTS}, {"Team", "WorkflowState", "User", "Comment", "Attachment", "ProjectMilestone"})  # no refusal listed the fields of these
+        for kind, names in asked.items():
+            with self.subTest(kind):
+                self.assertLessEqual(names, linear_world.LISTS[kind] | linear_world.PROVED.get(kind, set()))
 
 
 if __name__ == "__main__":

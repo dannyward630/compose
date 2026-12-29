@@ -134,6 +134,11 @@ def linear_cancel(ident: str, comment: str, into: Optional[str] = None, done: tu
         linear_gql("mutation($id: String!, $o: String!) { issueRelationCreate(input: {issueId: $id, relatedIssueId: $o, type: duplicate}) { success } }",
                    {"id": issue["id"], "o": other["id"]})
         on_step and on_step("relation")
+    if other and fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY):  # Linear files it under Duplicate by itself then, and drops the relation when it is moved from there
+        for _ in range(3):
+            if linear_issue(issue["identifier"])["state"]["type"] == "canceled":  # its Duplicate state is one of these
+                return True
+            time.sleep(1)
     move = lambda: linear_gql("mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }",
                               {"id": issue["id"], "s": target[0]["id"]})
     move()

@@ -35,15 +35,20 @@ def _names(tag, reference):
     """Whether a tag says that it stands for this reference: it names the same ticket and no other, or has the same address or handle."""
     said = [v.strip() for v in (*(a or b for a, b in re.findall(r"""=\s*(?:"([^"]*)"|'([^']*)')""", tag[2])), tag[3] or "")]
     ours = reference.rstrip(".,;:!?)")
-    if (ticket := TICKET.match(ours)) and "#" not in ours:  # an address of a comment in it is no more than itself
-        return {m[1].upper() for v in said if (m := TICKET.match(v))} == {ticket[1].upper()}
+    if ticket := _ticket(ours):
+        return {m[1].upper() for v in said if (m := TICKET.match(v))} == {ticket}
     return any(v.lower().lstrip("@") == ours.lower().lstrip("@") if ours[0] == "@" else v == ours for v in said)
 
+def _ticket(reference):
+    """The ticket that an identifier or an address names, None for anything else: Linear makes a link of the first, and writes the second its own way."""
+    m = TICKET.match(reference)
+    return m[1].upper() if m and "#" not in reference else None
+
 def _same_line(ours, shown):
-    """Whether `shown` is our line with tags in the place of references, everything else as it was written."""
+    """Whether `shown` is our line with tags, or links to the same tickets, in the place of references, everything else as it was written."""
     a, b = list(PARTS.finditer(ours)), list(PARTS.finditer(shown))
     around = lambda line, parts: [_words(line[i:j]) for i, j in zip([0, *(m.end() for m in parts)], [*(m.start() for m in parts), len(line)])]
-    return len(a) == len(b) and around(ours, a) == around(shown, b) and all(x[0] == y[0] or y[1] and not x[1] and _names(y, x[0]) for x, y in zip(a, b))
+    return len(a) == len(b) and around(ours, a) == around(shown, b) and all(x[0] == y[0] or _ticket(x[0]) and _ticket(x[0]) == _ticket(y[0]) or y[1] and not x[1] and _names(y, x[0]) for x, y in zip(a, b))
 
 def _shown_in_tags(o, new, now, missing):
     """Whether each of our lines in `missing` is in `now` as a line of its own that the text `old`, whose lines are `o`, had not, with tags for its references."""

@@ -1024,12 +1024,16 @@ class LinearStaleRead(unittest.TestCase):
                     wait(other)
             lost = lambda ours, now: fc.fc_linear_cmd.fc_linearlock.lost("Old", f"Old\n{ours}", f"Old\n{now}", True)
             tag = lambda of, text: f'<issue href="https://linear.app/acme/issue/{of}/x">{text}</issue>'
-            for ours, now in (("PR-12 is in", "PR-13 is in"), ("the top-10", "the top-20"), ("see https://a.example/x", "see https://a.example/y"), ("ask @ann", "ask @bob"), ("see ENG-3 now", "see https://linear.app/acme/issue/ENG-3/x now"),
+            for ours, now in (("PR-12 is in", "PR-13 is in"), ("the top-10", "the top-20"), ("see https://a.example/x", "see https://a.example/y"), ("ask @ann", "ask @bob"), ("see ENG-3 now", "see https://linear.app/acme/issue/ENG-4/x now"), ("see https://linear.app/acme/issue/ENG-3/x#comment-1", "see [ENG-3](<https://linear.app/acme/issue/ENG-3/x>)"),
                               ("- see ENG-3\n- see https://linear.app/acme/issue/ENG-3/x", "- see " + tag("ENG-3", "ENG-3")), ("see ENG-3 and ENG-4", f"see {tag('ENG-4', 'ENG-4')} and {tag('ENG-3', 'ENG-3')}"),
                               ("see ENG-3", "see " + tag("ENG-3", "ENG-4")), ("see https://a.example/x", 'see <link href="https://a.example/X">x</link>')):
                 with self.subTest(ours=ours):
                     self.assertTrue(lost(ours, now))
             self.assertEqual(lost("- see ENG-3 and top-10\n- see https://linear.app/acme/issue/ENG-3/x", f"- see {tag('ENG-3', 'ENG-3')} and top-10\n- see {tag('ENG-3', 'The form')}"), [])
+            for ours, now in (("see [a page](https://a.example/x)", "see [a page](<https://a.example/x>)"), ("see https://a.example/x", "see [https://a.example/x](<https://a.example/x>)"), ("see ENG-3 now", "see [ENG-3](https://linear.app/acme/issue/ENG-3/x) now"),
+                              ("see https://linear.app/acme/issue/ENG-3/old-title", "see [ENG-3](<https://linear.app/acme/issue/ENG-3/x>)"), ("see [our issue](https://linear.app/acme/issue/ENG-3/x)", "see [our issue](<https://linear.app/acme/issue/ENG-3/x>)")):
+                with self.subTest(ours=ours):  # as Linear gives them back
+                    self.assertEqual(lost(ours, now), [])
             with redirect_stderr(io.StringIO()) as err:
                 self.assertIs(wait(old), False)
             self.assertIn("still serves the old text", err.getvalue())

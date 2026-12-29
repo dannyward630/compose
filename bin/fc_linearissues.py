@@ -7,7 +7,7 @@ root, select, merged, thing, plain, items, nodes, every, field_of = (
     fc_lineardoor.root, fc_lineardoor.select, fc_lineardoor.merged, fc_lineardoor.thing, fc_lineardoor.plain, fc_lineardoor.items, fc_lineardoor.nodes,
     fc_lineardoor.whole, fc_lineardoor.field_of)
 
-# To confirm with the real server: the fields of an attachment, a milestone and an assignee, which no ticket had that was looked at. What is not as it is written here is Changed.
+# What is not as it is written here is Changed.
 LISTED_LABELS = {"offset": 0, "limit": PAGE, "select": {"id": True, "name": True, "group": {"select": {"id": True, "name": True}}}}
 PERSON = {"select": {"id": True, "name": True, "displayName": True, "email": True}}
 COMMENT = {"id": True, "body": True, "createdAt": True, "author": {"select": {"name": True}}}
@@ -38,18 +38,17 @@ def _state(value, row, door):
     return {"name": row["status"], "type": fc_linearteams.state_type(row["statusType"], row, door)}
 
 def _raw(value, row, door):
-    # To confirm with the real server, first in the proof: that a long text comes whole, since a text is asked for in its "default presentation"
     if value is not None and not isinstance(value, str):
         raise Changed
     return value
 
 def _description(value, row, door):
-    return fc_lineartags.shown(door, _raw(value, row, door))[0]
+    return fc_lineartags.shown(_raw(value, row, door))[0]
 
-def _given_out(issue, door):
+def _given_out(issue):
     """A ticket that a question asks for itself: its text, once given, is the one an edit is made from. That of a parent, a child or a blocker is not:
     it would take the place of the one that was read before."""
-    return {**issue, "description": lambda arguments: fc_linearedits.given(door, "Issue", issue["id"]({}), issue["raw"]({}))}
+    return {**issue, "description": lambda arguments: fc_linearedits.given("Issue", issue["id"]({}), issue["raw"]({}))}
 
 def _searchable(value, row, door):
     return f"{_with(row, 'title', 'description')['title']} {row['description'] or ''}"
@@ -97,7 +96,7 @@ def _comments(value, row, door):
     for c in every(value):
         for one in (c, *every(_with(c, "replies")["replies"])):
             _with(one, *COMMENT)
-            out.append({"id": one["id"], "body": fc_lineartags.shown(door, one["body"])[0], "createdAt": one["createdAt"], "user": _part("name")(one["author"], one, door)})
+            out.append({"id": one["id"], "body": fc_lineartags.shown(one["body"])[0], "createdAt": one["createdAt"], "user": _part("name")(one["author"], one, door)})
     return _newest(out)
 
 def _project_in(value, row, door):
@@ -106,8 +105,7 @@ def _project_in(value, row, door):
     def documents(arguments):
         ids = [_with(d, "id")["id"] for d in door.pages("ListDocuments", {"parent": {"type": "Project", "id": value["id"]}, "select": {"id": True}})]
         found = [_with(d, *names) for d in door.entities("Document", ids, {"id": True, **{name: True for name in names}}) if d and not d.get("trashed")]
-        fc_lineartags.prepare(door, [d["body"] for d in found])
-        return [{**{name: d[name] for name in names if name != "body"}, "content": fc_lineartags.shown(door, d["body"])[0]} for d in _newest(found)]
+        return [{**{name: d[name] for name in names if name != "body"}, "content": fc_lineartags.shown(d["body"])[0]} for d in _newest(found)]
     return value and {**_part("id", "name")(value, row, door), "documents": documents}
 
 ATTACHMENT = ("id", "title", "sourceType", "url")
@@ -137,15 +135,7 @@ def _finished(door, found, selection):
     for row in found:
         if row:
             _complete(door, row, selection)
-            fc_lineartags.learn(door, row)
-    fc_lineartags.prepare(door, _texts(found))
     return found
-
-def _texts(value):
-    """Every text of tickets and comments in `value`, however deep, so that what they name is asked for together."""
-    if isinstance(value, list):
-        return [text for v in value for text in _texts(v)]
-    return [text for name, v in value.items() for text in ([v] if name in ("description", "body") else _texts(v))] if isinstance(value, dict) else []
 
 def _complete(door, row, selection):
     """Read what is left of each list that `row`, and what is in it, holds only a window of."""
@@ -190,7 +180,7 @@ def _issue(door, field):
     [row] = _read(door, [field.arguments["id"]], select("Issue", field.tree))
     if not row:
         raise RuntimeError("Entity not found: Issue")  # the ordinary API's own words, which callers compare
-    return _given_out(thing("Issue", row, door), door)
+    return _given_out(thing("Issue", row, door))
 
 # ----- lists of issues
 FACTS = select("Issue", [fc_lineargql.Field(name, {}, (fc_lineargql.Field("identifier", {}, ()),) if name == "parent" else ()) for name in (
@@ -256,13 +246,9 @@ def _issues(door, field):
     whole = merged(merged(asked, looked_at), {name: True for name in ("identifier", "archivedAt", "createdAt")})
 
     def passing(rows, by=filter):
-        fields, rows = _fields_of(by), list(rows)
-        for row in rows:
-            fc_lineartags.learn(door, row)
-        if "description" in asked:
-            fc_lineartags.prepare(door, _texts(rows))
+        fields = _fields_of(by)
         found = [thing("Issue", row, door) for row in _newest(row for row in rows if row) if _alive(row) or archived and not row.get("trashed")]
-        return [_given_out(t, door) for t in found if fc_lineargql.passes(_facts(door, t, fields), by)]
+        return [_given_out(t) for t in found if fc_lineargql.passes(_facts(door, t, fields), by)]
 
     ids, parents, grandparents, projects = _ids(filter, "id"), _ids(filter, "parent", "id"), _ids(filter, "parent", "parent", "id"), _ids(filter, "project", "id")
     if ids is not None or parents is not None or grandparents is not None:
@@ -286,7 +272,7 @@ def _issues(door, field):
 def _of_project(door, project, filter, whole, passing):
     """The issues of `project` that pass, with their texts, or whatever else is asked of them. Which there are is told by the store when the question is about the
     whole project (`prd`, `ground`) or asks for blockers (the delivery plan, the factory), else by every page of Linear's list. Blockers with their
-    states are read now, and the issues chosen by that once more: no updatedAt is known to tell of a new relation or label."""
+    states are read now, and the issues chosen by that once more: a new relation changes the updatedAt of one of its two issues only."""
     kept = {name: how for name, how in MORE.items() if name in whole}
     now = not _covered(whole, {**FACTS, **kept})
     store = _store(door, project, whole=not now and set(filter) != {"project"})

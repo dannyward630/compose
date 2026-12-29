@@ -27,7 +27,6 @@ class Doors(unittest.TestCase):
     def setUp(self):
         self.ask = linear_world.both(self, fc_auth, fc_signin, fc_signlinear, fc_linearagent)
         fc_linearedits.forget_readings()
-        fc_lineartags._known.clear()
 
     def test_two_groups_cannot_give_the_same_name(self):
         for table in (fc_lineardoor.ROOTS, fc_lineardoor.FIELDS):
@@ -311,7 +310,7 @@ class Doors(unittest.TestCase):
     def gave(self, n, text=None, labels=None):
         """Ticket n was read in this process, as it is now unless a text or labels are given."""
         ticket = linear_world.ISSUES[n - 1]
-        fc_linearedits.gave("Issue", ticket["id"], ticket["description"] if text is None else text)
+        fc_linearedits.gave("Issue", ticket["id"], (ticket["description"] if text is None else text).strip("\n"))
         fc_linearedits._memory()["labels", ticket["id"]] = ticket["labels"] if labels is None else labels
 
     def refused(self, why, n=2, new="New"):
@@ -370,14 +369,14 @@ class Doors(unittest.TestCase):
                     for name in {"description", "body", "content"} & set(row):
                         if where == "both" or (where == "whole") == (asked[name] is True):
                             row[name] = None
-                        elif where == "61" and asked[name] is not True:
-                            row[name] = {"page": {"hasMore": False, "totalCount": 61}, "text": ""}
+                        elif where == "a text" and asked[name] is not True:
+                            row[name] = "A first line"
                 return out
             return answer
         linear_world.DOCUMENTS[0]["content"] = ""
         write = lambda: (self.update(uid(9, 6), description="Its first text"), self.ask(WRITE_DOCUMENT, {"id": DOCUMENT, "in": {"content": "Its first text"}}))
         read = lambda: (self.answer("{ issue(id: \"ENG-6\") { description } }", {}), self.answer(READ_DOCUMENT, {"id": DOCUMENT}))
-        for where in ("window", "61"):  # a text that is said to be empty and has a window that does not say so
+        for where in ("window", "a text"):  # a text that is said to be empty and has a window that does not say so
             self.ask.kit.answers["RetrieveEntities"] = nulls(where)
             with self.subTest(where), self.assertRaisesRegex(fc_linearwait.TextChanged, "whole text"):
                 read(); write()
@@ -414,45 +413,37 @@ class Doors(unittest.TestCase):
         self.assertEqual(order, ["RetrieveEntities", "RetrieveEntities", "UpdateIssue", "look"])
 
     def test_a_text_that_linear_cut_and_did_not_say_so_is_not_written_over(self):
-        text = "".join(f"Line {n}\n" for n in range(100))
+        text = "\n".join(f"Line {n}" for n in range(100))
         linear_world.ISSUES[1]["description"] = linear_world.DOCUMENTS[0]["content"] = linear_world.PROJECTS[0]["content"] = text
         whole = linear_world.TOOLS["RetrieveEntities"]
         write = "mutation($id: String!, $in: X!) { %sUpdate(id: $id, input: $in) { success } }"
         things = (("issue", "description", "ENG-2", uid(9, 2)), ("document", "content", "the document", DOCUMENT), ("project", "content", "the project", PROJECT))
         def edit(kind, name, id):
             read = self.answer("query($id: String!) { %s(id: $id) { %s } }" % (kind, name), {"id": id})[kind][name]
-            self.answer(write % kind, {"id": id, "in": {name: read + "Mine\n"}})
+            self.answer(write % kind, {"id": id, "in": {name: read + "\nMine"}})
         def odd(cut, window):
             def answer(a):
-                out = whole(a)
+                out, [selected] = whole(a), a["selectByType"].values()
                 for row in out["entities"]:
-                    for name in ("description", "body", "content"):
-                        if name in row:
-                            row[name] = cut(row[name]) if isinstance(row[name], str) else window(row[name])
+                    for name in {"description", "body", "content"} & set(row):
+                        row[name] = (cut if selected[name] is True else window)(row[name])
                 return out
             return answer
-        same = lambda part: part
+        same = lambda t: t
         forty = lambda t: "\n".join(t.split("\n")[:40])
-        paged = lambda **more: lambda part: {**part, "page": {**part["page"], **more}}
-        for cut, window in ((forty, same), (lambda t: forty(t)[:-3], same), (same, lambda part: ""), (same, lambda part: {**part, "page": {}}), (same, paged(hasMore=True)), (same, paged(totalCount=161)), (same, paged(totalCount=99)),
-                            (same, lambda part: None), (same, lambda part: {"page": part["page"]}), (same, lambda part: {"page": {**part["page"], "lines": []}}),
-                            (lambda t: "\n".join(t.split("\n")[:80]) + "\n", lambda part: {"page": {"hasMore": False}, "text": ""})):  # a blank last line, and nothing that says where the window is
+        for cut, window in ((forty, same), (lambda t: forty(t)[:-3], same), (same, lambda t: ""), (same, lambda t: None), (same, lambda t: {"page": {"hasMore": False}, "text": t}), (same, lambda t: t + "\nMore"),
+                            (lambda t: forty(t) + "\n", lambda t: "")):  # a blank last line does not prove the place
             self.ask.kit.answers["RetrieveEntities"] = odd(cut, window)
             for kind, name, which, id in things:
                 with self.subTest(kind), self.assertRaisesRegex(fc_linearwait.TextChanged, f"whole text of {which}, so nothing was written"):
                     edit(kind, name, id)
         self.assertEqual({linear_world.ISSUES[1]["description"], linear_world.DOCUMENTS[0]["content"], linear_world.PROJECTS[0]["content"]}, {text})
         self.ask.kit.answers["RetrieveEntities"] = whole
-        linear_world.ISSUES[1]["description"] = text.strip()  # a last line that is not blank proves the place without a count
-        self.ask.kit.answers["RetrieveEntities"] = odd(same, lambda part: {**part, "page": {"hasMore": False}})
-        edit("issue", "description", uid(9, 2))
-        self.assertEqual(linear_world.ISSUES[1]["description"], text.strip() + "Mine\n")
-        linear_world.ISSUES[1]["description"], self.ask.kit.answers["RetrieveEntities"] = text, whole
         for kind, name, _, id in things:
             self.ask.kit.ran.clear()
             edit(kind, name, id)
             self.assertEqual([tool for tool, _ in self.ask.kit.ran][:-1], ["RetrieveEntities"] * 3)  # read, and looked at twice
-        self.assertEqual({linear_world.ISSUES[1]["description"], linear_world.DOCUMENTS[0]["content"], linear_world.PROJECTS[0]["content"]}, {text + "Mine\n"})
+        self.assertEqual({linear_world.ISSUES[1]["description"], linear_world.DOCUMENTS[0]["content"], linear_world.PROJECTS[0]["content"]}, {text + "\nMine"})
 
     def test_an_edit_of_a_factorys_turn_is_not_held_against_what_an_earlier_turn_read(self):
         self.gave(2, "One\nA line that went since\n")
@@ -462,59 +453,56 @@ class Doors(unittest.TestCase):
         self.gave(2)
         self.update(uid(9, 2), description="One\nA line that went since\nMine\n")
 
-    LINKED = "See [ENG-3](https://linear.app/acme/issue/ENG-3/ticket) and [PRD](https://linear.app/acme/document/doc-000000000002).\n\n```\n<issue id=\"x\" />\n```\nFor <user id=\"u1\" />.\n"
+    ENG3, LINK = f'<issue id="{uid(9, 3)}" label="ENG-3" href="https://linear.app/acme/issue/ENG-3/ticket" />', "[ENG-3](https://linear.app/acme/issue/ENG-3/ticket)"
+    LINKED = f"See {LINK} and [PRD](https://linear.app/acme/document/doc-000000000002), or [the web](<https://a.example/x>).\n\n```\n<issue id=\"x\" />\n```\nFor <user id=\"u1\" label=\"Ann Lee\" />."
 
     def test_a_text_has_links_for_linears_tags_and_an_edit_puts_the_tags_back(self):
         linear_world.ISSUES[1]["description"] = linear_world.DOCUMENTS[0]["content"] = linear_world.PROJECTS[0]["content"] = linear_world.COMMENTS[0]["body"] = self.LINKED
         self.ask("{ issue(id: \"ENG-3\") { comments { nodes { body } } } }")
+        prd = f'<document id="{uid(8, 2)}" label="PRD" href="https://linear.app/acme/document/doc-000000000002" />'
         for kind, name, id, tool in (("issue", "description", uid(9, 2), "UpdateIssue"), ("document", "content", DOCUMENT, "UpdateDocument"), ("project", "content", PROJECT, "UpdateProject")):
             with self.subTest(kind):
                 self.assertEqual(self.ask("query($id: String!) { %s(id: $id) { %s } }" % (kind, name), {"id": id})[kind][name], self.LINKED)  # as through the ordinary API
-                self.ask("mutation($id: String!, $in: X!) { %sUpdate(id: $id, input: $in) { success } }" % kind, {"id": id, "in": {name: self.LINKED + "Mine\n"}})
-                sent = self.sent(tool)[-1][name][0]["value"]
-                self.assertEqual(sent, f'See <issue id="{uid(9, 3)}" /> and <document id="{uid(8, 2)}" />.\n\n```\n<issue id="x" />\n```\nFor <user id="u1" />.\nMine\n')
-        asked = [a for tool, a in self.ask.kit.ran if tool == "RetrieveEntities" and [e["id"] for e in a["entities"]] == [uid(9, 3)] and set(a["selectByType"]["Issue"]) == {"id", "identifier", "url"}]
-        self.assertEqual(len(asked), 1)  # what a tag stands for is asked once in a process
+                self.ask("mutation($id: String!, $in: X!) { %sUpdate(id: $id, input: $in) { success } }" % kind, {"id": id, "in": {name: self.LINKED + "\nMine"}})
+                self.assertEqual(self.sent(tool)[-1][name][0]["value"], self.LINKED.replace(self.LINK, self.ENG3).replace("[PRD](https://linear.app/acme/document/doc-000000000002)", prd) + "\nMine")
 
-    def test_a_tag_is_read_whichever_of_its_values_name_its_ticket(self):
-        door = fc_lineardoor.Door(self.ask.path, "acme", time.monotonic() + 60)
-        link = "[ENG-3](https://linear.app/acme/issue/ENG-3/ticket)"
-        for tag in (f'<issue id="{uid(9, 3)}" />', f"<issue id='{uid(9, 3)}'>The form</issue>", '<issue identifier="ENG-3"/>', '<issue href="https://linear.app/acme/issue/ENG-3/ticket">The form</issue>', '<issue x="1">ENG-3</issue>'):
-            with self.subTest(tag):
-                fc_lineartags._known.clear()
-                self.assertEqual(fc_lineartags.shown(door, f"a {tag} b"), (f"a {link} b", {link: tag}))
-        with self.assertRaisesRegex(RuntimeError, "names a issue in a form this compose cannot read .the tag says key."):
-            fc_lineartags.shown(door, '<issue key="x" />')
-        gone = f'<issue id="{uid(9, 99)}" />'
-        with contextlib.redirect_stderr(io.StringIO()) as said:
-            self.assertEqual(fc_lineartags.shown(door, gone), (gone, {}))
-        self.assertIn("this sign-in cannot see", said.getvalue())
-        for typed in ("compose linear get <issue id> and `<issue id=\"y\" />`", "<project/> or <issue>12</issue>", '\\<project x="1"/>'):  # a person's own words
-            self.assertEqual(fc_lineartags.shown(door, typed), (typed, {}))
-        with contextlib.redirect_stderr(io.StringIO()) as said:  # a UUID in a tag may be another thing's
-            for tag in (f'<issue team="{uid(5, 1)}" key="ENG-3" />', f'<issue team="{uid(5, 1)}" id="{uid(9, 3)}" />'):
-                self.assertEqual(fc_lineartags.shown(door, tag)[0], link)
-        self.assertEqual(said.getvalue(), "")
+    def test_a_tag_is_read_by_its_names_and_another_form_is_said_aloud(self):
+        self.assertEqual(fc_lineartags.shown(f"a {self.ENG3} b"), (f"a {self.LINK} b", {self.LINK: self.ENG3}))
+        self.assertEqual(fc_lineartags.shown('<document label="A &amp; [b]" id="d" href="https://linear.app/acme/document/x"/>')[0], "[A & \\[b\\]](https://linear.app/acme/document/x)")
+        self.assertEqual(fc_lineartags.shown('<issue id="x" label="ENG-3" />, ENG-31'), ("ENG-3, ENG-31", {"ENG-3": '<issue id="x" label="ENG-3" />'}))
+        for tag in ('<issue key="x" />', self.ENG3.replace(" />", ">The form</issue>"), '<issue id="x" href="https://linear.app/acme/issue/ENG-3" />', '<issue label="ENG-3" href="javascript:x" />'):
+            with self.subTest(tag), self.assertRaisesRegex(RuntimeError, "names a issue in a form this compose cannot read .the tag says "):
+                fc_lineartags.shown(tag)
+        code = ("`{0}`", "``a ` {0}``", "```\n{0}\n```", "> ```\n> {0}\n> ```", "````\n```\n{0}\n```\n````", "Text\n\n    {0}\n")
+        for typed in ("compose linear get <issue id>", "<project/> or <issue>12</issue>", "\\" + self.ENG3, *(c.format(self.ENG3) for c in code)):  # a person's own words
+            with self.subTest(typed):
+                self.assertEqual(fc_lineartags.shown(typed), (typed, {}))
+        for kept in ("\\" + self.LINK, *(c.format(self.LINK) for c in code)):
+            with self.subTest(kept):
+                self.assertEqual(fc_lineartags.tagged(f"{self.LINK}\n{kept}", {self.LINK: self.ENG3}), (f"{self.ENG3}\n{kept}", []))
+        listed = "* One\n\n    * {0}\n"  # no code: a list in a list
+        self.assertEqual(fc_lineartags.shown(listed.format(self.ENG3))[0], listed.format(self.LINK))
 
-    def test_a_link_beside_a_tag_for_the_same_ticket_becomes_that_tag_and_two_different_tags_are_refused(self):
-        whole, link, tag = linear_world.TOOLS["RetrieveEntities"], "[ENG-3](https://linear.app/acme/issue/ENG-3/ticket)", f'<issue id="{uid(9, 3)}" />'
-        for text in (f'{tag} {link}\n', f'{tag} <issue id="{uid(9, 3)}" color="red" />\n'):
+    def test_a_link_beside_a_tag_for_the_same_ticket_becomes_that_tag_and_what_cannot_be_put_back_is_refused(self):
+        whole, edited = linear_world.TOOLS["RetrieveEntities"], "mutation($id: String!, $t: String!) { issueUpdate(id: $id, input: {description: $t}) { success } }"
+        for text, read, refused in ((f"{self.ENG3} {self.LINK}", f"{self.LINK} {self.LINK}", None), (self.ENG3 + " " + self.ENG3.replace(" />", ' color="red" />'), f"{self.LINK} {self.LINK}", "in two ways"),
+                                    ("<issue id=\"x\" label=\"ENG-3\" />-form", "ENG-3-form", "could not keep each mention")):
             def answer(a):
                 out = whole(a)
                 for row in out["entities"]:
                     if row.get("description") and row["id"] == uid(9, 2):
-                        row["description"] = text if isinstance(row["description"], str) else {"page": {"hasMore": False, "totalCount": 2}, "text": ""}
+                        row["description"] = text
                 return out
             self.ask.kit.answers["RetrieveEntities"] = answer
-            read = self.answer("{ issue(id: \"ENG-2\") { description } }", {})["issue"]["description"]
-            self.assertEqual(read, f"{link} {link}\n")
-            write = lambda: self.answer("mutation($id: String!, $t: String!) { issueUpdate(id: $id, input: {description: $t}) { success } }", {"id": uid(9, 2), "t": f"{read}`{link}`\n```\n{link}\n```\n"})
-            if "color" not in text:
-                write()
-                self.assertEqual(self.sent()[-1]["description"][0]["value"], f"{tag} {tag}\n`{link}`\n```\n{link}\n```\n")  # nothing else changes, and code stays
-                continue
-            with self.subTest(text), self.assertRaisesRegex(fc_linearwait.TextChanged, "in two ways.*nothing was written"):
-                write()
+            with self.subTest(text):
+                self.assertEqual(self.answer("{ issue(id: \"ENG-2\") { description } }", {})["issue"]["description"], read)  # given to every reader all the same
+                write = lambda: self.answer(edited, {"id": uid(9, 2), "t": f"{read}\nMine"})
+                if refused:
+                    with self.assertRaisesRegex(fc_linearwait.TextChanged, f"{refused}.*nothing was written"):
+                        write()
+                else:
+                    write()
+                    self.assertEqual(self.sent()[-1]["description"][0]["value"], f"{self.ENG3} {self.ENG3}\nMine")  # nothing else changes
         self.assertEqual(len(self.sent()), 1)
 
     def test_what_a_project_of_200_tickets_costs(self):
@@ -693,55 +681,40 @@ class Doors(unittest.TestCase):
     def unblock(self, by, blocked):
         return self.ask("mutation($id: String!) { issueRelationDelete(id: $id) { success } }", {"id": fc_linearedits.relation_id("blocks", uid(9, by), uid(9, blocked))})
 
-    def test_a_relation_is_made_in_its_direction(self):
-        for type in ("blocks", "duplicate"):
-            self.ask("mutation($a: String!, $b: String!) { issueRelationCreate(input: {issueId: $a, relatedIssueId: $b, type: %s}) { success } }" % type, {"a": uid(9, 6), "b": uid(9, 5)})
+    RELATE = "mutation($a: String!, $b: String!) { issueRelationCreate(input: {issueId: $a, relatedIssueId: $b, type: %s}) { success } }"
+
+    def test_a_relation_is_made_in_its_direction_and_once(self):
+        for type in ("blocks", "blocks", "duplicate"):
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                self.ask(self.RELATE % type, {"a": uid(9, 6), "b": uid(9, 5)})
         self.assertEqual([a["issueRelations"] for a in self.sent()], [[{"isBlocking": uid(9, 5)}], [{"isDuplicateOf": uid(9, 5)}]])
+        self.assertEqual(said.getvalue(), "Linear keeps one relation between two tickets: ENG-6 is a duplicate of ENG-5 takes the place of ENG-6 blocks ENG-5\n")
 
-    def test_only_the_relation_named_is_gone_after_a_removal(self):
-        self.unblock(3, 4)
-        self.assertEqual(len(self.sent()), 1)
-        linear_world.OTHERS.append(("related", uid(9, 2), uid(9, 5)))
-        self.unblock(2, 5)  # through both doors, so the other relation has to be there after
-        with self.assertRaisesRegex(RuntimeError, "^Entity not found: IssueRelation$"):
-            self.unblock(2, 5)
-        self.assertEqual(len(self.sent()), 3)
-
-    def test_a_removal_that_would_cost_another_relation_is_refused(self):
-        linear_world.OTHERS.append(("duplicate", uid(9, 2), uid(9, 5)))
-        with self.assertRaisesRegex(RuntimeError, "ENG-2 and ENG-5 have another relation too.*nothing was changed"):
-            self.unblock(2, 5)
+    def test_a_duplicate_a_person_set_is_never_replaced(self):
+        for pair in ((uid(9, 2), uid(9, 6)), (uid(9, 6), uid(9, 2))):
+            linear_world.OTHERS[:] = [("duplicate", *pair)]
+            with self.assertRaisesRegex(RuntimeError, "Linear has ENG-2 and ENG-6 as duplicates.*nothing was changed. Take that one off in Linear first"):
+                self.ask(self.RELATE % "blocks", {"a": uid(9, 2), "b": uid(9, 6)})
         self.assertEqual(self.sent(), [])
 
-    def test_a_removal_that_stops_half_way_names_what_may_be_missing(self):
-        linear_world.OTHERS.append(("related", uid(9, 5), uid(9, 2)))
-        blocked, before = linear_world.ISSUES[4], list(linear_world.OTHERS)
-        for faults, error in (([None, "cut"], ConnectionError), ([None, None, "cut"], ConnectionError), ([None, None, 400], RuntimeError)):
-            with self.subTest(faults):
-                blocked["blockedBy"], linear_world.OTHERS[:], self.ask.kit.faults = [uid(9, 2)], before, list(faults)
-                with self.assertRaisesRegex(error, "add it if .*: ENG-2 is related to ENG-5") as e:
-                    self.unblock(2, 5)
-                self.assertNotIn("Nothing was changed", str(e.exception))
+    def test_a_relation_is_taken_off_and_not_another_one(self):
+        self.unblock(3, 4)
+        linear_world.ISSUES[4]["blockedBy"], linear_world.OTHERS[:] = [], [("related", uid(9, 2), uid(9, 5))]
+        with self.assertRaisesRegex(RuntimeError, "^Entity not found: IssueRelation$"):
+            self.unblock(2, 5)
+        self.assertEqual([a["issueRelations"] for a in self.sent()], [[{"unrelatedTo": uid(9, 4)}]])
 
-    def test_a_lost_removal_of_the_only_relation_is_told_as_it_is(self):
+    def test_a_lost_removal_is_told_as_it_is(self):
         self.ask.kit.faults = [None, "cut"]
         with self.assertRaisesRegex(ConnectionError, "^Linear's answer to a write was lost.*repeating it$"):
             self.unblock(3, 4)
 
-    def test_a_second_step_that_was_never_sent_says_what_may_be_missing_and_not_that_nothing_changed(self):
-        real, said = fc_lineardoor.Door.write, io.StringIO()
-        for error in (KeyboardInterrupt(), fc_linearmcp._unsent("Linear could not be reached")):
-            def write(door, tool, arguments, **how):
-                if "isRelatedTo" in arguments["issueRelations"][0]:
-                    raise error
-                return real(door, tool, arguments, **how)
-            linear_world.OTHERS[:], linear_world.ISSUES[4]["blockedBy"] = [("related", uid(9, 2), uid(9, 5))], [uid(9, 2)]
-            with self.subTest(error), mock.patch.object(fc_lineardoor.Door, "write", write), contextlib.redirect_stderr(said), self.assertRaises(type(error)) as e:
-                self.unblock(2, 5)
-            text = str(e.exception) or said.getvalue()
-            self.assertIn("The relation was taken off", text)
-            self.assertIn("add it if it is: ENG-2 is related to ENG-5", text)
-            self.assertNotIn("Nothing was changed", text)
+    def test_a_ticket_merged_into_another_stays_where_linear_filed_it(self):
+        self.through_the_door()
+        with mock.patch.object(fc_linear.time, "sleep"), contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(fc_linear.linear_cancel("ENG-5", "The same as ENG-6", into="ENG-3"))
+        self.assertEqual((linear_world.ISSUES[4]["state"], linear_world.OTHERS), (uid(3, 7), [("duplicate", uid(9, 5), uid(9, 3))]))
+        self.assertEqual([list(a) for a in self.sent()], [["issue", "issueRelations"]])  # no move after the relation: it would drop it
 
     # ---------- group: comments, projects, milestones, documents ----------
     def calls(self, query, variables=None):
