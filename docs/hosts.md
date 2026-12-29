@@ -131,13 +131,15 @@ Each project says in `asked` which `--repo` led to it, exactly as it was given.
 Folders of one repository print its projects once: `asked` is the first of them and `asked_too` lists the others.
 
 `compose fleet --machines` prints how this Mac and the browser and verify hosts are doing, for a panel to poll; it writes nothing and moves no load hold.
+The hosts are those `config.json` names, at its top level or in the active workspace: one that only a project's verify.json sets is not listed.
 Each machine has a `state`: `online`, `offline` (Tailscale says so, with `last_seen`; it is not contacted) or `silent` (ssh failed or took over 6 seconds).
 Its `cores`, `load` and `memory` are `null` when they were not read.
 `marks`, `guard` and `busiest` are this Mac's alone, since compose guards the load nowhere else.
 `guard` is also `null` for this Mac when compose's own load files cannot be read, and `busiest` when there is no such program or it could not be read within a few seconds.
-A name from `~/.ssh/config` and a `.local` name are matched to their Tailscale machine too, so an offline one is not contacted under any of its names.
+A name from `~/.ssh/config` is matched to its Tailscale machine by the `HostName` it has there, and a `.local` name by its first label, so an offline one is not contacted under those names either.
+A host Tailscale does not know by its name or address (one on a LAN address, say) is tried over ssh even when it is off, and so is every host while Tailscale gives no answer: one that is off is then `silent`, not `offline`.
 The command takes at most about 13 seconds, however slow a machine or this Mac is.
-Every call logs in to each host that is not offline, so poll it once a minute at most.
+Every call tries to log in to each host that Tailscale does not call offline, so poll it once a minute at most.
 
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
 The panels show one scope at a time, so work and personal projects stay apart: a workspace (its repos from `compose fleet --workspaces`, its agents by their `compose.workspace` label), the Herdr space shown (the projects whose agents or engineering manager are in it), or everything.
