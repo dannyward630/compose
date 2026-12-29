@@ -18,6 +18,7 @@ fc_pace
 fc_linearwait
 fc_linearmcp
 fc_lineargql
+fc_linearagent
 fc_fanout
 fc_transcript
 fc_snapshot
