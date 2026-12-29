@@ -250,6 +250,7 @@ A model cannot count columns, so a brief that only states the limit fails every 
 ```
 
 A state of Linear's canceled type (Canceled, Duplicate, Won't Do, or a team's own) reads as Canceled: its issue is no task, and as a blocker it holds nothing.
+So does a ticket that is under Duplicate when `ready` marks what can start and when the feature's delivery plan is written.
 A payload piped to `sync --stdin` or `spec-check --stdin` has no state type, so it reads the status `Duplicate` and `Won't Do` (Linear's own canceled-type states) as Canceled too.
 For a team's own canceled-type state, give the issue, or the blocker, `"statusType": "canceled"` beside its `status`, or the status `Canceled` (or `Cancelled`).
 `cancel --into` never leaves the issue in `Duplicate`: Linear may file it there once the duplicate relation exists, so `cancel` reads it again and moves it back to Canceled.

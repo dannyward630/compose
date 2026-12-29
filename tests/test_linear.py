@@ -588,6 +588,29 @@ class MarkReady(unittest.TestCase):
         self.mark("ENG-4")
         self.assertCountEqual(self.updates, [{"id": "id-ENG-3", "labels": []}, {"id": "id-ENG-4", "labels": ["l-ready"]}])
 
+    def test_a_ticket_under_duplicate_is_a_canceled_one(self):
+        self.children = [self.node("ENG-2", "Todo", "Ready", tasks=("Duplicate",)), self.node("ENG-3", "Todo")]
+        self.children[0]["children"]["nodes"][0]["state"]["type"] = "canceled"
+        self.children[1]["inverseRelations"]["nodes"] = [self.rel("blocks", "ENG-91", "Duplicate")]  # read without its type
+        self.feature_rels = [self.rel("blocks", "ENG-90", "Merged away")]
+        self.feature_rels[0]["issue"]["state"]["type"] = "canceled"
+        self.mark("ENG-3")  # and the feature's blocker holds nothing
+        self.assertEqual(self.updates, [{"id": "id-ENG-2", "labels": []}, {"id": "id-ENG-3", "labels": ["l-ready"]}])
+
+    def test_the_delivery_plan_leaves_a_ticket_under_duplicate_out(self):
+        kid = lambda ident, state, type, blocker=None: {**self.node(ident, state), "url": "u", "state": {"name": state, "type": type}, "inverseRelations": {"nodes": blocker or []}}
+        gone = {"type": "blocks", "issue": {"identifier": "ENG-2", "state": {"name": "Duplicate", "type": "canceled"}, "labels": {"nodes": []}}}
+        root, wrote = {"id": "r", "identifier": "ENG-1", "title": "F", "url": "u", "parent": None, "labels": {"nodes": []}, "project": {"id": "p"}}, []
+        def gql(query, v):
+            if "documentUpdate" in query:
+                wrote.append(v["content"])
+            return {"issue": root, "document": {"id": "d", "title": "ENG-1: delivery plan", "content": fc.fc_linear.fc_plan.plan_skeleton()}}
+        with mock.patch.object(fc.fc_linear, "linear_gql", gql), mock.patch.object(fc.fc_linear, "linear_pages", return_value=[{"id": "d", "title": "ENG-1: delivery plan"}]), \
+                mock.patch.object(fc.fc_linear, "linear_group", return_value=[kid("ENG-2", "Duplicate", "canceled"), kid("ENG-3", "Todo", "unstarted", [gone])]):
+            fc.fc_linear.linear_plan("ENG-1")
+        self.assertNotIn("ENG-2", wrote[0])
+        self.assertIn("1. [ENG-3](u) T ENG-3", wrote[0])
+
     def test_the_epic_children_follow_the_feature_children(self):
         self.team = [{"id": "l-ready", "name": "READY"}]
         self.children = [self.node("ENG-9", "Todo")]

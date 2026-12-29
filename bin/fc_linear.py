@@ -430,14 +430,14 @@ def linear_mark_ready(feature, marked=None, reads=None):
         raise RuntimeError("team has no label 'Ready'; compose linear labels --create Ready makes it")
     update = "mutation($id: String!, $labels: [String!]!) { issueUpdate(id: $id, input: {labelIds: $labels}) { success } }"
     qa, out = fc_labels.skip_qa_label(root["team"]["labels"]["nodes"]), []
-    waiting = any(r["type"] == "blocks" and not fc_plan.base_built(r["issue"]["state"]["name"] or "", [l["name"] for l in r["issue"]["labels"]["nodes"]])
+    waiting = any(r["type"] == "blocks" and not fc_plan.base_built(fc_tasks.state_name(r["issue"]["state"]), [l["name"] for l in r["issue"]["labels"]["nodes"]])
                   for r in root["inverseRelations"]["nodes"])
     for node, stories in ((root, True), (root["parent"], False)):
         if not node or (marked is not None and node["identifier"] in marked):
             continue
         parent = node["identifier"]
         group = reads["groups"][parent] if reads else linear_group(parent, node["id"])
-        cut = {n["identifier"] for n in group if any((c["state"]["name"] or "").lower() != "canceled" for c in n["children"]["nodes"])}
+        cut = {n["identifier"] for n in group if any(fc_tasks.state_name(c["state"]).lower() not in fc_tasks.CANCELED for c in n["children"]["nodes"])}
         asking = {n["identifier"] for n in group if open_questions(n.get("description"))}
         ready = {i for i in ready_ids(group, parent) if (i in cut or not stories) and i not in asking and not (stories and waiting)}
         for task in fc_tasks.qa_missing([x for n in group for x in (n, *n["children"]["nodes"])], qa):  # one made before the team kept Skip QA
@@ -469,8 +469,8 @@ def linear_plan(feature):
     parent = root["parent"]
     names = lambda n: [l["name"] for l in n["labels"]["nodes"]]
     epic = bool(parent) and "epic" in [x.lower() for x in names(parent)]
-    story = lambda n: {"id": n["identifier"], "title": n["title"], "url": n["url"], "state": n["state"]["name"], "labels": names(n),
-                       "blockers": [{"id": r["issue"]["identifier"], "state": r["issue"]["state"]["name"], "labels": names(r["issue"])}
+    story = lambda n: {"id": n["identifier"], "title": n["title"], "url": n["url"], "state": fc_tasks.state_name(n["state"]), "labels": names(n),
+                       "blockers": [{"id": r["issue"]["identifier"], "state": fc_tasks.state_name(r["issue"]["state"]), "labels": names(r["issue"])}
                                     for r in n["inverseRelations"]["nodes"] if r["type"] == "blocks"]}
     lane = lambda n, kids: {"id": n["identifier"], "title": n["title"], "url": n["url"], "stories": [story(c) for c in kids]}
     map_ = parent if epic else root

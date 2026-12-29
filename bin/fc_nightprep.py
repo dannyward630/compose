@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib, json, os, re, subprocess, time
 from pathlib import Path
 
-import fc_claude, fc_config, fc_core, fc_delivery, fc_factorystate, fc_factoryturn, fc_nightstate, fc_plan, fc_prd, fc_readiness
+import fc_claude, fc_config, fc_core, fc_delivery, fc_factorystate, fc_factoryturn, fc_nightstate, fc_plan, fc_prd, fc_readiness, fc_tasks
 
 PREP_TITLE = "Night prep: questions for the next planning session"
 REFRESH_ON = ("dispatched", "verified", "held", "changed", "answered")
@@ -317,7 +317,7 @@ def refresh(repo, state, lines, now, out) -> None:
                 _refresh_prd(repo, prep, rec, found)
                 continue
             issue = _issue(repo, ident)
-            gone = ((issue.get("state") or {}).get("name") or "").lower() in GONE
+            gone = fc_tasks.state_name(issue.get("state")).lower() in GONE
             if not gone and rec.get("layer", "story") == "story":
                 try:
                     gone = bool(fc_readiness.story_readiness(repo, ident, write=False).get("ready"))
