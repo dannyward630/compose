@@ -297,7 +297,10 @@ def _of_project(door, project, filter, whole, passing):
     selection, size = merged(whole, {"project": FACTS["project"]}), len(store.rows)
     if len(ids) / fc_lineardoor.BATCH > (size / (PAGE - 1) + 1 if size > PAGE else 1):  # a list gives five times as many in a call, and what is in them is the same
         by = {row["id"]: row for row in door.pages("ListIssues", {"view": {"type": "Project", "projectId": project}, "archiveMode": "all", "orderBy": "createdAt", "orderDirection": "ASC", "select": selection})}
-        rows = _finished(door, [by.get(id) for id in ids], selection)
+        rows = _finished(door, [by[id] for id in ids if id in by], selection)
+        left = [id for id in ids if id not in by]  # the list says nothing of why
+        by = {**{row["id"]: row for row in rows}, **dict(zip(left, _read(door, left, selection)))}
+        rows = [by[id] for id in ids]
     else:
         rows = _read(door, ids, selection)
     store.gone([id for id, row in zip(ids, rows) if not _in(project, row)])

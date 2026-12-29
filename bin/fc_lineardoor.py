@@ -75,7 +75,7 @@ class Door:
             while True:
                 answer = self.read(tool, {**arguments, "limit": most, "skip": max(0, len(out) - 1)})
                 found = rows(answer)
-                more = follows(answer, max(0, len(out) - 1))
+                more = follows(answer, max(0, len(out) - 1), most)
                 if not all(row.get("id") for row in found):
                     raise Changed
                 if out and (not found or found[0]["id"] != out[-1]["id"]):
@@ -117,14 +117,15 @@ def rows(answer):
         raise Changed
     return lists[0]
 
-def follows(answer, at):
-    """Whether more follow the page of rows that begins at `at`. ListProjects does not say so, and its counts do."""
+def follows(answer, at, most):
+    """Whether more follow the page of `most` rows that begins at `at`. ListProjects does not say so: then a full page is not the last one before the
+    next was asked for, since its `totalCount` may be of the page alone, and a shorter one is when that count is reached."""
     page, total = answer.get("page"), answer.get("totalCount")
     if isinstance(page, dict) and isinstance(page.get("hasMore"), bool):
         return page["hasMore"]
     if not isinstance(page, dict) or type(total) is not int or page.get("offset") != at:
         raise Changed
-    return at + len(rows(answer)) < total
+    return len(rows(answer)) >= most or at + len(rows(answer)) < total
 
 def nodes(connection):
     """What is selected of each thing of a connection."""

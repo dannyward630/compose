@@ -489,29 +489,47 @@ class Doors(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertEqual(fc_lineartags.shown(door, gone), (gone, {}))
         self.assertIn("this sign-in cannot see", said.getvalue())
-        self.assertEqual(fc_lineartags.shown(door, "compose linear get <issue id> and `<issue id=\"y\" />`")[1], {})
+        for typed in ("compose linear get <issue id> and `<issue id=\"y\" />`", "<project/> or <issue>12</issue>", '\\<project x="1"/>'):  # a person's own words
+            self.assertEqual(fc_lineartags.shown(door, typed), (typed, {}))
+        with contextlib.redirect_stderr(io.StringIO()) as said:  # a UUID in a tag may be another thing's
+            for tag in (f'<issue team="{uid(5, 1)}" key="ENG-3" />', f'<issue team="{uid(5, 1)}" id="{uid(9, 3)}" />'):
+                self.assertEqual(fc_lineartags.shown(door, tag)[0], link)
+        self.assertEqual(said.getvalue(), "")
 
-    def test_an_edit_of_a_text_that_names_a_ticket_in_two_ways_is_refused(self):
-        whole, link = linear_world.TOOLS["RetrieveEntities"], "[ENG-3](https://linear.app/acme/issue/ENG-3/ticket)"
-        for text in (f'<issue id="{uid(9, 3)}" /> {link}\n', f'<issue id="{uid(9, 3)}" /> <issue id="{uid(9, 3)}" color="red" />\n'):
+    def test_a_link_beside_a_tag_for_the_same_ticket_becomes_that_tag_and_two_different_tags_are_refused(self):
+        whole, link, tag = linear_world.TOOLS["RetrieveEntities"], "[ENG-3](https://linear.app/acme/issue/ENG-3/ticket)", f'<issue id="{uid(9, 3)}" />'
+        for text in (f'{tag} {link}\n', f'{tag} <issue id="{uid(9, 3)}" color="red" />\n'):
             def answer(a):
                 out = whole(a)
                 for row in out["entities"]:
                     if row.get("description") and row["id"] == uid(9, 2):
-                        row["description"] = text if isinstance(row["description"], str) else {**row["description"], "text": ""}
+                        row["description"] = text if isinstance(row["description"], str) else {"page": {"hasMore": False, "totalCount": 2}, "text": ""}
                 return out
             self.ask.kit.answers["RetrieveEntities"] = answer
             read = self.answer("{ issue(id: \"ENG-2\") { description } }", {})["issue"]["description"]
             self.assertEqual(read, f"{link} {link}\n")
+            write = lambda: self.answer("mutation($id: String!, $t: String!) { issueUpdate(id: $id, input: {description: $t}) { success } }", {"id": uid(9, 2), "t": f"{read}`{link}`\n```\n{link}\n```\n"})
+            if "color" not in text:
+                write()
+                self.assertEqual(self.sent()[-1]["description"][0]["value"], f"{tag} {tag}\n`{link}`\n```\n{link}\n```\n")  # nothing else changes, and code stays
+                continue
             with self.subTest(text), self.assertRaisesRegex(fc_linearwait.TextChanged, "in two ways.*nothing was written"):
-                self.answer("mutation($id: String!, $t: String!) { issueUpdate(id: $id, input: {description: $t}) { success } }", {"id": uid(9, 2), "t": read + "Mine"})
-        self.assertEqual(self.sent(), [])
+                write()
+        self.assertEqual(len(self.sent()), 1)
 
     def test_what_a_project_of_200_tickets_costs(self):
         linear_world.ISSUES += [{**linear_world._issue(n, f"Task {n}", 2, [4], 2, description=f"After [ENG-{n - 1}](https://linear.app/acme/issue/ENG-{n - 1}/ticket)"), "id": uid(9, n), "updatedAt": "2026-12-27T08:00:00.000Z"} for n in range(8, 201)]
         count = lambda ran: {tool: ran.count(tool) for tool in ran}
         self.assertEqual(count(self.board()), {"ListIssues": 6, "RetrieveEntities": 20})  # the texts, once; the tickets they name are in the list
         self.assertEqual(count(self.board()), {"ListIssues": 1})
+        every = self.BLOCKED.replace("issues(", "issues(first: 250, ")
+        listed, asked = self.ask.kit.answers["ListIssues"], self.answer(every, {"p": uid(7, 1)})
+        def lacking(a):  # in the list with the blockers alone
+            out = listed(a)
+            return {**out, "issues": [i for i in out["issues"] if i["id"] != uid(9, 200)]} if "relations" in a["select"] else out
+        self.ask.kit.answers["ListIssues"] = lacking
+        self.assertEqual(self.answer(every, {"p": uid(7, 1)}), asked)
+        self.ask.kit.answers["ListIssues"] = listed
         self.assertEqual(count(self.board(self.BLOCKED)), {"ListIssues": 7})  # blockers and their states are read now, from the list when that takes fewer calls
 
     def update(self, id, **given):
@@ -741,6 +759,14 @@ class Doors(unittest.TestCase):
             self.assertEqual(len(self.ask(every, {"f": wanted})["projects"]["nodes"]), found)
         self.assertEqual(self.ask("query($id: String!) { project(id: $id) { projectMilestones { nodes { id name targetDate } } } }", {"id": PROJECT})["project"]["projectMilestones"]["nodes"][0]["name"], "Beta")
         self.ask("query($p: String!) { project(id: $p) { name description content } }", {"p": PROJECT})
+
+    def test_a_full_page_that_does_not_say_whether_more_follow_is_not_the_last(self):
+        linear_world.PROJECTS += [{**linear_world.PROJECTS[0], "id": uid(7, n), "url": f"https://linear.app/acme/project/shop-{n:012x}"} for n in range(2, 62)]
+        real = self.ask.kit.answers["ListProjects"]
+        for own in (False, True):  # the count of all projects, and of the page alone
+            self.ask.kit.answers["ListProjects"] = lambda a: {**(got := real(a)), "totalCount": got["page"]["count"]} if own else real(a)
+            with self.subTest(own=own):
+                self.assertEqual(len(self.answer("{ projects(first: 100) { nodes { id } } }", {})["projects"]["nodes"]), 61)
 
     def test_what_is_not_there_is_said_as_the_ordinary_api_says_it(self):
         for kind, query in (("Project", DOCUMENTS % "id"), ("Project", "query($p: String!) { project(id: $p) { content } }"), ("Document", "query($p: String!) { document(id: $p) { content } }")):

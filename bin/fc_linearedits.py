@@ -32,11 +32,10 @@ def given(door, kind, id, text):
 
 def as_linear(kind, id, text):
     """A text about to be written, with the tags back that `given` made links of: a mention stays the one it was."""
-    for link, tag in _memory().pop(("links", kind, id.lower()), {}).items():
-        if link in text and tag is None:
-            raise fc_linearwait.TextChanged(f"The text names {link} in two ways, and Compose cannot tell which one to keep, so nothing was written. Change it in Linear.")
-        text = text.replace(link, tag or link)
-    return text
+    out, unclear = fc_lineartags.tagged(text, _memory().pop(("links", kind, id.lower()), {}))
+    if unclear:
+        raise fc_linearwait.TextChanged(f"The text names {unclear} in two ways, and Compose cannot tell which one to keep, so nothing was written. Change it in Linear.")
+    return out
 
 def forget_readings():
     """For a process that goes on for hours: what this thread read before is no longer what its next edits are made from."""
