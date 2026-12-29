@@ -9,7 +9,8 @@ a port the call names, from the machine's socket table (netstat), so it never wa
 the test that ran any other call, naming it. Compose has no end-to-end tests: the fake git answers only its version and fails the test
 that ran any other call, so a test mocks the function that asks git instead of building a repository.
 And no test ends a process: a signal sent from a test process, by the test or by the code it calls, is refused and fails the test (see _no_signal).
-Nor does a test process reach the network: a connection that leaves this machine is refused (see _no_network).
+Nor does a test process reach the network: a connection that leaves this machine is refused (see _no_network). One to Linear's server for
+agents fails the test even when the code under test catches the refusal.
 Nor does it open an application or a page on the user's screen: `open` is refused (see _no_open)."""
 import atexit, hashlib, json, os, pwd, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
@@ -44,6 +45,11 @@ def _no_network(event, args):
         host = args[0]
     elif event == "socket.connect" and isinstance(args[1], tuple):  # a Unix socket's address is a path
         host = args[1][0]
+    elif event == "urllib.Request" and args[0].startswith("https://mcp.linear.app/"):  # noted too, since the code asking may catch the refusal; before any proxy
+        host = "mcp.linear.app"
+        if data := os.environ.get("COMPOSE_TEST_GUARD"):  # a test may have cleared the environment
+            with open(Path(data) / "calls", "a") as f:
+                f.write(f"agents {args[0]}\n")
     else:
         return
     host = host.decode() if isinstance(host, bytes) else host
@@ -278,11 +284,13 @@ def guard_calls(tool=None, clear=False):
 
 
 def guarded(data):
-    """Fail the test if it ran the fake herdr or git."""
+    """Fail the test if it ran the fake herdr or git, or asked Linear's real server for agents, which only a workspace that is signed in may."""
     calls = Path(data) / "calls"
     lines = calls.read_text().splitlines() if calls.exists() else []
     if herdr := [l for l in lines if l.startswith("herdr ")]:
         raise AssertionError(f"this test ran the real herdr, which starts agents and tabs on the user's machine: {'; '.join(herdr)}")
+    if agents := [l for l in lines if l.startswith("agents ")]:
+        raise AssertionError(f"this test asked Linear's server for agents ({agents[0]}): set up its stand-in (tests/linear_agent_kit.py), or find why a pasted key leads there")
     if git := [l for l in lines if l.startswith("git ")]:
         raise AssertionError(f"this test ran git ({len(git)} calls, first: {git[0]}); compose has no end-to-end tests, so mock the function that asks git")
 

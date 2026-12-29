@@ -248,13 +248,6 @@ class FetchUpload(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.fetch(UP, [http_error(302, UP)] * 6)  # a loop ends
 
-    def test_a_refused_sign_in_is_renewed_and_sent_once_more(self):
-        with mock.patch.object(fc_linearapi, "_authorization", side_effect=lambda refused=None: "Bearer new" if refused else "Bearer old"):
-            opener, got = self.fetch(UP, [http_error(401), (b"PNG", "image/png")])
-            self.assertEqual([r.get_header("Authorization") for r in opener.requests], ["Bearer old", "Bearer new"])
-            with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
-                self.fetch(UP, [http_error(401)] * 2)
-
     def test_an_error_status_says_the_link_may_have_expired_without_the_url_query(self):
         with self.assertRaises(RuntimeError) as e:
             self.fetch(UP + "?signature=SECRET", [http_error(403)])

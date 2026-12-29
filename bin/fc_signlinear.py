@@ -1,16 +1,21 @@
-"""Linear by a browser sign-in: signing in and out, the Authorization value every Linear call sends, and the one place that sends a
-GraphQL request to Linear. compose registers itself with Linear's own server (MCP), once for each workspace."""
-import http.client, json, os, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
+"""Linear by a browser sign-in: signing in and out, the Authorization value a call to Linear's server for agents sends (fc_linearmcp), and the
+one place that sends a GraphQL request to Linear's ordinary API, with a pasted key. compose registers itself with Linear's own server (MCP), once for each workspace."""
+import json, os, re, sys, threading, time, urllib.parse, urllib.request
 import fc_auth, fc_core, fc_signin
 
 MCP = "https://mcp.linear.app/mcp"  # what the sign-in is for; its published metadata names every other address
 LINEAR_URL = "https://api.linear.app/graphql"
 RENEW_SECONDS = 60  # a token with less time left is renewed first
 TOKENS = {}  # every access token this process has read -> the workspace that holds it: what tells one from a pasted key in fc_config.LINEAR_KEY
+UNSAVED = {}  # workspace -> its finished sign-in while `connect` asks who it is: what `header` gives before anything is stored
+door = None  # fc_linearapi.door, which it puts here: how a question is asked with a sign-in
 
 
 class SignInNeeded(RuntimeError):
     """The browser sign-in has ended; the text is one sentence with the command that signs in again."""
+
+class TurnedAway(RuntimeError):
+    """Linear refused a request with a sign-in that had just been renewed. The sign-in is kept: it may be the request."""
 
 
 # ---------- what is held ----------
@@ -50,11 +55,6 @@ def post(authorization, query, variables, seconds=20):
                                  headers={"Content-Type": "application/json"})
     req.add_unredirected_header("Authorization", authorization)  # a redirect gets neither the credential nor the query
     return urllib.request.urlopen(req, timeout=seconds)
-
-def turned_away(status, out):
-    """Whether Linear did not take the credential, by the reply's HTTP status and its parsed body: nothing of the call ran then."""
-    errors = out.get("errors") if isinstance(out, dict) else None
-    return status == 401 or any(isinstance(e, dict) and (e.get("extensions") or {}).get("code") == "AUTHENTICATION_ERROR" for e in (errors if isinstance(errors, list) else ()))
 
 def _ready(auth, holder, refused, spare):
     """The Authorization value `holder` itself holds in `auth`, or None when the token was refused or has `spare` seconds or less left."""
@@ -100,7 +100,11 @@ def _waited_for(work):
 def header(path, holder, refused=None):
     """The whole Authorization value of the Linear connection that the workspace `holder` itself holds (fc_auth.held names the holder),
     never another workspace's in its place. A token is renewed first when it is about to end or is `refused`, the value Linear just turned
-    away. SignInNeeded when `holder` holds none, or its sign-in has ended; an OSError with one sentence when it could not be renewed now."""
+    away. One of UNSAVED is given as it is, and SignInNeeded when Linear refused it. SignInNeeded too when `holder` holds none, or its sign-in has ended; an OSError with one sentence when it could not be renewed now."""
+    if record := UNSAVED.get(holder):
+        if refused:
+            raise SignInNeeded(_again(holder))
+        return "Bearer " + record["access"]
     auth = fc_auth.read_auth(path)
     if value := _ready(auth, holder, refused, RENEW_SECONDS):
         return value
@@ -172,28 +176,26 @@ def _register(meta, redirect_uri):
         raise _trouble(status, fc_signin.error_word(out.get("error")))
     return out["client_id"]
 
-def _person(authorization):
-    """(name, Linear workspace) of who signed in, as Linear's ordinary API answers it. NotConnected when it does not take the sign-in."""
+def _person(path, workspace, record):
+    """(name, Linear workspace, the names of the teams it can see or None) of who signed in, asked with `record` before it is stored. A person can
+    limit a sign-in to some teams, and Linear does not say so. NotConnected when Linear does not say who it is; None when only the teams could not be asked."""
+    UNSAVED[workspace] = record
     try:
+        viewer = door(path, workspace, "{ viewer { id name organization { name } } }", {})["viewer"]
+        who = fc_signin.plain(viewer["name"]), fc_signin.plain(viewer["organization"]["name"])
         try:
-            r = post(authorization, "{ viewer { id name organization { name } } }", {})
-        except urllib.error.HTTPError as e:
-            r = e
-        with r:
-            status, text = r.code, r.read(fc_signin.BODY_LIMIT)
-    except (OSError, ValueError, http.client.HTTPException):
-        raise _trouble(None) from None
-    try:
-        out = json.loads(text)
-    except (ValueError, RecursionError):
-        out = None
-    if turned_away(status, out):
-        raise fc_signin.NotConnected("Linear signed you in, but Compose cannot use that sign-in yet, so nothing was changed. A key you already use keeps working.")
-    try:
-        viewer = out["data"]["viewer"]
-        return fc_signin.plain(viewer["name"]), fc_signin.plain(viewer["organization"]["name"])
+            teams = [fc_signin.plain(t["name"]) for t in door(path, workspace, "{ teams(first: 1000) { nodes { name } } }", {}, 20)["teams"]["nodes"]]
+        except (RuntimeError, OSError, KeyError, TypeError):
+            teams = None
+        return (*who, teams)
+    except SignInNeeded:
+        raise fc_signin.NotConnected("Linear signed you in and then did not accept that sign-in, so nothing was changed. Try again, or use a key.") from None
     except (KeyError, TypeError):
-        raise _trouble(status) from None
+        raise _trouble(200) from None
+    except RuntimeError as e:  # one sentence of the door's
+        raise fc_signin.NotConnected(f"{str(e).rstrip('.')}. Nothing was changed.") from None
+    finally:
+        del UNSAVED[workspace]
 
 def sign_in(workspace, keep, registered=dict):
     """What `keep(record)` returns, called with the finished sign-in, which nothing has stored yet; when it raises, the sign-in is revoked.
@@ -232,7 +234,7 @@ def sign_in(workspace, keep, registered=dict):
     return fc_signin.sign_in("Linear", address, finish)
 
 def connect(path, workspace):
-    """Sign `workspace` in to Linear in the browser, store it in the auth.json at `path`, and print one line. fc_signin.NotConnected when it did not work."""
+    """Sign `workspace` in to Linear in the browser, store it in the auth.json at `path`, and print who that is and the teams it can see. fc_signin.NotConnected when it did not work."""
     def registered():
         kept = fc_auth.read_auth(path).get("oauth", {}).get(workspace, {}).get("linear") or {}
         if not kept.get("access"):  # Linear may have forgotten a registration no sign-in uses: it is tried once more, and kept only with a finished sign-in
@@ -243,14 +245,18 @@ def connect(path, workspace):
         return kept
 
     def store(record):
-        who = _person("Bearer " + record["access"])
+        who = _person(path, workspace, record)
         with fc_auth.change(path) as auth:
             auth.get("workspaces", {}).get(workspace, {}).pop("linear", None)
             auth.setdefault("oauth", {}).setdefault(workspace, {})["linear"] = record
         return who
 
-    name, org = sign_in(workspace, store, registered)
+    name, org, teams = sign_in(workspace, store, registered)
     print(f"Connected Linear workspace {org} as {name}")
+    if teams is None:
+        print("Compose could not ask Linear which teams it can see.")
+    else:
+        print("Teams it can see: " + (", ".join(teams[:5]) or "none") + (f" and {len(teams) - 5} more" if len(teams) > 5 else ""))
 
 def revoke(record):
     """Tell Linear that a sign-in deleted here has ended, as far as it answers: the refresh token first, 5 seconds each."""

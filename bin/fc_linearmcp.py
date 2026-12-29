@@ -141,7 +141,7 @@ def _unanswered(why, write):
 
 def _unsent(why):
     """A write that certainly did not run: no OSError, which means that it may have."""
-    return RuntimeError(f"{str(why).rstrip('.')}. Nothing was sent to Linear.")
+    return RuntimeError(f"{str(why).rstrip('.')}. Nothing was changed in Linear.")
 
 LATE = "no answer came in time"
 
@@ -197,7 +197,10 @@ def _post(authorization, message, headers, gate, silence):
     raise got
 
 def _turn(until):
-    fc_pace.take(PACE, lambda s, now: (0, SPACING), until, "Linear")
+    try:
+        fc_pace.take(PACE, lambda s, now: (0, SPACING), until, "Linear")
+    except RuntimeError as e:  # the wait is longer than the call may take: its text says how long
+        raise fc_linearwait.LinearBusy(str(e)) from None
 
 def _pause(headers, limited):
     """Seconds to wait after a 429: Retry-After when it is a number from 0 to MAX_WAIT, else the doubling pause."""
@@ -213,6 +216,7 @@ def _try(path, holder, method, params, tool, write, until, limited, gates):
     params, headers = newest(method, params, tool)
     refused, again = None, write
     while True:
+        _turn(until)  # first, so the sign-in is read after the wait: another command may have renewed it meanwhile
         try:
             authorization = fc_signlinear.header(path, holder, refused)
         except OSError as e:
@@ -221,7 +225,6 @@ def _try(path, holder, method, params, tool, write, until, limited, gates):
             raise _unsent(e) from None
         if not authorization.startswith("Bearer "):
             raise RuntimeError(f"Workspace {holder} uses a pasted Linear key now, so run the command again.")
-        _turn(until)
         gates.append(_Gate(until))
         try:
             status, came, answer = _post(authorization, {"jsonrpc": "2.0", "id": next(_ids), "method": method, "params": params}, headers, gates[-1], float("inf") if write else READ_SECONDS)
@@ -239,7 +242,7 @@ def _try(path, holder, method, params, tool, write, until, limited, gates):
         if status != 401:
             break
         if refused:
-            raise RuntimeError("Linear refused this request with a sign-in that was just renewed, so the person signed in may not have access to this.")
+            raise fc_signlinear.TurnedAway("Linear refused this request with a sign-in that was just renewed, so the person signed in may not have access to this.")
         refused = authorization
     if status in (403, 429) and (came.get("cf-mitigated") == "challenge" or came.get("x-vercel-mitigated") in ("challenge", "deny")):
         raise RuntimeError("Linear's protection against bots stopped this request, so this network is blocked for now. Signing in again does not help: try another network, or later.")

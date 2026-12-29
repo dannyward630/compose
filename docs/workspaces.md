@@ -169,7 +169,7 @@ A Linear error never stops a run.
 
 ### Signing in to Linear instead of a key
 
-`compose workspace connect <name> --linear` opens Linear's page in the browser, waits up to ten minutes for your answer, and prints the Linear workspace and the person it connected.
+`compose workspace connect <name> --linear` opens Linear's page in the browser, waits up to ten minutes for your answer, and prints the Linear workspace, the person it connected and the teams it can see, five at most by name.
 Allow both reading and writing: with reading only, nothing is saved.
 Changes compose makes in Linear then appear as that person.
 compose registers itself with Linear, so there is no application to set up.
@@ -178,6 +178,7 @@ Update every compose on the Mac before you connect the first time: an older one 
 - A workspace has a key or a sign-in, never both: each replaces the other, once the new one is saved.
 - compose renews the sign-in by itself, and a command that began with a sign-in uses a renewed or a new one at its next call.
 - A command that began with a key keeps that key to its end; a sign-in made meanwhile counts from the next command.
+- A command that began with a sign-in stops at its next call when a key was stored in its place meanwhile, and says to run it again.
 - When the sign-in ends while a command runs, because it was withdrawn in Linear for example, each Linear step of that command fails and says to sign in again.
   Once you have, the command's next step uses the new sign-in.
 - A command that starts after the sign-in has ended works as it does without a key, and says to sign in again; only the connector stays held back.
