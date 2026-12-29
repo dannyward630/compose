@@ -152,6 +152,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             kit.calls.append((method, self.headers, sent))
             status, out, headers = kit.mcp(method, self.headers, sent)
         kind = "application/json"
+        if status is None:
+            return  # hangs up without an answer
         if method in kit.raw:
             out, kind = kit.raw[method], "text/event-stream" if kit.stream else kind
         elif out is None:
@@ -163,7 +165,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.reply(status, out, headers, kit.slow, kind)
 
     def do_POST(self):
-        raw, kit = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode(), self.kit
+        size, kit = int(self.headers.get("Content-Length") or 0), self.kit
+        raw = self.rfile.read(size).decode()
+        if len(raw.encode()) < size:
+            return  # the caller went away before it sent the body: nothing to run
         sent = json.loads(raw) if self.headers.get_content_type() == "application/json" else dict(urllib.parse.parse_qsl(raw))
         name = self.path.strip("/")
         if name == "mcp":

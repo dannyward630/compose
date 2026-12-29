@@ -1,7 +1,9 @@
-"""Speaking to one server for agents (MCP, over HTTP) in the form of 2025-11-25: a handshake, then one POST for each request. Nothing of a
-request or a reply is logged or put in an error, beyond an HTTP status and a JSON-RPC code."""
-import json, re, threading, time, urllib.error, urllib.request
-import fc_signin
+"""Speaking to Linear's server for agents (MCP, over HTTP). `call` and `tools` are the transport of a workspace that is signed in, in the
+NEWEST form: one POST for each request, paced, renewed and repeated. `Server` is for the scripts (scripts/linear_*.py) alone: one token, no
+repeats, the form of 2025-11-25 too, and nothing of a reply in an error beyond an HTTP status and a JSON-RPC code. No module on the way of a
+pasted key imports this one."""
+import http.client, itertools, json, re, sys, threading, time, urllib.error, urllib.request
+import fc_core, fc_linearwait, fc_pace, fc_signin, fc_signlinear
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")  # the first is asked for, each is one compose can go on with
 NEWEST = "2026-07-28"  # the form without a handshake, in which a tool is called
@@ -44,30 +46,32 @@ def newest(method, params, name=None):
     return {**params, "_meta": {"io.modelcontextprotocol/" + k: v for k, v in meta.items()}}, \
         {"MCP-Protocol-Version": NEWEST, "Mcp-Method": method, **({"Mcp-Name": name} if name else {})}
 
+def _texts(result):
+    blocks = result.get("content") if isinstance(result.get("content"), list) else []
+    return [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+
 def data(result):
     """The object a tool's result holds: its structuredContent, else its first text when that is one. Trouble when the tool failed, or gave none."""
     if result.get("isError"):
         raise Trouble("ran the tool, and it failed", "the tool failed")
     if isinstance(result.get("structuredContent"), dict):
         return result["structuredContent"]
-    blocks = result.get("content") if isinstance(result.get("content"), list) else []
-    text = next((b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)), "")
     try:
-        out = json.loads(text)
+        out = json.loads(next(iter(_texts(result)), ""))
     except (ValueError, RecursionError):
         out = None
     if not isinstance(out, dict):
         raise Trouble("gave a tool's answer without data", "no object")
     return out
 
-def _streamed(reply, id, came):
+def _streamed(reply, id, came, limit):
     """The answer to the request `id` in an event stream, read no further than that; None when the stream ended without it."""
     # shortcut: lines end with \n or \r\n; a stream with the lone \r the standard also allows reads as lost, split on it when a server sends one
     data, size = [], 0
     while True:
-        line = reply.readline(LIMIT - size + 1)
+        line = reply.readline(limit - size + 1)
         came["bytes"] = size = size + len(line)
-        if size > LIMIT:
+        if size > limit:
             raise _long()
         text = (line[3:] if size == len(line) and line.startswith(b"\xef\xbb\xbf") else line).rstrip(b"\r\n")
         if text.startswith(b"data:"):
@@ -121,7 +125,7 @@ class Server:
                     elif id is None:
                         answer = None
                     elif r.headers.get_content_type() == "text/event-stream":
-                        answer = _streamed(r, id, came)
+                        answer = _streamed(r, id, came, LIMIT)
                     else:
                         text = r.read(LIMIT + 1)
                         came["bytes"] = len(text)
@@ -213,3 +217,160 @@ class Server:
             except Trouble:
                 pass
         self.agreed = {}
+
+
+# ---------- the door of a workspace that is signed in ----------
+PACE, SPACING = "linear-agent", 0.25  # its name in fc_pace, and the seconds between two requests from this Mac; its headers name no budget
+READ_SECONDS = 20  # a read that is silent for so long is asked again; a write gets all the time left, so a slow one is not called lost
+LIST_SECONDS = 30  # for every page of the list of tools
+_ids = itertools.count(1)
+
+
+class Refused(RuntimeError):
+    """Linear did not do what `tool` was called for; `text` is what it said, 300 characters at most."""
+    def __init__(self, tool, text):
+        super().__init__(text or "Linear refused this and gave no reason")
+        self.tool, self.text = tool, text
+
+class Changed(RuntimeError):
+    """Linear no longer has `tool`, or no longer takes an argument compose gives it."""
+    def __init__(self, tool):
+        super().__init__("Linear changed how its tools work, and this compose is older than that change. Update compose, or use a key meanwhile.")
+        self.tool = tool
+
+class _NotSent(ConnectionError):
+    """The connection never opened, or opened too late: Linear got nothing it could run."""
+
+
+def _words(text):
+    """What a server said, as it may be shown: one line without a token, 300 characters at most."""
+    text = text if isinstance(text, str) else ""
+    return " ".join("".join(c if c.isprintable() else " " for c in fc_core.scrub(text)).split())[:300]
+
+def _of_a_change(text):
+    """Whether Linear refused a call for a tool or an argument it does not know. To confirm with the real server: its words are a guess."""
+    return bool(re.search(r"\b(unknown|unrecogni[sz]ed|unexpected|additional) (tool|input|parameter|argument|key|field|propert)|unrecognized_keys|\btool\b.{0,80}\bnot found", text, re.I))
+
+def _refused(tool, text):
+    return Changed(tool) if _of_a_change(text) else Refused(tool, _words(text))
+
+def _asks_a_person():
+    return RuntimeError("Linear wants an answer from a person before it does this, so do this step in Linear.")
+
+def _unanswered(why, write):
+    """No answer, as fc_linearwait.answered repeats a read for it. A write's caller gets it, an OSError, as the ordinary API's gives one: it may have run."""
+    return ConnectionError(f"Linear's answer to a write was lost ({why}). It may still have gone through, so read the issue before repeating it" if write else str(why))
+
+def _post(authorization, message, headers, until, seconds):
+    """(status, reply headers, answer) of one POST, the answer None when none came whole. ConnectionError when not even a status did,
+    _NotSent when nothing left. Its body is asked for once the connection is open, and is not given after `until`: the caller is gone by then."""
+    sent = []
+    def body():
+        if time.monotonic() >= until:
+            raise TimeoutError("out of time")
+        sent.append(True)
+        yield data
+    data = json.dumps(message).encode()
+    req = urllib.request.Request(fc_signlinear.MCP, data=body(), method="POST", headers={
+        "Content-Type": "application/json", "Content-Length": str(len(data)), "Accept": "application/json, text/event-stream", "User-Agent": "compose", **headers})
+    req.add_unredirected_header("Authorization", authorization)
+    try:
+        try:
+            r = urllib.request.build_opener(fc_signin._NoRedirect).open(req, timeout=max(0.001, min(seconds, until - time.monotonic())))
+        except urllib.error.HTTPError as e:
+            r = e
+        with r:
+            answer, kind = None, r.headers.get_content_type()
+            try:
+                if kind == "text/event-stream":
+                    answer = _streamed(r, message["id"], {}, sys.maxsize - 1)  # the time is the only limit
+                elif kind == "application/json":
+                    answer = _message(r.read(), message["id"])
+            except (OSError, ValueError, RecursionError, http.client.HTTPException):
+                pass
+            return r.code, r.headers, answer
+    except (OSError, http.client.HTTPException) as e:
+        raise (ConnectionError if sent else _NotSent)(_words(str(getattr(e, "reason", None) or e)) or type(e).__name__) from None
+    except ValueError:  # http.client quotes a header it refuses
+        raise RuntimeError("The Linear sign-in could not be sent, so sign in again.") from None
+
+def _try(path, holder, method, params, tool, write, until, limited):
+    """The result of one request. It is sent once more when Linear cannot have run it: after a refused token, with the renewed one, and
+    a write whose connection never opened (a read has fc_linearwait's repeats for that)."""
+    params, headers = newest(method, params, tool)
+    refused, again = None, write
+    while True:
+        authorization = fc_signlinear.header(path, holder, refused)
+        if not authorization.startswith("Bearer "):
+            raise RuntimeError(f"Workspace {holder} uses a pasted Linear key now, so run the command again.")
+        try:
+            status, came, answer = _post(authorization, {"jsonrpc": "2.0", "id": next(_ids), "method": method, "params": params}, headers, until, float("inf") if write else READ_SECONDS)
+        except _NotSent as e:
+            if again:
+                again = False
+                continue
+            if not write:
+                raise
+            raise RuntimeError(f"Linear could not be reached ({e}), so nothing was sent to it. Try again in a minute.") from None
+        except ConnectionError as e:
+            raise _unanswered(e, write) from None
+        if status != 401:
+            break
+        if refused:
+            raise RuntimeError("Linear refused this request with a sign-in that was just renewed, so the person signed in may not have access to this.")
+        refused = authorization
+    if status in (403, 429) and (came.get("cf-mitigated") == "challenge" or came.get("x-vercel-mitigated") in ("challenge", "deny")):
+        raise RuntimeError("Linear's protection against bots stopped this request, so this network is blocked for now. Signing in again does not help: try another network, or later.")
+    if status == 429:
+        raise fc_linearwait.LinearRateLimited("Linear rate limit (HTTP 429)", fc_linearwait.rate_limit_wait(came, limited))
+    if status == 403 and re.search(r'\berror="?insufficient_scope\b', " ".join(came.get_all("WWW-Authenticate") or ())):
+        raise RuntimeError(f"The Linear sign-in of workspace {holder} lacks a right this needs, so sign in again and allow all it asks for: compose workspace connect {holder} --linear")
+    if status >= 500:
+        raise _unanswered(f"HTTP {status}", write)
+    error = (answer or {}).get("error")
+    if isinstance(error, dict):
+        raise _asks_a_person() if error.get("code") == -32021 else _refused(tool, str(error.get("message") or ""))
+    if status >= 300 or answer and "error" in answer:
+        raise RuntimeError(f"Linear refused this request (HTTP status {status})" + (": the person signed in may not have access to this." if status == 403 else "."))
+    if not answer:
+        raise _unanswered("no whole answer came", write)
+    return answer["result"]
+
+def _asked(path, holder, method, params, tool, write, deadline, limit=fc_linearwait.CALL_SECONDS):
+    """_try() in the turns, waits and repeats every call to Linear has."""
+    return fc_linearwait.answered(lambda limited: _try(path, holder, method, params, tool, write, deadline, limited), write, deadline, PACE, lambda s, now: (0, SPACING), limit)
+
+def call(path, holder, tool, arguments, write, deadline):
+    """The object `tool` of Linear's server for agents answered, asked with the sign-in the workspace `holder` holds in the auth.json at
+    `path`. `write` says that it changes something, and nothing is sent after `deadline` (time.monotonic()). It raises:
+    fc_signlinear.SignInNeeded; fc_linearwait's LinearBusy, and LinearNoAnswer for a read; an OSError for a write that may have gone through;
+    Refused and Changed; a RuntimeError with one sentence for the rest, a limit of time among them."""
+    result = _asked(path, holder, "tools/call", {"name": tool, "arguments": arguments}, tool, write, deadline)
+    if isinstance(result, dict):
+        if result.get("resultType") == "input_required":
+            raise _asks_a_person()
+        failed = result.get("isError")
+        try:
+            out = data({**result, "isError": False})
+        except Trouble:
+            out = None
+        if failed:
+            message = (out or {}).get("message")
+            raise _refused(tool, message if isinstance(message, str) else " ".join(_texts(result)))
+        if out is not None:
+            return out
+    raise _unanswered("it holds nothing Compose can read", True) if write else RuntimeError("Linear gave an answer Compose cannot use.")
+
+
+class _Listed(Server):
+    """Server's reading of the pages, over requests that go through `ask`."""
+    def __init__(self, ask):
+        self.ask = ask
+
+    def request(self, method, params=None, headers=None):
+        return self.ask(method, params or {})
+
+def tools(path, holder):
+    """Every tool the server lists for `holder`'s sign-in, as it gave them, from every page. It raises what `call` does for a read, and Trouble for a list that is none."""
+    deadline = time.monotonic() + LIST_SECONDS
+    return _Listed(lambda method, params: _asked(path, holder, method, params, None, False, deadline, LIST_SECONDS)).tools()

@@ -1,13 +1,13 @@
 import hermetic  # first: no test sees the real home
-import os, sys, unittest
+import io, json, os, subprocess, sys, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_linearmcp, fc_signin
-import oauth_kit
+import fc_auth, fc_linearmcp, fc_linearwait, fc_pace, fc_signin, fc_signlinear
+import linear_agent_kit, oauth_kit
 
 
 class Server(unittest.TestCase):
@@ -109,6 +109,155 @@ class Server(unittest.TestCase):
         for url in ("http://mcp.example/mcp", self.kit.url + "0/mcp"):
             with self.assertRaises(ValueError):
                 fc_linearmcp.Server(url, "Bearer x")
+
+
+READ, WRITE = ("ListTeams", {"limit": 5}, False), ("PostComment", {"body": "b", "target": {"type": "Issue", "id": "ENG-1"}}, True)
+LOST = ("cut", "hang up", 503)
+
+
+class Door(unittest.TestCase):
+    """call() and tools() against the stand-in, which takes only what the real list's schemas take."""
+    def setUp(self):
+        self.kit, self.path = linear_agent_kit.use(self, fc_auth, fc_signin, fc_signlinear)
+        self.kit.answers = {"ListTeams": {"teams": []}, "PostComment": {"id": "c1"}}
+        self.stored = fc_auth.read_auth(self.path)
+        self.said = io.StringIO()
+        for p in (mock.patch.object(fc_linearwait, "TRANSIENT_WAITS", (0, 0, 0.01)), mock.patch.object(sys, "stderr", self.said)):
+            p.start(); self.addCleanup(p.stop)
+
+    def call(self, what=READ, seconds=20):
+        """What the call gives, or the error it raises, whose text holds no token. The stand-in's records start anew."""
+        self.kit.calls, self.kit.ran = [], []
+        try:
+            return fc_linearmcp.call(self.path, "acme", *what, time.monotonic() + seconds)
+        except Exception as e:  # noqa: BLE001  the test looks at it
+            for secret in [a.split()[-1] for a in self.kit.live] + [self.stored["oauth"]["acme"]["linear"]["access"]]:
+                self.assertNotIn(secret, str(e) + self.said.getvalue())
+            return e
+
+    def test_an_answer_is_one_request_and_a_refusal_or_a_change_is_told_apart(self):
+        token = self.stored["oauth"]["acme"]["linear"]["access"]
+        for answer, tool, arguments, gives, text in (
+                ({"teams": [1]}, "ListTeams", {}, dict, None), ({"content": [{"type": "text", "text": '{"a": 1}'}]}, "ListTeams", {}, dict, None),
+                (f"No\n such {token} team" + "x" * 400, "ListTeams", {}, fc_linearmcp.Refused, "No such <redacted> teamx"), ('{"message": "Too long"}', "ListTeams", {}, fc_linearmcp.Refused, "Too long"),
+                ({}, "ListTeams", {"team": 1}, fc_linearmcp.Changed, "Update compose"), ({}, "ListTeams", {"limit": "5"}, fc_linearmcp.Refused, "expected integer"),
+                ({}, "GoneTool", {}, fc_linearmcp.Changed, "Update compose"), ({"content": []}, "ListTeams", {}, RuntimeError, "cannot use")):
+            with self.subTest(tool=tool, arguments=arguments, text=text):
+                self.kit.answers["ListTeams"] = answer
+                got = self.call((tool, arguments, False))
+                self.assertIs(type(got), gives)
+                self.assertEqual([m for m, _, _ in self.kit.calls], ["tools/call"])
+                if text:
+                    self.assertIn(text, str(got))
+                    self.assertLessEqual(len(str(got)), 300)
+        self.kit.answers["PostComment"] = {"content": []}  # it ran, and its answer says nothing
+        self.assertRegex(str(self.call(WRITE)), "may still have gone through")
+
+    def test_a_refused_token_is_renewed_once_and_a_write_sent_once_more(self):
+        self.kit.faults = [401]
+        self.assertEqual(self.call(WRITE), {"id": "c1"})
+        self.assertEqual((len(self.kit.calls), len(self.kit.ran), self.kit.count("refresh")), (2, 1, 1))
+        self.assertEqual(len({h["Authorization"] for _, h, _ in self.kit.calls}), 2)
+        self.kit.always = 401
+        got = self.call(WRITE)
+        self.assertRegex(str(got), "just renewed")
+        self.assertEqual((type(got), len(self.kit.calls), self.kit.count("refresh")), (RuntimeError, 2, 2))
+        self.assertTrue(fc_auth.read_auth(self.path)["oauth"]["acme"]["linear"]["access"])  # the sign-in is kept
+        self.kit.refresh_answer = (400, {"error": "invalid_grant"})
+        self.assertIsInstance(self.call(), fc_signlinear.SignInNeeded)
+        self.assertEqual(len(self.kit.calls), 1)
+
+    def test_a_key_pasted_since_is_never_sent_here(self):
+        fc_auth.set_key(self.path, "acme", "linear", "lin_pasted")
+        self.assertIn("pasted Linear key", str(self.call()))
+        self.assertEqual(self.kit.calls, [])
+
+    def test_a_rate_limit_holds_every_process_under_a_name_of_its_own_and_the_call_runs_again(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("COMPOSE_NO_PACE")
+            self.kit.faults = [(429, {"Retry-After": "1"})]
+            start = time.monotonic()
+            self.assertEqual(self.call(WRITE), {"id": "c1"})
+            self.assertGreaterEqual(time.monotonic() - start, 1)
+            self.assertEqual((len(self.kit.calls), len(self.kit.ran)), (2, 1))
+            self.kit.faults = [(429, {"Retry-After": "250"})]
+            self.assertIsInstance(self.call(), fc_linearwait.LinearBusy)
+            self.assertGreater(fc_pace.claim("linear-agent", lambda s, now: (0, 0), 0), 240)
+            self.assertEqual(fc_pace.claim("linear", lambda s, now: (0, 0), 0), 0)  # the key's calls go on
+
+    def test_a_read_without_an_answer_is_asked_again_and_a_write_never(self):
+        for fault in LOST:
+            with self.subTest(fault):
+                self.kit.faults = [fault]
+                self.assertEqual((self.call(), len(self.kit.calls)), ({"teams": []}, 2))
+                self.kit.faults = [fault]
+                got = self.call(WRITE)
+                self.assertIsInstance(got, OSError)  # what tells a caller that it may have landed (fc_linear_cmd's create)
+                self.assertRegex(str(got), "may still have gone through")
+                self.assertEqual((len(self.kit.calls), len(self.kit.ran)), (1, 1))
+        self.kit.always = 503
+        got = self.call()
+        self.assertEqual((type(got), str(got), len(self.kit.calls)), (fc_linearwait.LinearNoAnswer, "Linear did not answer a read (HTTP 503) after 4 tries", 4))
+
+    def test_a_write_whose_connection_never_opened_is_tried_once_more(self):
+        with mock.patch.object(fc_linearmcp, "_post", side_effect=[fc_linearmcp._NotSent("refused"), (200, {}, {"result": {"structuredContent": {"id": "c1"}}})]) as post:
+            self.assertEqual((self.call(WRITE), post.call_count), ({"id": "c1"}, 2))
+        self.kit.close()
+        with mock.patch.object(fc_linearmcp, "_post", wraps=fc_linearmcp._post) as post:
+            got = self.call(WRITE)
+            self.assertRegex(str(got), "nothing was sent")
+            self.assertEqual((type(got), post.call_count), (RuntimeError, 2))
+
+    def test_nothing_is_sent_or_repeated_once_the_caller_was_told_it_failed(self):
+        renewed, header = threading.Event(), fc_signlinear.header
+        def late(*a):
+            time.sleep(0.4)
+            try:
+                return header(*a)
+            finally:
+                renewed.set()
+        with mock.patch.object(fc_signlinear, "header", late):
+            self.assertRegex(str(self.call(WRITE, 0.2)), "no answer within")
+            renewed.wait(5); time.sleep(0.2)
+        self.assertEqual(self.kit.calls, [])
+        for what in (READ, WRITE):
+            self.kit.slow = 0.1  # each byte in time, the whole not
+            self.assertRegex(str(self.call(what, 0.3)), "Linear gave no answer|may still have gone through|did not answer a read")
+            time.sleep(1)
+            self.assertEqual(len(self.kit.ran), 1)
+
+    def test_what_a_person_must_do_is_one_sentence_and_nothing_is_repeated(self):
+        scope = {"WWW-Authenticate": 'Bearer error="insufficient_scope", scope="admin"'}
+        for fault, text in (((403, {"cf-mitigated": "challenge"}), "network"), ((429, {"x-vercel-mitigated": "deny"}), "network"), ((403, scope), "compose workspace connect acme --linear"),
+                            (403, "may not have access"), ((302, {"Location": "/elsewhere"}), "HTTP status 302")):
+            with self.subTest(fault):
+                self.kit.faults = [fault]
+                got = self.call(WRITE)
+                self.assertIs(type(got), RuntimeError)
+                self.assertIn(text, str(got))
+                self.assertEqual((len(self.kit.calls), self.kit.count("refresh")), (1, 0))
+        self.kit.answers["PostComment"] = {"resultType": "input_required"}
+        self.assertIn("answer from a person", str(self.call(WRITE)))
+        self.assertEqual((len(self.kit.calls), fc_auth.read_auth(self.path)), (1, self.stored))
+
+    def test_the_list_has_every_page_and_a_lost_one_is_asked_again(self):
+        self.kit.faults = [None, 503]
+        self.assertEqual(fc_linearmcp.tools(self.path, "acme"), self.kit.tools[0] + self.kit.tools[1])
+        self.assertEqual([m for m, _, _ in self.kit.calls], ["tools/list"] * 3)
+
+    def test_processes_at_once_take_turns_and_renew_once(self):
+        """Their sign-in is refused at first: one renews it, and each write runs once."""
+        self.kit.live.clear()
+        code = ("import json, sys, time; sys.path.insert(0, sys.argv[1]); import fc_linearmcp, fc_signin, fc_signlinear; from pathlib import Path\n"
+                "fc_signin.LOCAL = sys.argv[2]; fc_signlinear.MCP = sys.argv[2] + '/mcp'; tool, arguments, write = json.loads(sys.argv[4])\n"
+                "print(fc_linearmcp.call(Path(sys.argv[3]), 'acme', tool, {**arguments, 'body': sys.argv[5]}, write, time.monotonic() + 60))")
+        env = {k: v for k, v in os.environ.items() if k != "COMPOSE_NO_PACE"}
+        start = time.monotonic()
+        all_ = [subprocess.Popen([sys.executable, "-c", code, str(Path(fc_linearmcp.__file__).parent), self.kit.url, str(self.path), json.dumps(WRITE), str(n)],
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for n in range(4)]
+        self.assertEqual([p.communicate(timeout=60)[0] for p in all_], ["{'id': 'c1'}\n"] * 4)
+        self.assertGreaterEqual(time.monotonic() - start, 3 * fc_linearmcp.SPACING)
+        self.assertEqual((sorted(a["body"] for _, a in self.kit.ran), self.kit.count("refresh")), (["0", "1", "2", "3"], 1))
 
 
 if __name__ == "__main__":
