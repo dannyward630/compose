@@ -146,7 +146,39 @@ def _tickets(a):
     rows = [_ticket_row(i, a["selectByType"]["Issue"]) for e in a["entities"] if (i := _by(ISSUES, e["id"]))]
     return {"entities": rows} if rows else "Entity not found"
 
-TOOLS["RetrieveEntities"] = _tickets
+def _labels_listed(a):
+    rows = [{"id": l["id"], "groupType": l["groupType"], "parent": l["parent"] and {"id": l["parent"]}} for l in LABELS]
+    return {"labels": rows[a["skip"]:a["skip"] + a["limit"]], "page": {"hasMore": a["skip"] + a["limit"] < len(rows)}}
+
+NAMES = {"title": "title", "priority": "priority", "state": "stateId", "assignee": "assigneeId", "milestone": "projectMilestoneId", "parent": "parentId", "project": "projectId"}
+FIELD = {**{name + "Id": name for name in ("state", "assignee", "projectMilestone", "parent", "project", "team")}, "labelIds": "labels"}
+
+def _as_key(sent):
+    """What a tool was sent, under the names of the ordinary API."""
+    return {NAMES[k]: v["id"] if isinstance(v, dict) else v for k, v in sent.items() if k in NAMES}
+
+def _put_fields(ticket, given):
+    for name, value in given.items():
+        if name in ("addedLabelIds", "removedLabelIds"):
+            ticket["labels"] = [l for l in ticket["labels"] if l not in value] + (value if name == "addedLabelIds" else [])
+        else:
+            ticket[FIELD.get(name, name)] = value
+
+def _update_ticket(a):
+    ticket = _by(ISSUES, a["issue"]["id"])
+    _put_fields(ticket, _as_key(a))
+    for step in a.get("labels", ()):
+        _put_fields(ticket, {"addedLabelIds" if step["type"] == "add" else "removedLabelIds": step["ids"]})
+    if "description" in a:
+        ticket["description"] = a["description"][0]["value"]
+    return {"issue": {"id": ticket["id"], "identifier": ticket["identifier"]}}
+
+def _update_by_key(a):
+    _put_fields(_by(ISSUES, a["id"]), a["input"])
+    return {"success": True}
+
+TOOLS.update({"RetrieveEntities": _tickets, "ListIssueLabels": _labels_listed, "UpdateIssue": _update_ticket})
+CHANGES["issueUpdate"] = _update_by_key
 
 
 # ---------- group: comments, projects, milestones, documents ----------

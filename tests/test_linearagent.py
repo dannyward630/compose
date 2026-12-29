@@ -44,6 +44,59 @@ class Doors(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "changed meanwhile, so nothing was written"):
             check()
 
+    def update(self, id, **given):
+        return self.ask("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": id, "in": given})
+
+    def sent(self, tool="UpdateIssue"):
+        return [a for name, a in self.ask.kit.ran if name == tool]
+
+    def test_a_ticket_takes_each_field_and_null_clears_one(self):
+        self.update(uid(9, 1), title="Paying", priority=1, stateId=uid(3, 4), assigneeId=uid(1, 2), projectMilestoneId=None, parentId=uid(9, 6), projectId=uid(7, 1))
+        self.assertEqual([name for name, _ in self.ask.kit.ran], ["UpdateIssue"])  # one call when the ticket comes by its UUID
+        self.update("ENG-3", assigneeId=None, parentId=None, projectId=None)
+        self.assertEqual(self.sent()[1], {"issue": {"id": uid(9, 3)}, "assignee": None, "parent": None, "project": None})
+
+    def test_what_a_ticket_does_not_take_is_refused_before_anything_is_sent(self):
+        for given in ({"title": "x", "estimate": 3}, {"stateId": None}, {"labelIds": [], "addedLabelIds": []}, {"removedLabelIds": None}):
+            with self.subTest(given), self.assertRaises(fc_lineargql.Unknown):
+                self.update(uid(9, 1), **given)
+        with self.assertRaises(fc_lineargql.Unknown):
+            self.ask("mutation($id: String!) { issueUpdate(id: $id, input: {title: x}) { issue { url } } }", {"id": uid(9, 1)})
+        self.assertEqual(self.ask.kit.ran, [])
+
+    def test_a_text_goes_out_whole_and_not_over_one_that_changed(self):
+        self.gave(2)
+        self.update("ENG-2", description="New\n")
+        self.assertEqual(self.sent()[0]["description"], [{"type": "replace", "value": "New\n"}])
+        self.gave(2, "as it was")
+        with self.assertRaisesRegex(RuntimeError, "The ticket changed meanwhile, so nothing was written. Read it again and repeat the edit."):
+            self.update("ENG-2", description="Newer")
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_a_whole_list_of_labels_spares_one_compose_never_saw(self):
+        ready, story, other = uid(4, 5), uid(4, 3), uid(4, 9)
+        self.gave(2)
+        self.update(uid(9, 2), labelIds=[story])
+        self.assertEqual(self.sent()[0]["labels"], [{"type": "remove", "ids": [ready]}])
+        self.update(uid(9, 2), labelIds=[story, ready])  # counts from what the write before left
+        linear_world.LABELS.append({"id": other, "name": "Asked by Ann", "isGroup": False, "groupType": None, "parent": None})
+        linear_world.ISSUES[1]["labels"].append(other)
+        fc_linearagent.answer(self.ask.path, "acme", "mutation($id: String!, $l: [String!]!) { issueUpdate(id: $id, input: {labelIds: $l}) { success } }",
+                              {"id": uid(9, 2), "l": [story]}, time.monotonic() + 60)
+        self.assertEqual(linear_world.ISSUES[1]["labels"], [story, other])
+
+    def test_labels_are_what_an_answer_gave_out_not_what_it_left_out(self):
+        fc_linearagent._labels_given({"issues": {"nodes": [{"id": uid(9, 2), "labels": {"nodes": [{"id": uid(4, 3)}]}}]}})
+        self.assertEqual(fc_linearagent._memory()["labels", uid(9, 2)], [uid(4, 3)])
+
+    def test_a_label_changes_its_group_only_when_the_old_one_goes_with_it(self):
+        task, story = uid(4, 4), uid(4, 3)
+        with self.assertRaisesRegex(RuntimeError, "has the label Story, and it takes only one of that group, so nothing was written"):
+            self.update(uid(9, 2), addedLabelIds=[task])
+        self.assertEqual(self.sent(), [])
+        self.update(uid(9, 2), removedLabelIds=[story], addedLabelIds=[task])
+        self.assertEqual(self.sent()[0]["labels"], [{"type": "remove", "ids": [story]}, {"type": "add", "ids": [task]}])
+
     # ---------- group: comments, projects, milestones, documents ----------
 
 

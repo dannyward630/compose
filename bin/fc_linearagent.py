@@ -5,7 +5,7 @@ holds a sign-in).
 
 A *thing* is a dict under GraphQL's names. A value may be a function of the field's arguments, called only when it is asked for.
 ROOTS holds the resolver of each root field, FIELDS how each field of a kind is selected from a tool and read from its row."""
-import threading
+import re, threading
 import fc_linearmcp, fc_lineargql
 
 Unknown, Refused = fc_lineargql.Unknown, fc_linearmcp.Refused
@@ -218,6 +218,115 @@ def _viewer(door, field):
 
 
 # ---------- group: writing tickets and relations ----------
+for _tool, _inputs in {
+        "RetrieveEntities": ["entities.type", "entities.id", "selectByType"],
+        "ListIssueLabels": ["view.type", "view.team.id", "includeGroups", "limit", "skip", "select"],
+        "UpdateIssue": ["issue.id", "title", "priority", "state.id", "assignee.id", "milestone.id", "parent.id", "project.id", "labels.type", "labels.ids", "description.type", "description.value"],
+        }.items():
+    EXPECTED[_tool] = sorted({*EXPECTED.get(_tool, ()), *_inputs})  # another group may use the same tool
+
+_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+INPUTS = {  # GraphQL's input -> (the tool's, whether it names a thing by its id, whether null clears it)
+    "title": ("title", False, False), "priority": ("priority", False, False), "stateId": ("state", True, False), "assigneeId": ("assignee", True, True),
+    "projectMilestoneId": ("milestone", True, True), "parentId": ("parent", True, True), "projectId": ("project", True, True)}
+LABELS = ("labelIds", "addedLabelIds", "removedLabelIds")
+_groups = {}  # a label's UUID -> the group it is in when a ticket takes only one of that group, else None
+
+def forget(path, holder, ids):
+    """The merge deletes this one: the reading group's makes the store of read tickets ask Linear again for `ids`."""
+
+def _change(door, tool, arguments, ids):
+    """Door.write, after which no read is answered from before it, however it ended. `ids`: the tickets it changes, none when they are not known."""
+    try:
+        answer = door.write(tool, arguments)
+    finally:
+        forget(door.path, door.holder, ids)
+    if answer.get("success") is False:  # to confirm with the real server: whether an answer says so at all
+        raise RuntimeError("Linear did not make this change, and gave no reason.")
+    return answer
+
+def _asks(field, **known):
+    """Before anything is sent: a change is asked only for what its answer will hold, each of `known` with the fields inside it."""
+    for f in field.tree:
+        for name, names in ((f.name, known), *((part.name, known.get(f.name, ())) for part in f.tree)):
+            if name not in names:
+                raise Unknown(name)
+
+def _uuid(door, id):
+    return id if _UUID.fullmatch(id) else found(door, "Issue", id, {})["id"]
+
+def _plain_inputs(given, others):
+    """The tool's inputs for a ticket's fields in `given`; `others` are left to the caller, and one that nobody knows is refused."""
+    out = {}
+    for name, value in given.items():
+        if name in others:
+            continue
+        if name not in INPUTS or value is None and not INPUTS[name][2]:
+            raise Unknown(name)
+        out[INPUTS[name][0]] = {"id": value} if INPUTS[name][1] and value is not None else value
+    return out
+
+def _every(door, id, name, select, more):
+    """(the ticket, every thing of its list `name`), a window at a time. To confirm with the real server: that each such list takes a window."""
+    out = []
+    while True:
+        row = found(door, "Issue", id, {**more, name: {"select": select, "offset": len(out), "limit": PAGE}})
+        part, page = items(row[name]), row[name].get("page") if isinstance(row[name], dict) else {"hasMore": False}
+        if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool) or page["hasMore"] and not part or any(key not in x for x in part for key in select):
+            raise Changed
+        out += part
+        if not page["hasMore"]:
+            return row, out
+
+def _group_of(door, team, label):
+    """The group of a label the team can use, when a ticket takes one label of it only."""
+    if label not in _groups:  # to confirm with the real server: these fields, and that a group is listed beside its labels
+        rows = door.pages("ListIssueLabels", {"view": {"type": "Team", "team": {"id": team}}, "includeGroups": True, "select": {"id": True, "groupType": True, "parent": {"select": {"id": True}}}})
+        if any(name not in row for row in rows for name in ("id", "groupType", "parent")):
+            raise Changed
+        many = {row["id"] for row in rows if row["groupType"] == "multiSelect"}
+        _groups.update({row["id"]: row["parent"]["id"] if row["parent"] and row["parent"]["id"] not in many else None for row in rows})
+    if label not in _groups:
+        raise RuntimeError("Compose does not find the label to add among the team's labels, so nothing was written.")
+    return _groups[label]
+
+def _label_steps(door, id, given):
+    """(the ticket's UUID, the steps that change its labels). A whole list is compared with the labels the ticket was given out with, so one that
+    compose never saw, or a person added since, stays. A step the ticket does not need is left out, and one that would push out a label is refused."""
+    if any(not isinstance(given[name], list) for name in given) or "labelIds" in given and len(given) > 1:
+        raise Unknown(next(iter(given)))
+    row, now = _every(door, id, "labels", {"id": True, "name": True, "parent": {"select": {"id": True}}}, {"team": {"select": {"id": True}}})
+    add, remove = given.get("addedLabelIds", []), given.get("removedLabelIds", [])
+    if "labelIds" in given:
+        seen = _memory().get(("labels", row["id"].lower()))
+        if seen is None:
+            raise RuntimeError("Read the ticket first: this command has not seen its labels, so nothing was written.")
+        add, remove = [x for x in given["labelIds"] if x not in seen], [x for x in seen if x not in given["labelIds"]]
+    have = {label["id"] for label in now}
+    add, remove = [x for x in dict.fromkeys(add) if x not in have], [x for x in dict.fromkeys(remove) if x in have]
+    grouped = {label["parent"]["id"]: label["name"] for label in now if label["parent"] and label["id"] not in remove}
+    for label in add if grouped else ():
+        if (group := _group_of(door, row["team"]["id"], label)) in grouped:
+            raise RuntimeError(f"The ticket has the label {grouped[group]}, and it takes only one of that group, so nothing was written. Read it again and repeat the change.")
+    return row["id"], [{"type": how, "ids": ids} for how, ids in (("remove", remove), ("add", add)) if ids]
+
+@root("issueUpdate", "mutation")
+def _issue_update(door, field):
+    _asks(field, success=())
+    id, given = field.arguments["id"], field.arguments["input"]
+    sent, labels = _plain_inputs(given, ("description", *LABELS)), {name: given[name] for name in LABELS if name in given}
+    if labels:
+        id, steps = _label_steps(door, id, labels)
+        sent.update({"labels": steps} if steps else {})
+    if "description" in given:  # last, so that as little time as can be is between the look at the text and its replacement
+        id = check(door, "Issue", id)
+        sent["description"] = [{"type": "replace", "value": given["description"] or ""}]
+    if sent:
+        id = _uuid(door, id)
+        _change(door, "UpdateIssue", {"issue": {"id": id}, **sent}, [id])
+    if "labelIds" in given:
+        _memory()["labels", id.lower()] = list(given["labelIds"])  # a later write counts from this one
+    return {"success": True}
 
 
 # ---------- group: comments, projects, milestones, documents ----------
