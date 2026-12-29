@@ -2,7 +2,7 @@
 `compose status` leads with so a session that is not the manager finds the one that is.
 fc_herdr keeps the record of one project (results/manager.json); a session is one manager, so a takeover moves everything the
 old session held in the repo, and tells it, instead of leaving two half managers."""
-import contextlib, json, os, sys
+import contextlib, json, os, sys, time
 from pathlib import Path
 import fc_core, fc_harness, fc_herdr, fc_fleet, fc_factorystate, fc_compactlog, fc_hooks
 
@@ -95,8 +95,9 @@ def take_factory(repo, old, other=None):
     if not names(factory_seat(fc_factorystate.load_state(repo)), old, other):
         return False
     with fc_factorystate.edit(repo) as state:
-        sit(state)
-    return True
+        if held := names(factory_seat(state), old, other):  # else another session took it meanwhile
+            sit(state)
+    return held
 
 HOOKS = ("guard", "skillcheck", "reenter", "rewake", "compactor")  # what hooks run, and what those start: they run in any agent's session, asked for or not
 
@@ -154,6 +155,15 @@ def claim(proj, takeover=False, repo=None, hook=False):
     told = tell(old, TOLD.format(where=fc_fleet.pane_word(), new=here(other), what=what, at=fc_fleet.manager_record(proj).get("since", "?"), them="them" if len(moved) > 1 or factory else "it"), other)
     print(f"took over {what} from the engineering manager session in {fc_fleet.owner_pane(was)}; "
           + ("it was told to stop." if told else f"it could not be prompted ({'that herdr session did not take it' if other else 'its pane is busy'}); its watch and its next compose command tell it."), file=sys.stderr)
+
+HANDOVER = 15  # seconds after a claim in which the watch of the session that lost the project may still be ending
+
+def just_claimed(proj):
+    """Whether the project's manager record is so new that the old manager's parked watch may not have seen it yet."""
+    try:
+        return 0 <= time.time() - fc_core.report_time(fc_fleet.manager_record(proj)["since"]) < HANDOVER
+    except (KeyError, TypeError, ValueError):
+        return False
 
 def factory_claim(repo, takeover=False):
     """The factory's manager seat (`factory.json` manager_pane) goes to the session that watches it, as one session per project does. Another

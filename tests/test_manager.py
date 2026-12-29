@@ -287,6 +287,29 @@ class AnotherHerdrSession(Seat):
             (line,) = fc.fc_manager.owner_lines(self.proj("chat-ui"))
             self.assertTrue(line.startswith("event owner=taken"), line)
 
+    def test_a_watch_after_a_takeover_waits_for_the_old_managers_to_end(self):
+        lock, held, look = fc.fc_watch.watch_lock, [], lambda *_a, **_k: ParkedWatch.SNAP
+        def busy(proj, key):  # the old manager's watch holds the file until its next look
+            held.append(key)
+            return lock(proj, key) if len(held) > 2 else None
+        with mock.patch.object(fc.fc_watch, "watch_lock", busy):
+            self.assertEqual(ParkedWatch.watch(self, OLD, look, takeover=True), [])
+            self.assertEqual((held, self.owner("chat-ui")), (["manager-w1-p1"] * 3, OLD))
+            held.clear()
+            with mock.patch.object(fc.fc_manager, "HANDOVER", 0):  # an old claim: the watch that holds it is this manager's own
+                self.assertIn("another compose watch of yours already runs", ParkedWatch.watch(self, OLD, look)[0])
+            self.assertEqual(len(held), 1)
+
+    def test_a_factory_seat_taken_during_a_takeover_is_left_to_its_new_holder(self):
+        edit = fc.fc_factorystate.edit
+        def first(repo):
+            with edit(repo) as state:
+                state.update(manager_pane="w1:p3", manager_herdr="default")
+            return edit(repo)
+        with mock.patch.object(fc.fc_factorystate, "edit", first), self.as_session(NEW):
+            self.assertFalse(fc.fc_manager.take_factory(self.repo, OLD, "work"))
+        self.assertEqual(fc.fc_factorystate.load_state(self.repo)["manager_pane"], "w1:p3")
+
     def test_a_look_from_the_same_number_leaves_the_managers_events_unseen(self):
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj("chat-ui")), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=ParkedWatch.SNAP), \
                 mock.patch.object(fc.fc_watch, "watch_save") as save, mock.patch("builtins.print"):

@@ -146,7 +146,7 @@ def load_lines(proj, key):
     new = [e for e in st["log"] if e["n"] > mem["load_n"]]
     if not new:
         return []
-    pane = fc_fleet.manager_record(proj).get("session")
+    pane = None if fc_herdr.herdr_elsewhere(rec := fc_fleet.manager_record(proj)) else rec.get("session")
     lines = []
     for e in new:
         lim = e.get("limits", fc_load.limits())  # the marks of the process that wrote the entry
@@ -452,6 +452,9 @@ def cmd_watch(a, rewake=False):
     if not os.environ.get("COMPOSE_ROLE"):
         fc_manager.claim(proj, getattr(a, "takeover", False), getattr(a, "repo", None), hook=rewake)  # one engineering manager session per project
     lock = watch_lock(proj, key)  # a second hook leaves it to the parked one; a second watch is refused, never parked behind it
+    while not lock and not os.environ.get("COMPOSE_ROLE") and fc_manager.just_claimed(proj):  # a same-numbered pane of the herdr session that lost it: its watch ends at its next look
+        time.sleep(a.interval)
+        lock = watch_lock(proj, key)
     if not lock:
         if rewake:
             return
