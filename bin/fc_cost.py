@@ -77,11 +77,12 @@ def countable(path, day):
         return None
 
 
-def rows(proj: Path, runs=(), day=None) -> list[dict]:
+def rows(proj: Path, runs=(), day=None, since=0) -> list[dict]:
     """The teammate sessions, then the run providers. `runs` are the project's run-end lines of the run history: when there are
     any, the providers total every run (run-cost.json holds only the latest); else run-cost.json is read.
     With `day` ("YYYY-MM-DD"), each teammate also has that day's tokens; "used", what all its sessions and their subagents used
-    then, weighed (None when one cannot be counted); and "logged", whether it has a log. A damaged log then costs only its row."""
+    then, weighed (None when one cannot be counted); and "logged", whether it has a log. A damaged log then costs only its row.
+    `since` (epoch) then leaves out the logs begun before it: those of an earlier project of the name."""
     proj = Path(proj)
     out = []
     crew = proj / "results" / "crew"
@@ -102,7 +103,8 @@ def rows(proj: Path, runs=(), day=None) -> list[dict]:
         try:
             log = fc_sessions.find_session(c.get("cwd"), c["started_at"], brief)
             if day:
-                logs = fc_sessions.sessions_of(c.get("cwd"), brief)
+                logs = fc_sessions.sessions_of(c.get("cwd"), brief, since)
+                log = None if since and log not in logs else log
                 day_tokens = fc_sessions.usage_on(log, day) if log else None
             u = fc_sessions.usage(log) if log else None
         except Exception:

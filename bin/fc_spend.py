@@ -1,6 +1,6 @@
 """What a project's work cost, each dollar once: its history lines, its kept results and its teammates' sessions, and who was paid.
 Only what OpenRouter billed is paid; pi and OpenCode put a list price on every other provider's turns too, and those dollars are in no
-sum: a record that does not say who billed it is counted as such. `compose fleet` prints `bill`, `compose usage` prints `spent`, and
+sum of money, only in `used`, the work: a record that does not say who billed it is counted as such. `compose fleet` prints `bill`, `compose usage` prints `spent`, and
 `compose clean` keeps `folder_share` in the history before the folder goes."""
 import json, re, time
 
@@ -191,7 +191,8 @@ def spent(proj, lines, day):
     for e in lines:
         if e.get("kind") == "clean":  # what a folder of this name held (folder_share)
             _merge(out, {part: spend for part, spend in e["folder"].items() if part == "total" or e["at"][:10] == day})
-    for row in fc_cost.rows(proj, day=day) if proj else []:
+    cleaned = max((fc_core.report_time(e["at"]) for e in lines if e.get("kind") == "clean" and e["at"]), default=0)  # its line holds every session before it
+    for row in fc_cost.rows(proj, day=day, since=cleaned) if proj else []:
         if row["role"] == "run":  # a run provider: its dollars are in the task lines
             continue
         began = row["started_at"][:10] == day

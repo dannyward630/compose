@@ -45,7 +45,7 @@ class Usage(unittest.TestCase):
                 (fc_core, "all_projects", lambda repo, damaged: self.projects),
                 (fc_history, "read", lambda repo, project, last: self.lines),
                 (fc_history, "main_repo", str),
-                (fc_cost, "rows", lambda proj, day: self.mates.get(proj.name, [])),
+                (fc_cost, "rows", lambda proj, day, since: self.mates.get(proj.name, [])),
                 (fc_repos, "repo_name", lambda repo: "acme/app"),
                 (fc_repos, "paths", lambda: {"acme/app": str(self.repo)})):
             p = mock.patch.object(target, name, stand_in)
@@ -208,6 +208,17 @@ class Usage(unittest.TestCase):
             f.unlink()
         row = ROWS(self.repo / "p", day=DAY)[0]
         self.assertEqual((row["used"], row["logged"]), (None, True))
+
+    def test_a_project_made_again_after_its_clean_counts_only_its_own_sessions(self):
+        self.project("p")
+        self.crew("lead", ("claude-opus-9-9", {"input_tokens": 1000}), ("claude-opus-9-9", {"input_tokens": 10}))
+        old = fc_cost.fc_sessions.log_dir("/w") / "lead-0.jsonl"
+        old.write_text(old.read_text().replace("2099-01-01", "2020-01-02"))
+        self.lines = [line("p", "clean", BEFORE, folder={})]
+        with mock.patch.object(fc_cost, "rows", ROWS):
+            self.assertEqual(self.work()["p"]["used"]["today"], 1010)
+            self.lines = [line("p", "clean", folder={"used": {"kinds": {"lead": [1000]}, "uncounted": 0}})]
+            self.assertEqual(self.work()["p"]["used"]["today"], 1010)  # the first session is in the line alone
 
     def test_a_damaged_teammate_log_costs_only_its_teammate(self):
         self.project("p")

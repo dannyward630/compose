@@ -211,16 +211,17 @@ def find_session(cwd, started_at, brief_file):
     return best
 
 
-def sessions_of(cwd, brief_file):
-    """Every session log of the teammate with brief_file, those from before a restart included. Kept as find_session keeps its answer."""
+def sessions_of(cwd, brief_file, since=0):
+    """Every session log of the teammate with brief_file that began at `since` (epoch) or later, those from before a restart included.
+    Kept as find_session keeps its answer."""
     d = log_dir(cwd)
     if not d.is_dir():
         return []
     key, stamp = (str(d), str(brief_file)), os.stat(d).st_mtime_ns
     hit = _found.get(key)
     if not hit or hit[0] != stamp:
-        hit = _found[key] = (stamp, [f for f, _ in _briefed(d, key[1])])
-    return hit[1]
+        hit = _found[key] = (stamp, list(_briefed(d, key[1])))
+    return [f for f, stamp in hit[1] if not since or _when(stamp).timestamp() >= since]
 
 
 def _find_session(d, started_at, brief):
