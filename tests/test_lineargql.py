@@ -5,6 +5,7 @@ import fc_delivery, fc_labels, fc_linear, fc_lineargql, fc_linearapi, fc_reconci
 from fc_lineargql import Unknown, parse, passes, shaped
 os.environ["HERDR_ENV"] = ""
 
+UUID = "3f2b8c1e-9d47-4e6a-8b15-000000000001"
 IS = lambda name: {"name": {"eqIgnoreCase": name}}
 
 
@@ -28,14 +29,14 @@ class Unknowns(unittest.TestCase):
 
 class Parse(Unknowns):
     def test_every_question_of_compose_is_read_and_costs_next_to_nothing(self):
-        asked = {text: kit.variables(text) for text in kit.questions()}
-        for text, variables in asked.items():
+        asked = [(text, given) for text in kit.questions() for given in kit.variables(text)]
+        for text, variables in asked:
             with self.subTest(text[:90]):
                 q = parse(text, variables)
                 self.assertEqual(q.operation, "mutation" if text.startswith("mutation") else "query")
                 self.assertTrue(q.field.tree)
         t0 = time.process_time()
-        for text, variables in asked.items():
+        for text, variables in asked:
             parse(text, variables)
         self.assertLess(time.process_time() - t0, 0.1)
 
@@ -55,16 +56,16 @@ class Parse(Unknowns):
         nodes = parse(fc_linear.LINEAR_READY_KIDS, {"ids": ["u"], "after": None}).field.tree[1]
         self.assertEqual(names(nodes.tree), ["id", "identifier", "title", "url", "description", "state", "labels", "inverseRelations", "parent"])
 
-    def test_a_variable_not_given_takes_its_default_or_is_left_out_and_a_needed_one_is_refused(self):
-        text = 'query($t: String = "x", $a: String, $n: ID!) { issues(filter: {id: {eq: $n}}, first: 1, after: $a, term: $t) { nodes { id } } }'
-        self.assertEqual(parse(text, {"n": "u"}).field.arguments, {"filter": {"id": {"eq": "u"}}, "first": 1, "term": "x"})
-        self.assertEqual(parse(text, {"n": "u", "a": None, "t": None}).field.arguments, {"filter": {"id": {"eq": "u"}}, "first": 1, "after": None, "term": None})
-        self.unknown("$n", parse, text, {})
+    def test_a_variable_not_given_is_left_out_and_a_needed_one_is_refused(self):
+        self.assertEqual(parse(fc_linear.LINEAR_READY_GRANDCHILDREN, {"id": "u"}).field.arguments, {"first": 50, "filter": {"parent": {"parent": {"id": {"eq": "u"}}}}})
+        self.assertIsNone(parse(fc_linear.LINEAR_READY_GRANDCHILDREN, {"id": "u", "after": None}).field.arguments["after"])
+        self.unknown("$id", parse, fc_linear.LINEAR_READY_GRANDCHILDREN, {})
 
     def test_what_compose_does_not_use_is_refused_by_its_word(self):
         for word, text in {"subscription": "subscription { viewer { id } }", "teams": "{ viewer { id } teams { nodes { id } } }", ":": "{ me: viewer { id } }", "@": "{ viewer { id @skip(if: true) } }",
                            "before": '{ issues(before: "x") { nodes { id } } }', "Gone": "{ viewer { ...Gone } }", "id": "{ viewer { id id } }", "$x": "{ issue(id: $x) { id } }", "the end": "{ viewer { id }",
-                           "Loop": "{ viewer { ...Loop } } fragment Loop on User { ...Loop }"}.items():
+                           "=": 'query($a: String = "x") { viewer { id } }', "first": "{ issues(first: 1, first: 2) { nodes { id } } }", "eq": '{ issue(filter: {id: {eq: "a", eq: "b"}}) { id } }',
+                           "Twice": "{ viewer { ...Twice } } fragment Twice on User { id } fragment Twice on User { name }", "Loop": "{ viewer { ...Loop } } fragment Loop on User { ...Loop }"}.items():
             with self.subTest(text):
                 self.unknown(word, parse, text, {})
 
@@ -111,11 +112,18 @@ class Passes(Unknowns):
         self.yes(parent={"id": {"eq": "ENG-2"}})
         self.yes(id={"in": ["uuid-9", "ENG-7"]})
         self.no(id={"in": ["ENG-2"]})
+        self.unknown("identifier", passes, {"parent": {"id": "uuid-2"}}, {"parent": {"id": {"eq": "ENG-2"}}})
+        self.assertTrue(passes({"parent": {"id": UUID}}, {"parent": {"id": {"eq": UUID}}}))
 
     def test_a_search_finds_its_words_anywhere_in_any_case(self):
         thing = {"searchableContent": "The total of a Cart"}
         self.assertTrue(passes(thing, {"searchableContent": {"contains": "cart total"}}))
         self.assertFalse(passes(thing, {"searchableContent": {"contains": "cart refund"}}))
+
+    def test_a_text_is_compared_with_a_text_only(self):
+        self.unknown("contains", passes, {"description": 4711}, {"description": {"contains": "47"}})
+        self.unknown("contains", passes, {"description": "4711"}, {"description": {"contains": 47}})
+        self.unknown("contains", passes, {"searchableContent": 4711}, {"searchableContent": {"contains": "47"}})
 
     def test_a_comparator_compose_does_not_use_is_refused_even_where_nothing_would_meet_it(self):
         for word, f in {"startsWith": {"assignee": {"name": {"startsWith": "a"}}}, "null": {"assignee": {"null": True}}, "neq": {"and": [{"project": {"id": {"neq": "p1"}}}]},
@@ -155,13 +163,33 @@ class Shaped(Unknowns):
     def test_an_empty_page_has_no_cursor_and_a_connection_without_first_holds_linears_fifty(self):
         self.assertEqual(self.answer(fc_linear.LINEAR_PROJECT_DOCS, {"project": {"documents": []}}, id="p"),
                          {"project": {"documents": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}})
+        [last] = [self.answer(fc_linear.LINEAR_PROJECT_DOCS, {"project": {"documents": [{"id": 1, "title": "t", "url": "u"}]}}, id="p")["project"]["documents"]["pageInfo"]]
+        self.assertEqual(last, {"hasNextPage": False, "endCursor": None})
         rel = {"id": "r", "type": "blocks", "issue": {"id": "u", "identifier": "ENG-2"}}
         self.assertEqual(len(self.answer(fc_linear.LINEAR_BLOCKERS, {"issue": {"inverseRelations": [rel] * 60}}, id="u")["issue"]["inverseRelations"]["nodes"]), 50)
+
+    def test_a_cursor_continues_only_the_list_it_came_from(self):
+        docs = {"project": {"documents": [{"id": n, "title": "t", "url": "u"} for n in range(60)]}}
+        cursor = lambda: self.answer(fc_linear.LINEAR_PROJECT_DOCS, docs, id="p")["project"]["documents"]["pageInfo"]["endCursor"]
+        mine = cursor()
+        self.unknown(mine, lambda: self.answer(fc_linear.LINEAR_PROJECT_DOCS, docs, id="another", after=mine))
+        self.unknown(mine, lambda: self.answer(fc_linear.LINEAR_CHILDREN, {"issue": {"children": []}}, id="p", after=mine))
+        self.assertEqual(len(self.answer(fc_linear.LINEAR_PROJECT_DOCS, docs, id="p", after=mine)["project"]["documents"]["nodes"]), 10)
+        for _ in range(fc_lineargql.CURSORS):
+            cursor()
+        self.unknown(mine, lambda: self.answer(fc_linear.LINEAR_PROJECT_DOCS, docs, id="p", after=mine))
+
+    def test_a_page_size_is_a_whole_number(self):
+        for size, word in (("-1", "first"), ('"2"', "first"), ("true", "first"), ("null", "first")):
+            with self.subTest(size):
+                self.unknown(word, self.answer, "{ teams(first: %s) { nodes { id } } }" % size, {"teams": []})
+        self.assertEqual(self.answer("{ teams(first: 0) { nodes { id } } }", {"teams": [{"id": 1}]}), {"teams": {"nodes": []}})
 
     def test_a_field_or_a_list_that_is_not_there_is_never_a_silent_gap(self):
         self.unknown("url", self.answer, "{ viewer { id url } }", {"viewer": {"id": "u"}})
         self.unknown("teams", self.answer, "{ viewer { teams { nodes { id } } } }", {"viewer": {"teams": None}})
         self.unknown("organization", self.answer, "{ viewer { organization } }", {"viewer": {"organization": {"name": "n"}}})
+        self.unknown("nodes", self.answer, "{ viewer { teams { nodes } } }", {"viewer": {"teams": []}})
         self.unknown("totalCount", self.answer, "{ viewer { teams { nodes { id } totalCount } } }", {"viewer": {"teams": []}})
 
 
