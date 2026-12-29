@@ -178,6 +178,17 @@ def check_key(kind, key=None):
              else "no_credit" if left is not None and left <= 0 else "ok")
     return state, said, out if state == "ok" else {}
 
+def linear_problem(look=True):
+    """The sentence for a person when Linear changed tools compose uses, else None: only for a workspace that is signed in. It takes the day's look
+    at them when there was none (`look`), which writes a file beside auth.json; COMPOSE_NO_PREFLIGHT=1 makes no call."""
+    link = linear_sign_in()
+    if not link or not link[1].get("access"):
+        return None
+    import fc_linearagent  # here, so that a workspace with a key never loads it
+    if look and not os.environ.get("COMPOSE_NO_PREFLIGHT"):
+        fc_linearagent.daily(fc_config.AUTH_PATH, link[0])
+    return fc_linearagent.problem(fc_config.AUTH_PATH, link[0])
+
 def key_states():
     """{"openrouter": (state, what was answered in words or None), "linear": ...} for the workspace's connections (check_key)."""
     return {kind: check_key(kind)[:2] for kind in ("openrouter", "linear")}
@@ -185,7 +196,7 @@ def key_states():
 def key_problems():
     """(problems, warnings) for the workspace's OpenRouter and Linear keys (key_states). A key its service turns away (or an
     OpenRouter key whose credit is used up), or a Linear sign-in that has ended, is a problem with its fix; a key that is
-    not set is the setup row's business, and a service that does not answer is a warning, never a verdict. COMPOSE_NO_PREFLIGHT=1 makes no call (offline work)."""
+    not set is the setup row's business, and a service that does not answer is a warning, never a verdict, and so are tools Linear changed (linear_problem). COMPOSE_NO_PREFLIGHT=1 makes no call (offline work)."""
     if os.environ.get("COMPOSE_NO_PREFLIGHT"):
         return [], []
     swap = lambda where, flag="": f"get a new key at {where}, then: pbpaste | compose workspace key {fc_config.WORKSPACE}{flag}"
@@ -202,6 +213,8 @@ def key_problems():
             problems.append(f"the {name} key has no credit left: raise its limit or add credit at openrouter.ai/settings/credits")
         elif state == "unchecked":
             warnings.append(f"WARNING: could not check the {name} {'sign-in' if link else 'key'} ({said}): the work may stop later if it is bad")
+    if changed := linear_problem():
+        warnings.append(f"WARNING: {changed}")
     return problems, warnings
 
 def text_model_problems():

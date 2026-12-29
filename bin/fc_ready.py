@@ -1,6 +1,7 @@
 """`compose doctor --json`: what compose finds on this Mac, for the app's setup screen. It prints no key and
 makes no paid call. It names the person and the Linear workspace of the Linear connection, the accounts added with `compose account`
-by the names they were given, and the email Claude Code reports for each of its accounts. It changes no file but one: checking a Linear sign-in may renew it, or find it ended, which writes auth.json."""
+by the names they were given, and the email Claude Code reports for each of its accounts. It changes no file but two: checking a Linear sign-in may renew it, or find it ended, which writes auth.json, and the day's look at Linear's tools
+is kept beside it."""
 import json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
 import fc_access, fc_accounts, fc_auth, fc_browser, fc_choice, fc_config, fc_core, fc_figmaauth, fc_harness, fc_init, fc_mcp, fc_pi, fc_signin, fc_steps
@@ -165,6 +166,7 @@ def report():
         other = begin(None, fc_steps.other_harness, checkout)()
         rows = [r for r in fc_init.step_rows() if not r[0].startswith("local provider ")]  # pinging one is not this screen's business
         steps = [begin(entry(r, other, False, "did not answer"), step, r, checkout, other) for r in rows]
+        problem = begin(fc_init.linear_problem(look=False), fc_init.linear_problem)  # late: what was known before
         checks = {k: begin(("unchecked", None, {}), fc_init.check_key, k) for k in ("openrouter", "linear")}
         programs = [(key, row["name"], sign_ins(key) if shutil.which(key) else []) for key, row in fc_accounts.ROWS.items()]
         pi_there = bool(shutil.which("pi"))
@@ -174,12 +176,14 @@ def report():
         access = begin(None, fc_access.show)
         drawing = begin("unchecked", figma)
         checked = {k: get() for k, get in checks.items()}
+        accounts = {k: account(k, state, reply) for k, (state, _, reply) in checked.items()}
+        accounts["linear"]["problem"] = problem()
         return {"workspace": fc_config.WORKSPACE,
                 "access": access(),
                 "key_forms": True,  # this compose has `compose key` and `compose setup --no-keys`
                 "steps": [get() for get in steps],
                 "keys": {k: state for k, (state, _, _) in checked.items()},
-                "accounts": {k: account(k, state, reply) for k, (state, _, reply) in checked.items()},
+                "accounts": accounts,
                 "agents": [*(agent(*p) for p in programs), {"id": "pi", "name": "pi", "installed": pi_there, "signed_in": pi()}],
                 "figma": drawing(),
                 "tailscale": tail(),
