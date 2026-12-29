@@ -190,21 +190,30 @@ def _state_type(value, row, door):
     return "canceled" if value == "duplicate" else value  # as the ordinary API gives it, and fc_tasks.state_name reads it
 
 def _label(row):
-    # to confirm with the real server: the fields of a label, that `name` is without its group's, and that a group always says its type
+    # to confirm with the real server: the fields of a label, and that a group always says its type
     try:
         parent = row["parent"] and {"id": row["parent"]["id"], "name": row["parent"]["name"]}
         label = {**{k: row[k] for k in ("id", "name", "isGroup", "groupType")}, "parent": parent}
         if type(label["isGroup"]) is not bool or label["groupType"] not in (("singleSelect", "multiSelect") if label["isGroup"] else (None, "singleSelect", "multiSelect")) \
-                or parent and re.match(re.escape(parent["name"]) + r"(\s*[/\\>:|\u2192\u203a\u00bb\u00b7\u2022]|\s+[-\u2013\u2014]\s)", label["name"], re.I):
+                or not isinstance(label["name"], str) or parent and not isinstance(parent["name"], str):
             raise Changed
     except (KeyError, TypeError, AttributeError):
         raise Changed from None
     return label
 
+def _prefixed(labels):
+    """Whether Linear shows grouped labels with their group's name in front: all of them, and at least three, with one separator. A single
+    `Bug: UI` in the group `Bug` is a name a person gave. To confirm with the real server: it does not."""
+    seps = [re.match(re.escape(l["parent"]["name"]) + r"(\s*[/\\>:|\u2192\u203a\u00bb\u00b7\u2022]|\s+[-\u2013\u2014]\s)", l["name"], re.I) for l in labels if l["parent"]]
+    return len(seps) >= 3 and all(seps) and len({m[1] for m in seps}) == 1
+
 def _labels_of(door, team, **more):
     """The labels a team's issues can carry, the newest first as the ordinary API gives them: of two with one name compose takes the first."""
     view = {"type": "Team", "team": {"id": team}, **({"includeWorkspaceLabels": False, "includeInheritedLabels": False} if "name" in more else {})}
-    return [_label(row) for row in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "orderBy": "createdAt", "select": LABEL, **more})]
+    labels = [_label(row) for row in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "orderBy": "createdAt", "select": LABEL, **more})]
+    if _prefixed(labels):
+        raise Changed
+    return labels
 
 def _team_labels(value, row, door):
     def of(arguments):

@@ -49,14 +49,18 @@ class Doors(unittest.TestCase):
     def test_labels_come_newest_first_as_from_the_ordinary_api(self):
         self.assertEqual([l["id"] for l in self.labels()], [l["id"] for l in reversed(linear_world.LABELS)])
 
-    def test_a_label_that_is_not_as_guessed_is_refused(self):
-        group, child = map(linear_world._label_row, linear_world.LABELS[:2])
-        for row in ({**group, "groupType": None}, *({**child, "name": "Type" + sep + "Feature"} for sep in ("/", " > ", ": ", " - "))):
-            self.ask.kit.answers["ListIssueLabels"] = lambda a: linear_world._page([row], a)
-            with self.subTest(row["name"]), self.assertRaises(fc_linearagent.Changed):
-                self.labels()
-        self.ask.kit.answers["ListIssueLabels"] = lambda a: linear_world._page([{**child, "name": "Type-safe"}], a)
-        self.assertEqual(self.labels()[0]["name"], "Type-safe")
+    def test_labels_that_are_not_as_guessed_are_refused(self):
+        group, *children = map(linear_world._label_row, linear_world.LABELS[:4])
+        def listed(*found):
+            self.ask.kit.answers["ListIssueLabels"] = lambda a: linear_world._page(list(found), a)
+            return [l["name"] for l in self.labels()]
+        named = lambda sep, some: [{**l, "name": "Type" + sep + l["name"]} for l in some]
+        for found in ([{**group, "groupType": None}], *([group, *named(sep, children)] for sep in ("/", " > ", ": ", " - "))):
+            with self.subTest(found[-1]["name"]), self.assertRaises(fc_linearagent.Changed):
+                listed(*found)
+        for found in ([*named(": ", children[:1]), *children[1:]], named(": ", children[:2]), [*named(": ", children[:2]), *named("/", children[2:])]):  # names people gave
+            with self.subTest([l["name"] for l in found]):
+                self.assertEqual(listed(*found), [l["name"] for l in found])
 
     def test_users_by_each_filter(self):
         query = "query($f: UserFilter) { users(first: 5, filter: $f) { nodes { id name displayName email } } }"
