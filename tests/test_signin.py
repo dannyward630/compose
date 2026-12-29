@@ -283,6 +283,23 @@ class OpenRouter(unittest.TestCase):
         with mock.patch.object(fc_auth, "write_auth", side_effect=OSError("disk full")):
             self.assertRegex(self.run_it()[1], 'could not save the key .*so nothing was changed. Its key "Compose .acme." still exists')
 
+    def test_the_script_for_the_real_try_shows_no_key_and_leaves_no_home(self):
+        """scripts/openrouter_once.py in a process of its own, against the stand-in; only its call of `doctor` is stood in for."""
+        root, temp = Path(__file__).resolve().parents[1], tempfile.mkdtemp()
+        code = ("import sys; sys.path[:0] = sys.argv[1:4]; import oauth_kit, fc_auth, fc_signin, fc_signopenrouter as o, openrouter_once as once; url = sys.argv[4]\n"
+                "fc_signin.LOCAL, fc_signin.PORT, fc_signin.open_page, o.PAGE, o.EXCHANGE = url, 0, oauth_kit.Browser(), url + '/authorize', url + '/api/v1/auth/keys'\n"
+                "once.KEY_INFO = url + '/.well-known/oauth-authorization-server'\n"
+                "def doctor():\n"
+                "    import fc_config, fc_ready; return {'keys': {'openrouter': 'ok'}, 'accounts': {'openrouter': {**fc_ready.account('openrouter', 'ok', {}), 'can_sign_in': True}}}\n"
+                "once.doctor = doctor; once.main()")
+        self.kit.metadata = {"data": {"label": "sk-or-v1-abc...def", "usage": 25.5}}
+        for answer, passed, failed in ((None, 6, 0), ((502, {}), 1, 1)):
+            self.kit.key_answer = answer
+            r = subprocess.run([sys.executable, "-c", code, *(str(root / d) for d in ("bin", "tests", "scripts")), self.kit.url], capture_output=True, text=True, timeout=60, env={**os.environ, "TMPDIR": temp})
+            self.assertEqual((r.stdout.count("passed: "), r.stdout.count("FAILED: "), r.returncode, r.stderr), (passed, failed, failed, ""), r.stdout)
+            self.assertFalse([w for w in (*self.kit.made, "sk-or", "25.5", "Compose (") if w in r.stdout])
+            self.assertEqual(os.listdir(temp), [])
+
 
 class Linear(unittest.TestCase):
     """fc_signlinear against the stand-in, and the senders in fc_linearapi that use it."""
