@@ -127,7 +127,8 @@ def _manager_used(agent, session, day):
 
 def cmd_usage(a):
     """Print the subscriptions and the work. The limits are asked while the spend is added up, as one after the other could pass
-    the 20 seconds the app waits; when either fails, the other is still printed."""
+    the 20 seconds the app waits; when either fails, the other is still printed. It exits 1 when the spend
+    as a whole could not be read, after it printed what it has."""
     day, answered, left = time.strftime("%Y-%m-%d"), [], []
     def ask():
         with contextlib.suppress(Exception):  # no error is quoted: it could name the account
@@ -145,9 +146,10 @@ def cmd_usage(a):
     if a.json:
         print(json.dumps({"day": day, "subscriptions": limits["subscriptions"], **({"managers": managers} if managers else {}),
                           "account": {"workspace": fc_config.WORKSPACE, "openrouter": limits["openrouter"]}, "work": found or [], "left_out": left}))
-        return
-    for sub in limits["subscriptions"]:
+    for sub in () if a.json else limits["subscriptions"]:
         print(_line(sub))
-    if found is not None:
+    if found is None:
+        sys.exit(1)  # not 2, on which the app asks again as it would an older compose
+    if not a.json:
         paid, covered = (sum(w["today"][d] for w in found) for d in ("real", "list"))
         print(f"today  paid ${paid:.2f}  covered ${covered:.2f}")

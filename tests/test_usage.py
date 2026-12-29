@@ -266,9 +266,12 @@ class Usage(unittest.TestCase):
         self.assertEqual(got["left_out"], [{"asked": str(self.repo), "project": "damaged", "repo": "acme/app", "why": why},
                                            {"asked": "/in/broken", "project": None, "repo": "broken", "why": why}])
 
-    def run_usage(self, as_json, limits, repos=None, managers=None):
-        with mock.patch.object(fc_limits, "read", limits or (lambda: {"subscriptions": [], "openrouter": None})), contextlib.redirect_stdout(io.StringIO()) as out:
+    def run_usage(self, as_json, limits, repos=None, managers=None, ended=None):
+        """What the command printed; `ended` is the exit code it must end with, None when it returns."""
+        with mock.patch.object(fc_limits, "read", limits or (lambda: {"subscriptions": [], "openrouter": None})), contextlib.redirect_stdout(io.StringIO()) as out, \
+                self.assertRaises(SystemExit) if ended else contextlib.nullcontext() as stop:
             fc_usage.cmd_usage(SimpleNamespace(json=as_json, repos=repos, manager=managers))
+        self.assertEqual(stop and stop.exception.code, ended)
         return json.loads(out.getvalue()) if as_json else out.getvalue()
 
     def test_the_command_prints_what_it_has_when_the_other_half_fails(self):
@@ -282,7 +285,7 @@ class Usage(unittest.TestCase):
         limits = lambda: {"subscriptions": [said], "openrouter": None}
         self.assertEqual(self.run_usage(False, limits), "claude max  5h 59% used\ntoday  paid $1.00  covered $3.00\n")
         with mock.patch.object(fc_repos, "paths", side_effect=OSError), contextlib.redirect_stderr(io.StringIO()) as err:
-            got = self.run_usage(True, limits)
+            got = self.run_usage(True, limits, ended=1)
         self.assertIn("the spend could not be read", err.getvalue())
         self.assertEqual((got["subscriptions"], got["work"], [x["asked"] for x in got["left_out"]]), ([said], [], [None]))
 
