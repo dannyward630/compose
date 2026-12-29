@@ -2,7 +2,7 @@
 `both(test, ...)` sets it up. DATA is under GraphQL's names, a relation or a parent by id. The key's door gets its answer from DATA by
 fc_lineargql itself; the door for a sign-in gets it from the tools in TOOLS, written after the real list and, once it is there, after
 tests/linear_agent/shapes-*.json. Each group adds its tools and what DATA lacks in its own section."""
-import json, time
+import copy, json, time
 import fc_lineargql, linear_agent_kit
 
 def uid(kind, n):
@@ -31,6 +31,14 @@ ISSUES = [_issue(1, "Checkout", 3, [2]), _issue(2, "Pay by card", 3, [3, 5], 1, 
           _issue(3, "The form", 5, [4], 2, description="```compose\nid: T1\nfiles: src/form.py\n```\n"), _issue(4, "The receipt", 2, [4], 2, [3], "```compose\nid: T2\n```\n"),
           _issue(5, "Pay later", 2, [3], 1, [2]), _issue(6, "An old idea", 6, [3], 1), _issue(7, "Put away", 5, [3], None, archived="2026-12-20T08:00:00.000Z")]
 COMMENTS = [{"id": uid(10, 1), "issue": uid(9, 3), "body": "* rerouted: red (run r1)", "createdAt": "2026-12-21T08:00:00.000Z", "user": uid(1, 2)}]
+
+DATA = [ISSUES, COMMENTS, LABELS, PROJECTS, DOCUMENTS]  # what a change may touch
+CHANGES = {}  # mutation -> what it does to DATA by its arguments, giving its answer
+
+def put(data):
+    for things, were in zip(DATA, copy.deepcopy(data)):
+        things[:] = were
+
 
 # ---------- what the ordinary API answers ----------
 def _by(things, id):
@@ -69,6 +77,8 @@ def key(query, variables):
     """What Linear's ordinary API answers to a question about DATA. RuntimeError "Entity not found: ..." for a thing it lacks."""
     q = fc_lineargql.parse(query, variables)
     def top(name, a):
+        if q.operation == "mutation":
+            return CHANGES[name](a)
         one = {"issue": ISSUES, "project": PROJECTS, "document": DOCUMENTS, "team": TEAMS, "comment": COMMENTS}
         if name in one:
             if not (found := _by(one[name], a["id"])):
@@ -91,7 +101,7 @@ def key(query, variables):
 
 def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
     """ask(query, variables), which asks through both doors, checks that the answers are equal but for the order of a list that names no order and
-    for cursors, and gives the answer. `ask.kit` is the Agent, with what each tool was sent in `ran`."""
+    for cursors, and gives the answer; a change has to leave the same workspace too. `ask.kit` is the Agent, with what each tool was sent in `ran`."""
     kit, path = linear_agent_kit.use(test, fc_auth, fc_signin, fc_signlinear)
     kit.answers = dict(TOOLS)
     def even(v):
@@ -99,9 +109,14 @@ def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
             return {k: bool(x) if k == "endCursor" else even(x) for k, x in v.items()}
         return sorted((even(x) for x in v), key=lambda x: json.dumps(x, sort_keys=True)) if isinstance(v, list) else v
     def ask(query, variables=None):
+        before = copy.deepcopy(DATA)
         got = fc_linearagent.answer(path, "acme", query, variables or {}, time.monotonic() + 60)
+        after = copy.deepcopy(DATA)
+        put(before)
         test.assertEqual(even(got), even(key(query, variables or {})))
+        test.assertEqual(after, DATA)
         return got
+    test.addCleanup(put, copy.deepcopy(DATA))
     ask.kit, ask.path = kit, path
     return ask
 

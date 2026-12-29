@@ -44,14 +44,23 @@ class Door:
             raise
 
     def pages(self, tool, arguments, most=PAGE):
-        """Every row a listing tool has, from all its pages."""
-        out = []
-        while True:
-            answer = self.read(tool, {**arguments, "limit": most, "skip": len(out)})
-            found = rows(answer)
-            out += found
-            if not found or not (answer.get("page") or {}).get("hasMore"):
-                return out
+        """Every row a listing tool has, from all its pages. Each page begins with the last row of the one before: when it is another one, the
+        list moved in between, so a row may have been skipped, and it is read again from the start."""
+        for _ in range(3):
+            out = []
+            while True:
+                answer = self.read(tool, {**arguments, "limit": most, "skip": max(0, len(out) - 1)})
+                found, page = rows(answer), answer.get("page")
+                if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool):  # to confirm with the real server
+                    raise Changed
+                if out and (not found or found[0].get("id") != out[-1].get("id")):
+                    break
+                out += found[1:] if out else found
+                if not page["hasMore"]:
+                    return out
+                if len(found) < 2:  # more is said to follow, and none comes
+                    raise Changed
+        raise RuntimeError("What was asked for kept changing in Linear while it was read, so it was not read whole. Try again in a moment.")
 
     def entities(self, kind, ids, select):
         """The rows of `kind` for each of `ids`, in their order, None for one Linear does not have."""
@@ -67,6 +76,8 @@ class Door:
             if not missing(e):
                 raise
             return [None] if len(ids) == 1 else [row for i in ids for row in self._some(kind, [i], select)]
+        if len(ids) == len(found) == 1:  # also one asked for by its slug, its address or a former identifier
+            return found
         by = {str(row.get(k)).lower(): row for row in found for k in ("id", "identifier", "slugId", "url") if row.get(k)}
         return [by.get(str(i).lower()) for i in ids]
 
