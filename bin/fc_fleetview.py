@@ -73,7 +73,7 @@ def gh_states(gh_repo, numbers):
     query = f"query($o: String!, $n: String!) {{ repository(owner: $o, name: $n) {{ {fields} }} }}"
     try:
         p = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}", "-F", f"o={owner}", "-F", f"n={name}"],
-                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+                           capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
         found = ((json.loads(p.stdout) or {}).get("data") or {}).get("repository") or {} if p.stdout.strip() else {}
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return {}
