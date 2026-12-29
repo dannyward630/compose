@@ -546,6 +546,7 @@ class GrokStart(unittest.TestCase):
     def test_a_dialog_before_the_brief_is_named_after_grok_and_left_for_the_person(self):
         text, sent = self.refused(refuse="agent_blocked")
         self.assertIn("waits at a Grok dialog", text)
+        self.assertIn("--role 'qa; sign in' 'Your brief is", self.refused(refuse="agent_blocked", role="qa; sign in")[0])  # free text in a line to copy
         self.assertEqual(sent, ["prompt"]); self.assertNotIn(("tab", "close", "w9:t3"), self.calls)
 
     def test_the_sign_in_screen_is_looked_for_after_the_wait(self):

@@ -365,7 +365,7 @@ def crew_hold(proj, record, tab, pane, why, text, then, first):
     crew_up(proj, name)
     write_report(proj, name, "blocked", f"{why}: {dialog}", **({"asked": first} if asked else {}))
     crew_attention(proj, name, "blocked", dialog)
-    sys.exit(f"teammate {name} came up but {text}: {dialog}\nIts tab {record['title']!r} is left open {then}: compose crew prompt --project {proj.name} --role {record['role']} {shlex.quote(first)}")
+    sys.exit(f"teammate {name} came up but {text}: {dialog}\nIts tab {record['title']!r} is left open {then}: compose crew prompt --project {proj.name} --role {shlex.quote(record['role'])} {shlex.quote(first)}")
 
 def crew_unstart(proj, name, pane, tab):
     """Undo a crew start that did not take: stop what runs in its pane, close its tab (and the pane, where a host makes one without a

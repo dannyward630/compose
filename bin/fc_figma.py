@@ -1,4 +1,4 @@
-import argparse, json, os, re, sys, time
+import argparse, json, os, re, shlex, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import fc_core, fc_config, fc_tasks, fc_linear, fc_models, fc_textmodel, fc_herdr, fc_fleet, fc_layers, fc_crew, fc_init, fc_figmaplan, fc_figmanodes, fc_figmashots, fc_figmascope, fc_framelink, fc_designmatch, fc_figmatree, fc_figmaauth
@@ -155,7 +155,7 @@ def cmd_designcrews(a):
     live = set(in_space)
     for m in metas:  # a running builder keeps its task: starting it again only fails, and would read as a failure to retry
         if running[m["id"]] in live:
-            print(f"design-{m['id']} is already running; steer it with: compose crew prompt --project {proj.name} --role design-{m['id']} \"...\"")
+            print(f"design-{m['id']} is already running; steer it with: compose crew prompt --project {proj.name} --role {shlex.quote('design-' + m['id'])} \"...\"")
     metas = [m for m in metas if running[m["id"]] not in live]
     cap = a.max or cfg.get("design_concurrency") or DESIGN_CONCURRENCY  # never the config's `parallel`: Figma's per-minute write rate limit sets it
     # designcrews exits once the builders start, so nothing can start the rest later: the queued ids are printed with the command.

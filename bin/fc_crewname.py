@@ -1,5 +1,5 @@
 """`crew start`'s check that nothing of the teammate's name is in the way."""
-import json, sys
+import json, shlex, sys
 from pathlib import Path
 import fc_fleet, fc_reports, fc_blocks
 
@@ -17,10 +17,10 @@ def free_name(proj, rec, name, role, live, space):
             fc_fleet.close_agent(ag)
             live = [x for x in live if x is not ag]
         elif ag is mine:
-            sys.exit(f"{name} is already running; steer it with: compose crew prompt --project {slug} --role {role} \"...\"")
+            sys.exit(f"{name} is already running; steer it with: compose crew prompt --project {slug} --role {shlex.quote(role)} \"...\"")
         else:
             sys.exit(f"{name} is held by a block that is not this record's teammate (its record names {c.get('space')}): {fc_blocks.block_text(ag)}; "
-                     f"close it with `compose crew stop --project {slug} --role {role} --force` or in the host, then start again")
+                     f"close it with `compose crew stop --project {slug} --role {shlex.quote(role)} --force` or in the host, then start again")
     return live
 
 def stop_check(proj, c, name, role, force, agents):
@@ -30,7 +30,7 @@ def stop_check(proj, c, name, role, force, agents):
     gone = fc_fleet.tab_closed(c, agents)
     if last.get("state") != "done" and not gone and not force:
         sys.exit(f"{name} has not reported done (last: {last.get('state', 'nothing')} {last.get('message', '')!r}); "
-                 f"read it with `compose crew read --project {Path(proj).name} --role {role} --lines 60`, or pass --force to close it anyway")
+                 f"read it with `compose crew read --project {Path(proj).name} --role {shlex.quote(role)} --lines 60`, or pass --force to close it anyway")
     return gone
 
 def close_holders(proj, c, agents, force):

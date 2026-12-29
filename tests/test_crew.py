@@ -103,6 +103,7 @@ class Crew(unittest.TestCase):
         self.assertIn("not this record's teammate (its record names wA): w9:p5 in w9, status working", code)
         self.assertIn("compose crew stop --project shop --role handtest --force", code)
         self.assertNotIn("already running", code)
+        self.assertIn("--role 'Hand;test' --force", self.handtest([{"name": "shop-hand-test", "workspace_id": "w9", "pane_id": "w9:p5", "agent_status": "working"}], role="Hand;test")[0])  # free text in a line to copy
         self.assertEqual([c for c in calls if c[0] in ("tab", "pane") and c[1] in ("close", "create")], [])
 
     def test_start_reuses_the_name_of_a_teammate_that_reported_done_and_refuses_one_that_has_not(self):  # #571
