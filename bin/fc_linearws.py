@@ -154,7 +154,8 @@ def verb_doc_search(a):
     term = " ".join(a.target[1:]) or a.search
     if not term:
         sys.exit('doc search needs terms: compose linear doc search "<terms>"')
-    if fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY):  # a browser sign-in: fc_linearagent looks through the titles
-        print("(only documents with this in their title are found with a browser sign-in, not ones with it in their text)", file=sys.stderr)
     docs = fc_linear.linear_gql("query($t: String!) { searchDocuments(term: $t, first: 50) { nodes { id title updatedAt url project { name } } } }", {"t": term})["searchDocuments"]["nodes"]
+    if fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY):  # a browser sign-in: fc_linearagent looks through the titles
+        print("(only documents with this in their title are found with a browser sign-in, not ones with it in their text"
+              + ("; these are 50, the most it gives, so there may be more: search for more words)" if len(docs) == 50 else ")"), file=sys.stderr)
     out(a, docs, lambda d: f"{d['id']} {d['updatedAt'][:10]} {d['title']}" + (f" ({d['project']['name']})" if d.get("project") else ""))

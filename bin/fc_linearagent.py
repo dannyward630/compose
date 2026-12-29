@@ -15,6 +15,7 @@ CHANGED = "Linear changed how its tools work, and this compose is older than tha
 
 ROOTS = {}     # (operation, root field) -> resolver(door, field): the thing, the whole list of a connection, or None
 FIELDS = {}    # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))}
+MAYBE = {}     # kind -> the tool's names of what may be empty, and which Linear may then leave out (to confirm with the real server)
 EXPECTED = {}  # tool -> the inputs compose sends it, nested ones by dots: what the check of the tools compares
 
 
@@ -46,19 +47,23 @@ class Door:
 
     def pages(self, tool, arguments, most=PAGE):
         """Every row a listing tool has, from all its pages. Each page begins with the last row of the one before: when it is another one, the
-        list moved in between, so a row may have been skipped, and it is read again from the start."""
+        list moved in between, so a row may have been skipped, and it is read again from the start. A list of several pages ends with a look at
+        the first one again: a row that is there now and was not read came from a page still to be read, while another one's end kept the pages in step."""
+        first = {**arguments, "limit": most, "skip": 0}
         for _ in range(3):
             out = []
             while True:
                 answer = self.read(tool, {**arguments, "limit": most, "skip": max(0, len(out) - 1)})
                 found, page = rows(answer), answer.get("page")
-                if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool):  # to confirm with the real server
+                if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool) or not all(row.get("id") for row in found):  # to confirm with the real server
                     raise Changed
-                if out and (not found or found[0].get("id") != out[-1].get("id")):
+                if out and (not found or found[0]["id"] != out[-1]["id"]):
                     break
                 out += found[1:] if out else found
                 if not page["hasMore"]:
-                    return out
+                    if len(out) <= most or {row.get("id") for row in rows(self.read(tool, first))} <= {row["id"] for row in out}:
+                        return out
+                    break
                 if len(found) < 2:  # more is said to follow, and none comes
                     raise Changed
         raise RuntimeError("What was asked for kept changing in Linear while it was read, so it was not read whole. Try again in a moment.")
@@ -100,8 +105,8 @@ def items(value):
     return value
 
 def missing(refused):
-    """Whether a refusal says that a thing is not there. To confirm with the real server."""
-    return "not found" in refused.text.lower() or "does not exist" in refused.text.lower()
+    """Whether a refusal says that a thing is not there, and not a field or a tool. To confirm with the real server."""
+    return not refused.suspect and ("not found" in refused.text.lower() or "does not exist" in refused.text.lower())
 
 def select(kind, tree):
     """What a tool is asked to give of `kind` for the fields in `tree`, its id always."""
@@ -115,10 +120,11 @@ def select(kind, tree):
     return out
 
 def thing(kind, row, door):
-    """The row of a tool as a thing of `kind`: each field is read when it is asked for, and one that was selected and is not there is Changed."""
+    """The row of a tool as a thing of `kind`: each field is read when it is asked for, and one that was selected and is not there is Changed,
+    or None when it may be empty (MAYBE)."""
     def value(name, how, read):
         def get(arguments):
-            if name and name not in row:
+            if name and name not in row and name not in MAYBE.get(kind, ()):
                 raise Changed
             return read(row.get(name), row, door)
         return get
@@ -196,15 +202,13 @@ def gave(kind, id, text):
     _given[kind, id] = text or ""
 
 def check(door, kind, id):
-    """Read the text again right before it is written over. RuntimeError when it is not the one this process was last given, or it was given none."""
+    """Read the text again right before it is written over. RuntimeError when it is not the one this process was last given, or it was given none.
+    It compares with the last text given, not with the one an edit was built from: whoever reads twice builds from the second."""
     if (_text(door, kind, id) or "") != _given.get((kind, id)):
         raise RuntimeError(f"The {kind.lower()} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
 
 def _text(door, kind, id):
-    row = _there(door, kind, id, {"id": True, "content": True})
-    if "content" not in row:
-        raise Changed
-    return row["content"]
+    return _there(door, kind, id, {"id": True, "content": True}).get("content")  # to confirm with the real server: that two reads are equal
 # -----
 
 def _nodes(connection):
@@ -225,7 +229,7 @@ def _content(kind):
     def read(value, row, door):
         gave(kind, row["id"], value)
         return value
-    return "content", True, read
+    return "content", True, read  # to confirm with the real server: that content comes whole
 
 # To confirm with the real server, all down to FIELDS["Document"]: the names and forms of these fields, in a list and alone.
 def _some_of(name, kind):
@@ -253,12 +257,14 @@ def _lead(value, row, door):
         raise Changed
     return value
 
+PARENTS = ("Project", "Initiative", "Team", "Issue", "Release", "Cycle")  # what a document can be in, by ListDocuments' parent.type
+
 def _parent(value, row, door):
     """The project a document is in, None for one that is in something else."""
     if value is None:
         return None
     kind = isinstance(value, dict) and (value.get("entityName") or value.get("type"))
-    if not kind or kind == "Project" and not (value.get("id") and value.get("name")):
+    if kind not in PARENTS or kind == "Project" and not (value.get("id") and value.get("name")):
         raise Changed
     return {"id": value["id"], "name": value["name"]} if kind == "Project" else None
 
@@ -269,6 +275,8 @@ FIELDS["Project"] = {
     "status": ("status", True, _status), "lead": ("lead", {"select": {"id": True, "name": True}}, _lead),
     "teams": _some_of("teams", "Team"), "projectMilestones": _some_of("milestones", "ProjectMilestone")}
 FIELDS["Document"] = {**{name: (name, True, plain) for name in ("id", "title", "url", "createdAt", "updatedAt")}, "content": _content("Document"), "project": ("parent", True, _parent)}
+
+MAYBE.update(Project=("content", "description", "targetDate", "lead"), Document=("content", "parent"), ProjectMilestone=("targetDate",))
 
 def _only(arguments, *known):
     for name in arguments:
@@ -290,22 +298,26 @@ def project_thing(door, row, tree):
     return out
 
 def _documents(door, project, arguments, tree):
-    """Every document of the project with the id `project`, the newest first and always in one order; the texts ten in a call."""
+    """Every document of the project with the id `project`, the newest first and always in one order; the texts ten in a call. For the question
+    whether anything changed, which sees 50, the newest is the one changed last."""
     _only(arguments, "first", "after")
+    by = "updatedAt" if {f.name for f in tree} == {"id", "updatedAt"} else "createdAt"
     listed = select("Document", [f for f in tree if f.name not in ("content", "project")])
     try:
-        found = door.pages("ListDocuments", {"parent": {"type": "Project", "id": project}, "select": {**listed, "createdAt": True}})
+        found = door.pages("ListDocuments", {"parent": {"type": "Project", "id": project}, "select": {**listed, by: True}})
     except Refused as e:
         raise _gone("Project") if missing(e) else e
-    if any(not isinstance(row.get(k), str) for row in found for k in ("id", "createdAt")):
+    if not found:
+        _there(door, "Project", project, {"id": True})  # a project that is gone is not one without documents
+    if any(not isinstance(row.get(by), str) for row in found):
         raise Changed
-    found.sort(key=lambda row: (row["createdAt"], row["id"]), reverse=True)
+    found.sort(key=lambda row: (row[by], row["id"]), reverse=True)
     return [{**d, "project": {"id": project}} for d in _with_texts(door, found, tree)]
 
 def _with_texts(door, found, tree):
     if any(f.name == "content" for f in tree):
         texts = door.entities("Document", [row["id"] for row in found], {"id": True, "content": True})
-        found = [{**row, "content": text.get("content")} if "content" in text else row for row, text in zip(found, texts) if text and not text.get("trashed")]  # one deleted since is gone
+        found = [{**row, "content": text.get("content")} for row, text in zip(found, texts) if text and not text.get("trashed")]  # one deleted since is gone
     return [thing("Document", row, door) for row in found]
 
 def _newest(door, project, arguments, field):
@@ -313,10 +325,11 @@ def _newest(door, project, arguments, field):
     if arguments != {"first": 1, "orderBy": "updatedAt", "includeArchived": True} or [f.name for f in field.tree] != ["nodes"] or {f.name for f in _nodes(field)} != {"id", "updatedAt"}:
         raise Unknown("issues")
     found = rows(door.read("ListIssues", {"view": {"type": "Project", "projectId": project}, "archiveMode": "all", "orderBy": "updatedAt", "orderDirection": "DESC",
-                                          "limit": 1, "select": {"id": True, "updatedAt": True}}))
-    if any("updatedAt" not in row for row in found):
+                                          "limit": 2, "select": {"id": True, "updatedAt": True}}))
+    when = [row.get("updatedAt") for row in found]
+    if not all(isinstance(w, str) for w in when) or when != sorted(when, reverse=True):  # two, to see that the newest does come first
         raise Changed
-    return found
+    return found[:1]
 
 @root("project")
 def _project(door, field):
@@ -329,23 +342,25 @@ def _project(door, field):
 def _projects(door, field):
     """By an id or a slug one call, by a name all that the person can see, 50 in a call."""
     _only(field.arguments, "filter", "first", "after")
-    wanted, tree = field.arguments.get("filter"), _nodes(field)
+    wanted, tree, found = field.arguments.get("filter"), _nodes(field), []
+    def passing(rows):
+        if any(not isinstance(row.get(k), str) for row in rows for k in ("id", "name", "slugId")):
+            raise Changed
+        return [row for row in rows if fc_lineargql.passes({k: row[k] for k in ("id", "name", "slugId")}, wanted)]
     way = wanted["or"][0] if wanted and len(wanted.get("or") or ()) == 1 else wanted or {}
     name, want = next(iter(way.items())) if len(way) == 1 else (None, None)
-    if name in ("id", "slugId") and isinstance(want, dict) and set(want) == {"eq"}:
+    one = name in ("id", "slugId") and isinstance(want, dict) and set(want) == {"eq"}
+    if one:
         known = _slugs.get((door.holder, want["eq"]))
         if known and not _own(tree):
             return [project_thing(door, {"id": known}, tree)]
-        found = [row for row in door.entities("Project", [want["eq"]], {**select("Project", _own(tree)), "name": True, "slugId": True}) if row and not row.get("trashed")]
-    else:
+        found = passing([row for row in door.entities("Project", [want["eq"]], {**select("Project", _own(tree)), "name": True, "slugId": True}) if row and not row.get("trashed")])
+    if not found and not (one and name == "id"):  # also for a slug that was not found: to confirm with the real server, that it takes one
         listed = select("Project", [f for f in _own(tree) if f.name != "content"])
-        found = door.pages("ListProjects", {"view": {"type": "All"}, "orderBy": "createdAt", "select": {**listed, "name": True, "slugId": True}})
-    if any(not isinstance(row.get(k), str) for row in found for k in ("id", "name", "slugId")):
-        raise Changed
-    found = [row for row in found if fc_lineargql.passes({k: row[k] for k in ("id", "name", "slugId")}, wanted)]
+        found = passing(door.pages("ListProjects", {"view": {"type": "All"}, "orderBy": "createdAt", "select": {**listed, "name": True, "slugId": True}}))
+        if any(f.name == "content" for f in tree):
+            found = [{**row, "content": _text(door, "Project", row["id"])} for row in found]
     _slugs.update({(door.holder, row["slugId"]): row["id"] for row in found})
-    if any(f.name == "content" and "content" not in row for f in tree for row in found):
-        found = [{**row, "content": _text(door, "Project", row["id"])} for row in found]
     return [project_thing(door, row, tree) for row in found]
 
 def _document_thing(door, id, tree):

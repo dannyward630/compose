@@ -1,6 +1,7 @@
 import hermetic  # first: no test sees the real home
 import json, os, sys, time, unittest
 from pathlib import Path
+from unittest import mock
 os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
@@ -13,6 +14,9 @@ PROJECT, DOCUMENT = uid(7, 1), uid(8, 1)
 READ_DOCUMENT = "query($id: String!) { document(id: $id) { id title content url project { id name } } }"
 WRITE_DOCUMENT = "mutation($id: String!, $in: DocumentUpdateInput!) { documentUpdate(id: $id, input: $in) { success } }"
 DOCUMENTS = "query($p: String!, $after: String) { project(id: $p) { documents(first: 50, after: $after) { pageInfo { hasNextPage endCursor } nodes { %s } } } }"
+SLUG = "a1b2c3d4e5f6"
+STAMP = """query($slug: String!) { projects(filter: {slugId: {eq: $slug}}) { nodes { issues(first: 1, orderBy: updatedAt, includeArchived: true) {
+  nodes { id updatedAt } } documents(first: 50) { pageInfo { hasNextPage } nodes { id updatedAt } } } } }"""
 CREATE = "mutation($in: DocumentCreateInput!) { documentCreate(input: $in) { document { id title url content } } }"
 
 
@@ -58,30 +62,32 @@ class Doors(unittest.TestCase):
     def test_titles_cost_a_call_a_page_and_texts_one_for_ten(self):
         for n in range(57):
             linear_world._new_document({"input": {"title": f"Note {n}", "content": f"Text {n}", "projectId": PROJECT}})
-        self.assertEqual(self.calls(DOCUMENTS % "id title url", {"p": PROJECT})[1], ["ListDocuments"] * 2)
+        self.assertEqual(self.calls(DOCUMENTS % "id title url", {"p": PROJECT})[1], ["ListDocuments"] * 3)  # two pages, and a last look at the first
         got, ran = self.calls(DOCUMENTS % "id content project { id }", {"p": PROJECT})
-        self.assertEqual(ran, ["ListDocuments"] * 2 + ["RetrieveEntities"] * 6)
+        self.assertEqual(ran, ["ListDocuments"] * 3 + ["RetrieveEntities"] * 6)
         self.assertEqual(len(self.answer(DOCUMENTS % "id content project { id }", {"p": PROJECT, "after": None})["project"]["documents"]["nodes"]), 50)
         self.assertTrue(got["project"]["documents"]["pageInfo"]["hasNextPage"])
 
     def test_a_list_that_moves_between_two_pages_is_read_again(self):
-        for n in range(57):
-            linear_world._new_document({"input": {"title": f"Note {n}", "content": "", "projectId": PROJECT}})
-        listed, moved = self.ask.kit.answers["ListDocuments"], []
-        def moving(a):
-            if a["skip"] and not moved:  # somebody edits a document of the second page after the first was read
-                moved.append(linear_world.DOCUMENTS[0].update(updatedAt="2026-12-29T09:00:00.000Z"))
-            return listed(a)
-        self.ask.kit.answers["ListDocuments"] = moving
-        first = self.answer(DOCUMENTS % "id", {"p": PROJECT})["project"]["documents"]
-        rest = self.answer(DOCUMENTS % "id", {"p": PROJECT, "after": first["pageInfo"]["endCursor"]})["project"]["documents"]
-        self.assertEqual({d["id"] for d in first["nodes"] + rest["nodes"]}, {d["id"] for d in linear_world.DOCUMENTS})
+        made = [linear_world._new_document({"input": {"title": f"Note {n}", "content": "", "projectId": PROJECT}}) for n in range(57)]
+        listed = self.ask.kit.answers["ListDocuments"]
+        for gone in (None, made[0]["document"]):  # one deleted as well leaves the second page where it was
+            moved, old = [], linear_world.DOCUMENTS[0]
+            old["updatedAt"] = "2026-12-11T08:00:00.000Z"
+            def moving(a):
+                if a["skip"] and not moved:  # somebody edits a document of the second page after the first was read
+                    moved.append(old.update(updatedAt="2026-12-29T09:00:00.000Z"))
+                    if gone:
+                        linear_world.DOCUMENTS.remove(gone)
+                return listed(a)
+            self.ask.kit.answers["ListDocuments"] = moving
+            first = self.answer(DOCUMENTS % "id", {"p": PROJECT})["project"]["documents"]
+            rest = self.answer(DOCUMENTS % "id", {"p": PROJECT, "after": first["pageInfo"]["endCursor"]})["project"]["documents"]
+            self.assertEqual({d["id"] for d in first["nodes"] + rest["nodes"]}, {d["id"] for d in linear_world.DOCUMENTS})
 
     def test_whether_anything_changed_takes_two_calls_and_is_the_same_text_until_it_did(self):
-        query = """query($slug: String!) { projects(filter: {slugId: {eq: $slug}}) { nodes { issues(first: 1, orderBy: updatedAt, includeArchived: true) {
-          nodes { id updatedAt } } documents(first: 50) { pageInfo { hasNextPage } nodes { id updatedAt } } } } }"""
         def stamp():
-            got, ran = self.calls(query, {"slug": "a1b2c3d4e5f6"})
+            got, ran = self.calls(STAMP, {"slug": SLUG})
             return json.dumps(got, sort_keys=True), ran
         first, _ = stamp()
         self.assertIn(uid(9, 7), first)  # the newest one is archived
@@ -90,6 +96,34 @@ class Doors(unittest.TestCase):
         self.assertEqual(stamp(), (first, ["ListDocuments", "ListIssues"][::-1]))
         linear_world.DOCUMENTS[0]["updatedAt"] = "2026-12-29T09:00:00.000Z"
         self.assertNotEqual(stamp()[0], first)
+
+    def test_a_change_to_the_oldest_of_sixty_documents_is_seen(self):
+        for n in range(57):
+            linear_world._new_document({"input": {"title": f"Note {n}", "content": "", "projectId": PROJECT}})
+        before = self.answer(STAMP, {"slug": SLUG})
+        linear_world.DOCUMENTS[0]["updatedAt"] = "2026-12-29T09:00:00.000Z"
+        self.assertNotEqual(self.answer(STAMP, {"slug": SLUG}), before)
+
+    def test_what_is_not_as_compose_takes_it_to_be_is_said_and_never_read_as_nothing(self):
+        answers, by_slug = self.ask.kit.answers, "query($s: String!) { projects(filter: {slugId: {eq: $s}}) { nodes { id name } } }"
+        real = dict(answers)
+        def refused(query, variables, error, text, **changed):
+            answers.update(real, **changed)
+            fc_linearagent._titles.clear()
+            with self.assertRaisesRegex(error, text):
+                self.answer(query, variables)
+        with mock.patch.object(fc_linearagent.fc_linearmcp, "tools", return_value=[{"name": "RetrieveEntities"}]):
+            refused(by_slug, {"s": SLUG}, fc_linearagent.Refused, "slugId", RetrieveEntities="Field 'slugId' does not exist on Project")
+        refused(DOCUMENTS % "id", {"p": uid(7, 99)}, RuntimeError, "^Entity not found: Project$", ListDocuments={"page": {"hasMore": False}, "documents": []})
+        refused(DOCUMENTS % "id", {"p": PROJECT}, fc_linearagent.Changed, "", ListDocuments={"page": {"hasMore": False}, "documents": [{"createdAt": "2026-12-01"}]})
+        refused(STAMP, {"slug": SLUG}, fc_linearagent.Changed, "", ListIssues=lambda a: {"issues": real["ListIssues"](a)["issues"][::-1]})
+        refused(READ_DOCUMENT, {"id": DOCUMENT}, fc_linearagent.Changed, "",
+                RetrieveEntities={"entities": [{"id": DOCUMENT, "title": "", "content": "", "url": "", "parent": {"entityName": "Folder", "id": "1", "name": "F"}}]})
+        refused(READ_DOCUMENT, {"id": DOCUMENT}, fc_linearagent.Changed, "", RetrieveEntities={"entities": [{"id": DOCUMENT, "content": "", "url": "", "parent": None}]})
+        answers.update(real, RetrieveEntities="Project not found")
+        self.assertEqual(self.answer(by_slug, {"s": SLUG})["projects"]["nodes"], [{"id": PROJECT, "name": "Shop"}])  # found in the list
+        answers["RetrieveEntities"] = {"entities": [{"id": DOCUMENT, "title": "Empty", "url": "u"}]}
+        self.assertEqual(self.answer(READ_DOCUMENT, {"id": DOCUMENT})["document"], {"id": DOCUMENT, "title": "Empty", "url": "u", "content": None, "project": None})
 
     def test_a_search_goes_through_every_title_once_for_terms_in_a_row(self):
         search = "query($t: String!) { searchDocuments(term: $t, first: 50) { nodes { id title url content createdAt updatedAt project { id name } } } }"

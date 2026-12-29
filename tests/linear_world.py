@@ -212,7 +212,7 @@ def _documents(a):
         return "Project not found"
     return page("documents", [_document_row(d) for d in sorted(DOCUMENTS, key=lambda d: d["updatedAt"], reverse=True) if "parent" not in a or d["project"] == a["parent"]["id"]], a)
 
-@_tool("ListIssues", lambda a: a["limit"] == 1)
+@_tool("ListIssues", lambda a: a["limit"] == 2)
 def _newest(a):
     assert (a["archiveMode"], a["orderBy"], a["orderDirection"]) == ("all", "updatedAt", "DESC")
     return page("issues", sorted((i for i in ISSUES if i["project"] == a["view"]["projectId"]), key=lambda i: i["updatedAt"], reverse=True), a)
