@@ -551,14 +551,20 @@ def manager_reentry():
         if not fc_manager.is_manager(main, pane):
             return []
         projects, handoff = fc_manager.manager_projects(main, pane), fc_manager.manager_handoff(main, pane)
+        program, factory = fc_hooks.hook_program(), fc_manager.holds_factory(main, pane)
         read = (f"Read your handoff {handoff} first: teammates live, open questions, decisions, focus." if handoff.exists()
                 else f"You have no handoff yet at {handoff}; write one when compose asks.")
     except Exception:
         return []
     names = ", ".join(p.name for p in projects) or "the factory"
+    watch = "Never start a compose watch or compose factory watch yourself: the Stop hook parks one after each of your turns and its event wakes you."
+    if program and not any(ev == "Stop" for ev, *_ in program.get("hooks", ())):
+        own = [f"`compose watch --repo {p.parent.parent} --project {p.name} --from orchestrator --timeout 240`" for p in projects] + ["`compose factory watch --timeout 240`"] * factory
+        watch = (f"{program['name']} has no Stop hook of compose's, so nothing parks a watch for you: run {' and '.join(own)} in the foreground, one after the other, "
+                 "act on the lines each prints, and run them again; an `event timeout` line (exit 2) means nothing happened.")
     return [f"Your context was just compacted; you are the engineering manager for {names} in {main}.", read,
             *(f"Run `compose status --repo {p.parent.parent} --project {p.name}` and `compose watch --repo {p.parent.parent} --project {p.name} --now`" for p in projects),
-            "Never start a compose watch or compose factory watch yourself: the Stop hook parks one after each of your turns and its event wakes you.",
+            watch,
             "Re-read the product owner's open questions in the handoff before acting; say where you are only when they ask, or when their "
             "prompt comes after a while away: the prompt hook says so, and you open with what happened and what waits on them."]
 

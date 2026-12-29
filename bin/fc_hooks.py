@@ -379,6 +379,16 @@ def wake_notes(session, repo):
     the manager's pane, so one that never loaded the skill gets no record of it here (loaded_skill)."""
     return _notes(lambda: skill_notice(session) if os.environ.get("COMPOSE_ROLE") or loaded_skill(session) else None, lambda: waiting_note({"cwd": str(repo)}))
 
+def hook_program():
+    """The fc_harness row of the program this hook runs in, {} for Claude Code. The transcript in the hook's input tells it first: Codex gives
+    a hook no $CODEX_THREAD_ID, and a session started from another program's shell still carries that one's variable."""
+    try:
+        path = json.load(sys.stdin).get("transcript_path")
+    except (OSError, ValueError, AttributeError):
+        path = None
+    key = next((k for k in fc_harness.rows() if fc_harness.home_dir(k).resolve() in Path(path).resolve().parents), None) if path else fc_config.session_harness()
+    return fc_harness.HARNESSES.get(key, {})
+
 def cmd_skillcheck(a):
     """Claude Code UserPromptSubmit and PostToolUse(Skill) hook: a session with a role, or one that loaded the compose skill
     (the Skill tool, or a typed /compose command), hears once when the skill's files changed, and a session the product owner prompts
