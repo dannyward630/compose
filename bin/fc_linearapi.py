@@ -222,12 +222,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def fetch_upload(url):
     """(bytes, content type) of a Linear upload. The key goes to uploads.linear.app only, as the Authorization header (never in argv,
-    a url, or a file); a redirect, which Linear answers with for a signed copy, is followed without it."""
-    opener, hop, headers, again = urllib.request.build_opener(_NoRedirect), 0, {"Authorization": _authorization()}, True
+    a url, or a file); a redirect, which Linear answers with for a signed copy, is followed without it. A sign-in's token is not sent at all:
+    a tool gives a signed address, fetched like a redirect."""
+    holder = fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY)
+    opener, hop, headers, again = urllib.request.build_opener(_NoRedirect), 0, {} if holder else {"Authorization": _authorization()}, True
     while True:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme != "https" or (hop == 0 and parts.hostname != UPLOAD_HOST):
             raise RuntimeError(f"not a Linear upload: {url.split('?')[0]} (compose sends the key to https://{UPLOAD_HOST}/ only)")
+        if hop == 0 and holder:
+            import fc_linearagent
+            url, hop = fc_linearagent.signed_address(fc_config.AUTH_PATH, holder, url), 1
+            continue
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as r:
                 data = r.read(UPLOAD_LIMIT + 1)

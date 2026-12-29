@@ -69,6 +69,8 @@ def key(query, variables):
     """What Linear's ordinary API answers to a question about DATA. RuntimeError "Entity not found: ..." for a thing it lacks."""
     q = fc_lineargql.parse(query, variables)
     def top(name, a):
+        if name in WRITES:
+            return WRITES[name](a)
         one = {"issue": ISSUES, "project": PROJECTS, "document": DOCUMENTS, "team": TEAMS, "comment": COMMENTS}
         if name in one:
             if not (found := _by(one[name], a["id"])):
@@ -107,10 +109,42 @@ def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
 
 
 TOOLS = {}  # tool -> its answer for the arguments, a text for a refusal; see linear_agent_kit.Agent.answers
+WRITES = {}  # mutation -> what the ordinary API answers for its arguments, DATA left as it is
 
 
 # ---------- group: teams, people, labels, files, the viewer ----------
-TOOLS["GetCurrentUser"] = lambda a: {"user": {"id": USERS[0]["id"], "name": USERS[0]["name"], "email": USERS[0]["email"], "organization": {"id": ORGANIZATION["id"], "name": "Acme", "slug": "acme", "url": "https://linear.app/acme"}}}
+TOOLS["GetCurrentUser"] = lambda a: {"user": {"id": USERS[0]["id"], "name": USERS[0]["name"], "email": USERS[0]["email"], "organization": {"id": ORGANIZATION["id"], "name": "Acme", "slug": "acme", "url": "https://linear.app/acme"}, "displayName": USERS[0]["displayName"]}}
+
+def _state_row(s):
+    return {"id": s["id"], "name": s["name"], "stateType": "duplicate" if s["name"] == "Duplicate" else s["type"], "position": s["position"]}
+
+def _label_row(l):
+    parent = _by(LABELS, l["parent"])
+    return {"id": l["id"], "name": l["name"], "isGroup": l["isGroup"], "groupType": l["groupType"], "parent": parent and {"id": parent["id"], "name": parent["name"]}}
+
+def _team_row(t):
+    return {**t, "issueStates": _page([_state_row(s) for s in STATES], {"limit": 250})}
+
+def _page(rows, a):
+    at, most = a.get("skip", 0), a["limit"]
+    more = at + most < len(rows)
+    return {"items": rows[at:at + most], "page": {"offset": at, "count": len(rows[at:at + most]), "totalCount": len(rows), "hasMore": more, **({"nextOffset": at + most} if more else {})}}
+
+def _list_labels(a):
+    found = [_label_row(l) for l in LABELS if a.get("name", l["name"]).lower() == l["name"].lower()]
+    return _page(found[::-1] if a.get("orderBy") == "createdAt" else sorted(found, key=lambda l: l["name"]), a)  # LABELS has the oldest first
+
+def _retrieve_teams(a):
+    found = [_team_row(t) for e in a["entities"] if (t := _by(TEAMS, e["id"]))]
+    return {"entities": found} if found else "Entity not found: Team"
+
+MADE = uid(4, 99)  # the id of a label either door makes
+TOOLS["RetrieveEntities"] = _retrieve_teams
+TOOLS["ListTeams"] = lambda a: _page([_team_row(t) for t in TEAMS], a)
+TOOLS["ListUsers"] = lambda a: _page([u for u in USERS if a.get("query", "").lower() in u["email"]], a)
+TOOLS["ListIssueLabels"] = _list_labels
+TOOLS["CreateIssueLabel"] = lambda a: {"label": {"id": MADE, "name": a["name"]}}
+WRITES["issueLabelCreate"] = lambda a: {"success": True, "issueLabel": {"id": MADE, "name": a["input"]["name"]}}
 
 
 # ---------- group: reading tickets ----------

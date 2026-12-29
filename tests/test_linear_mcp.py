@@ -60,6 +60,15 @@ class Hook(unittest.TestCase):
         self.assertIn("compose linear --help", why)
         self.assertNotIn("--any-project", why)
 
+    def test_the_names_of_linear_s_server_are_pointed_to_their_commands(self):
+        for tool, ti, want in (("ListIssues", {}, "compose linear list"), ("CreateIssue", {}, "compose linear create"), ("UpdateIssue", {"issue": {"id": "ENG-7"}}, "compose linear update ENG-7"),
+                               ("PostComment", {"target": {"type": "Issue", "id": "ENG-7"}}, "compose linear comment ENG-7"), ("PostComment", {"target": {"type": "Project", "id": "p"}}, "has no verb"),
+                               ("RetrieveEntities", {"entities": [{"type": "Issue", "id": "ENG-7"}]}, "compose linear get ENG-7 --body"), ("RetrieveEntities", {"entities": [{"type": "Document", "id": "d1"}]}, "compose linear doc get d1"),
+                               ("RetrieveEntities", {"entities": [{"type": "Cycle", "id": "c"}]}, "has no verb"), ("SearchEntities", {"entityType": "Document"}, "compose linear doc search"),
+                               ("QueryIssueActivity", {"issues": [{"id": "ENG-7"}]}, "compose linear get ENG-7 --comments"), ("SuggestIssueProperties", {"field": "state"}, "compose linear states"),
+                               ("SuggestIssueProperties", {"field": "labels"}, "compose linear labels"), ("SuggestIssueProperties", {"field": "cycle"}, "has no verb")):
+            self.assertIn(want, self.decide(f"mcp__claude_ai_Linear__{tool}", **ti), (tool, ti))
+
     def test_every_command_a_reason_names_is_a_verb_compose_linear_has(self):
         known = {"get", "list", "create", "update", "comment", "cancel", "labels", "project", "repos", "doc", "next-task-id", *fc_linearws.VERBS}
         for name, use in fc.fc_hooks.LINEAR_USE.items():

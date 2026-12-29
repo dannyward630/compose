@@ -163,7 +163,7 @@ def cmd_planner(a):
     brief = fc_planner_brief.PLANNER_BRIEF.format(slug=proj.name, wt=wt, issue=issue, name=fc_herdr.agent_name(proj.name, role))
     repos = _known(wt)
     if fc_config.LINEAR_KEY and (a.issue or (proj / "linear.json").exists()):  # the issue is real: its board shows the plan is being written
-        fc_planstate.linear_planning(issue)
+        fc_planstate.linear_planning(issue, fc_crew.desktop_notify)
         fc_planstate.planner_started(proj, fc_herdr.agent_name(proj.name, role), issue)  # its `done` report moves the issue on
     print(fc_planner_brief.with_repos(fc_planner_brief.with_prd(brief, _prd(wt)), repos) + (f"\nProject notes from the team lead:\n{extra.strip()}\n" if extra.strip() else ""))
 
