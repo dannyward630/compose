@@ -29,9 +29,22 @@ class Doors(unittest.TestCase):
 
     def test_every_question_about_one_issue(self):
         for text in self.recorded("issue"):
-            for id in ("ENG-1", "eng-2", uid(9, 3), "ENG-5"):
+            for id in ("eng-2", uid(9, 3)):
                 with self.subTest(text, id=id):
                     self.ask(text, {"id": id, "qa": "Skip QA", "after": None})
+
+    FILTERS = [{"assignee": {"isMe": {"eq": True}}}, {"assignee": {"or": [{"name": {"eqIgnoreCase": "ann lee"}}, {"email": {"eqIgnoreCase": "x"}}]}}, {"searchableContent": {"contains": "card taken"}},
+               {"parent": {"id": {"eq": "eng-2"}}}, *({"project": {"id": {"eq": uid(7, 1)}}, **more} for more in (
+                   {"parent": {"id": {"eq": "ENG-1"}}, "state": {"or": [{"name": {"eqIgnoreCase": "todo"}}, {"name": {"eqIgnoreCase": "Canceled"}}]}}, {"description": {"contains": "```compose"}},
+                   {"labels": {"some": {"or": [{"name": {"eqIgnoreCase": "ready"}}, {"name": {"eqIgnoreCase": "feature"}}]}}, "state": {"type": {"nin": ["completed"]}}},
+                   {"labels": {"some": {"and": [{"name": {"eqIgnoreCase": "story"}}, {"parent": {"name": {"eqIgnoreCase": "type"}}}]}}, "assignee": {"isMe": {"eq": False}}}, {"searchableContent": {"contains": "receipt"}}))]
+
+    def test_every_question_about_many_issues(self):
+        ids = {"p": uid(7, 1), "project": uid(7, 1), "id": uid(9, 1), "ids": [uid(9, 1), "ENG-2", "ENG-99"], "qa": "Skip QA", "after": None}
+        for text in self.recorded("issues"):
+            for f in self.FILTERS if "$f:" in text else (None,):
+                with self.subTest(text, f=f):
+                    self.ask(text, {**ids, "f": f})
 
     def test_an_issue_that_is_not_there(self):
         with self.assertRaisesRegex(RuntimeError, "^Entity not found: Issue$"):

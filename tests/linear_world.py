@@ -174,6 +174,13 @@ def _listed(found, a):
 TOOLS["RetrieveEntities"] = _retrieve
 TOOLS["ListDocuments"] = lambda a: _listed([d for d in DOCUMENTS if d["project"] == a["parent"]["id"]], a)
 TOOLS["ListIssueLabels"] = lambda a: _listed([{**l, "parent": _by(LABELS, l["parent"])} for l in LABELS], a)
+def _list_issues(a):
+    view, mode = a["view"], a.get("archiveMode", "active")
+    found = [i for i in ISSUES if (mode == "all" or not i["archivedAt"]) and {"All": True, "Project": i["project"] == view.get("projectId"), "User": i["assignee"] == view.get("userId")}[view["type"]]]
+    return _listed([_issue_row(i) for i in sorted(found, key=lambda i: i[a["orderBy"]], reverse=a.get("orderDirection", "DESC") == "DESC")], a)
+
+TOOLS["ListIssues"] = _list_issues
+TOOLS["ListUsers"] = lambda a: _listed(USERS, a)
 COMMENTS.append({"id": uid(10, 2), "issue": uid(9, 3), "parent": uid(10, 1), "body": "Seen", "createdAt": "2026-12-22T08:00:00.000Z", "user": uid(1, 1)})
 ISSUES[2]["attachments"].append({"id": uid(12, 1), "title": "A plan", "sourceType": "github", "url": "https://github.com/acme/shop/pull/1"})
 

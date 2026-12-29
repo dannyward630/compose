@@ -185,7 +185,8 @@ def _viewer(door, field):
 # ---------- group: reading tickets ----------
 for _tool, _inputs in {
         "RetrieveEntities": ["entities.type", "entities.id", "selectByType"], "ListDocuments": ["parent.type", "parent.id", "limit", "skip", "select"],
-        "ListIssueLabels": ["view.type", "view.team.id", "includeGroups", "limit", "skip", "select"]}.items():
+        "ListIssueLabels": ["view.type", "view.team.id", "includeGroups", "limit", "skip", "select"], "GetCurrentUser": ["select"], "ListUsers": ["orderBy", "limit", "skip", "select"],
+        "ListIssues": ["view.type", "view.projectId", "view.userId", "view.facet", "archiveMode", "orderBy", "orderDirection", "limit", "skip", "select"]}.items():
     EXPECTED[_tool] = sorted({*EXPECTED.get(_tool, ()), *_inputs})  # another group may use the same tool
 
 # To confirm with the real server, all down to FIELDS["Issue"]: the names and forms of an issue's fields. What is not as it is written here is Changed.
@@ -377,6 +378,105 @@ def _issue(door, field):
     if not row:
         raise RuntimeError("Entity not found: Issue")  # the ordinary API's own words, which callers compare
     return thing("Issue", row, door)
+
+# ----- lists of issues
+FACTS = select("Issue", [fc_lineargql.Field(name, {}, (fc_lineargql.Field("identifier", {}, ()),) if name == "parent" else ()) for name in (
+    "id", "identifier", "title", "url", "state", "labels", "parent", "project", "assignee", "createdAt", "updatedAt", "archivedAt")])  # what a list is chosen by
+
+def _covered(asked, held):
+    """Whether a row selected with `held` has all that the selection `asked` wants."""
+    return all(name in held and ("select" not in how or _covered(how["select"], held[name]["select"]) if isinstance(how, dict) else True) for name, how in asked.items())
+
+def _fields_of(filter):
+    """The fields a filter looks at, as if they had been selected."""
+    out = []
+    for key, want in filter.items():
+        if key in ("and", "or"):
+            out += [f for w in want for f in _fields_of(w)]
+        elif key == "some":
+            out += _fields_of(want)
+        elif isinstance(want, dict):
+            out.append(fc_lineargql.Field(key, {}, (*_fields_of(want), *((fc_lineargql.Field("identifier", {}, ()),) if key == "parent" else ()))))
+    return out
+
+def _facts(door, issue, fields):
+    """The thing `issue` as fc_lineargql.passes takes it: the values of `fields`, and always its identifier, by which a filter may name it."""
+    out = {"id": issue["id"]({}), "identifier": issue["identifier"]({})}
+    for f in fields:
+        value = _field(issue, f.name, {})
+        if f.name == "parent" and value:
+            value = {**(out.get("parent") or {}), **_facts(door, value, f.tree)}
+        elif value and any(x.name == "isMe" for x in f.tree):
+            value = {**value, "isMe": value["id"] == _me(door)}
+        out[f.name] = value
+    return out
+
+def _me(door):
+    if not hasattr(door, "me"):
+        door.me = _with(door.read("GetCurrentUser", {"select": {"id": True}}).get("user"), "id")["id"]
+    return door.me
+
+def _ids(filter, *path):
+    """The ids that a filter wants at `path`, or None when it does not name them there."""
+    for key in path:
+        filter = filter.get(key) if isinstance(filter, dict) else None
+    ids = filter.get("in", [filter["eq"]] if "eq" in filter else None) if isinstance(filter, dict) else None
+    if ids is not None and (not isinstance(ids, list) or None in ids):
+        raise Unknown(path[-1])
+    return ids and list(dict.fromkeys(ids)) if ids else ids
+
+def _views(door, filter):
+    """The views that hold every issue the filter can pass: those of the people it names as assignees, or the one of all issues."""
+    who = filter.get("assignee")
+    if who == {"isMe": {"eq": True}}:
+        people = [_me(door)]
+    else:
+        names = {name: True for name in PERSON["select"]}
+        people = [p["id"] for p in door.pages("ListUsers", {"orderBy": "createdAt", "select": names}) if fc_lineargql.passes(_with(p, *names), who)] if who else []
+    return [{"type": "User", "userId": id, "facet": "assigned"} for id in people] or [{"type": "All"}]  # nobody active: the list of people lacks who left
+
+@root("issues")
+def _issues(door, field):
+    if extra := set(field.arguments) - {"filter", "first", "after", "includeArchived"}:
+        raise Unknown(min(extra))
+    filter, archived = field.arguments.get("filter") or {}, field.arguments.get("includeArchived")
+    asked, looked_at = select("Issue", _nodes(field)), _fields_of(filter)
+    whole = merged(merged(asked, select("Issue", looked_at)), {"identifier": True, "archivedAt": True})
+
+    def passing(rows, by=filter):
+        fields = _fields_of(by)
+        found = [thing("Issue", row, door) for row in rows if row and (_alive(row) or archived and not row.get("trashed"))]
+        return [t for t in found if fc_lineargql.passes(_facts(door, t, fields), by)]
+    def fresh(things):
+        return passing(_read(door, [t["id"]({}) for t in things], whole))
+
+    ids, parents, grandparents, project = _ids(filter, "id"), _ids(filter, "parent", "id"), _ids(filter, "parent", "parent", "id"), _ids(filter, "project", "id")
+    if ids is not None or parents is not None or grandparents is not None:
+        if archived:
+            raise Unknown("includeArchived")
+        if ids is not None:
+            return passing(_read(door, ids, whole))
+        inside = lambda selection: {"id": True, "subIssues": {"offset": 0, "limit": PAGE, "select": selection}}
+        rows = _read(door, parents, inside(whole)) if parents is not None else _read(door, grandparents, inside(inside(whole)))
+        for _ in range(1 if parents is not None else 2):
+            rows = [child for row in rows if row for child in items(row["subIssues"])]
+        return passing(rows)
+    if project:
+        return _of_projects(door, project, filter, whole, passing, fresh)
+    listed = merged(FACTS, select("Issue", looked_at))  # a text in it is searched here and never given out
+    found = passing([row for view in _views(door, filter) for row in door.pages("ListIssues", {
+        "view": view, "archiveMode": "all" if archived else "active", "orderBy": "createdAt", "orderDirection": "ASC", "select": listed})])
+    return found if _covered(asked, FACTS) else fresh(found)
+
+def _of_projects(door, projects, filter, whole, passing, fresh):
+    """The issues of `projects` that pass: chosen by what a list tells, and the rest that is asked of them read by itself."""
+    easy = {key: want for key, want in filter.items() if _covered(select("Issue", _fields_of({key: want})), FACTS)}
+    rows = [row for id in projects for row in _listed(door, id)]
+    found = passing(sorted(rows, key=lambda row: row["createdAt"], reverse=True), easy)
+    return found if _covered(whole, FACTS) else fresh(found)
+
+def _listed(door, project):
+    return door.pages("ListIssues", {"view": {"type": "Project", "projectId": project}, "archiveMode": "all", "orderBy": "createdAt", "orderDirection": "ASC", "select": FACTS})
 
 @root("comment")
 def _comment(door, field):
