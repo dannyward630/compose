@@ -17,6 +17,7 @@ fc_where
 fc_pace
 fc_linearwait
 fc_linearmcp
+fc_lineartools
 fc_lineargql
 fc_lineardoor
 fc_linearteams

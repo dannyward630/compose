@@ -2,20 +2,21 @@
 import re, time
 import fc_lineardoor, fc_lineargql
 
-Unknown, Refused, Changed, FIELDS, MAYBE, EXPECTED, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Refused, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.MAYBE, fc_lineardoor.EXPECTED, fc_lineardoor.PAGE
+Unknown, Refused, Changed, FIELDS, MAYBE, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Refused, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.MAYBE, fc_lineardoor.PAGE
+expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
 root, select, thing, plain, rows, items, nodes, missing, field_of = (
     fc_lineardoor.root, fc_lineardoor.select, fc_lineardoor.thing, fc_lineardoor.plain, fc_lineardoor.rows, fc_lineardoor.items, fc_lineardoor.nodes,
     fc_lineardoor.missing, fc_lineardoor.field_of)
 
-for _tool, _inputs in {
-        "RetrieveEntities": ["entities.type", "entities.id", "selectByType"],
-        "ListProjects": ["view.type", "orderBy", "limit", "skip", "select"],
-        "ListDocuments": ["parent.type", "parent.id", "limit", "skip", "select"],
-        "ListIssues": ["view.type", "view.projectId", "archiveMode", "orderBy", "orderDirection", "limit", "select"],
-        "CreateDocument": ["title", "content", "parent.type", "parent.id"],
-        "UpdateDocument": ["document.id", "title", "content.type", "content.value"],
-        "UpdateProject": ["project.id", "content.type", "content.value"]}.items():
-    EXPECTED[_tool] = sorted({*EXPECTED.get(_tool, ()), *_inputs})  # another group may use the same tool
+_page, _text = {"limit": PAGE, "skip": 0}, {"content": [{"type": "replace", "value": TEXT}]}
+expect("RetrieveEntities", *({"entities": [{"type": kind, "id": id}], "selectByType": {kind: select}} for id in (ID, "shop-abc123") for kind, select in {
+    "Project": {"id": True, "lead": {"select": {"id": True}}, "teams": {"offset": 0, "limit": PAGE, "select": {"id": True}}}, "Document": {"id": True}}.items()))
+expect("ListProjects", {"view": {"type": "All"}, "orderBy": "createdAt", **_page, "select": {"id": True, "lead": {"select": {"id": True}}, "teams": {"offset": 0, "limit": PAGE, "select": {"id": True}}}})
+expect("ListDocuments", {**_page, "select": {"id": True}}, {"parent": {"type": "Project", "id": ID}, **_page, "select": {"id": True}})
+expect("ListIssues", {"view": {"type": "Project", "projectId": ID}, "archiveMode": "all", "orderBy": "updatedAt", "orderDirection": "DESC", "limit": 2, "select": {"id": True}})
+expect("CreateDocument", {"title": TEXT, "content": TEXT, "parent": {"type": "Project", "id": ID}})
+expect("UpdateDocument", {"document": {"id": ID}, "title": TEXT}, {"document": {"id": ID}, **_text})
+expect("UpdateProject", {"project": {"id": ID}, **_text})
 
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 SEEN_SECONDS = 60  # how long the titles a search read serve the next one: `ground` asks for ten terms in a row

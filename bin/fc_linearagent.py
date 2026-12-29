@@ -3,13 +3,13 @@ agents, in the shape they ask for. It is the one way in to the resolvers, which 
 all of them are known. Nothing on a pasted key's way imports it (fc_linearapi.linear_gql does, once it holds a sign-in)."""
 import fc_lineardocs, fc_lineardoor, fc_lineargql, fc_linearteams  # noqa: F401  each adds its resolvers to ROOTS
 
-ROOTS, Unknown, Refused, Changed = fc_lineardoor.ROOTS, fc_lineardoor.Unknown, fc_lineardoor.Refused, fc_lineardoor.Changed
+ROOTS, Door, Unknown, Refused, Changed = fc_lineardoor.ROOTS, fc_lineardoor.Door, fc_lineardoor.Unknown, fc_lineardoor.Refused, fc_lineardoor.Changed
 signed_address = fc_linearteams.signed_address
 
 
 def answer(path, holder, query, variables, deadline):
     """What Linear's ordinary API would answer under `data`, for the workspace that holds the sign-in."""
-    question, door = fc_lineargql.parse(query, variables), fc_lineardoor.Door(path, holder, deadline)
+    question, door = fc_lineargql.parse(query, variables), Door(path, holder, deadline)
     root = question.field
     if (question.operation, root.name) not in ROOTS:
         raise Unknown(root.name)

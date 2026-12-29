@@ -43,6 +43,41 @@ def misfit(value, schema, root, at="input"):
     return next((why for why in inner if why), None)
 
 
+def _different(things):
+    return [t for i, t in enumerate(things) if t not in things[:i]]
+
+def _shape(value, words):
+    """`value` without what varies from call to call: ids and texts that are no word of the schema become their kind, and a list its different things."""
+    if isinstance(value, dict):
+        return {k: v if k == "limit" else _fields(v) if k == "select" else [[kind, f] for kind, s in v.items() for f in _fields(s)] if k == "selectByType" else _shape(v, words)
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return _different([_shape(v, words) for v in value])
+    if isinstance(value, str):
+        return value if value in words else "an id" if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f-]{27}", value) else "a text"
+    return value if value is None or isinstance(value, bool) else "a number"
+
+def _fields(select):
+    """The ways fields are selected; their names are not in the schemas."""
+    return _different([{k: "fields" if k == "select" else v for k, v in how.items()} if isinstance(how, dict) else how for how in select.values()])
+
+def words_of(schema):
+    """Every value an enum or a const of the schema names."""
+    if isinstance(schema, dict):
+        return {w for w in [*schema.get("enum", ()), schema.get("const")] if isinstance(w, str)} | {w for v in schema.values() for w in words_of(v)}
+    return {w for v in schema for w in words_of(v)} if isinstance(schema, list) else set()
+
+def told(sent, examples, schema):
+    """Whether `examples` (fc_lineartools.EXPECTED) tell of a call with the arguments `sent`: each argument is in one of them in the same shape,
+    and each one it lacks is missing from one of them, which is how a newly required input is noticed."""
+    words = words_of(schema)
+    sent, examples = _shape(sent, words), [_shape(e, words) for e in examples]
+    def among(name, value):
+        have = [e[name] for e in examples if name in e]
+        return all(v in [x for h in have if isinstance(h, list) for x in h] for v in value) and bool(have) if isinstance(value, list) else value in have
+    return bool(examples) and all(among(k, v) for k, v in sent.items()) and all(any(k not in e for e in examples) for e in examples for k in e if k not in sent)
+
+
 class Agent(oauth_kit.Kit):
     """`answers` is {tool: the object it answers, a whole result with `content` or `resultType`, a text (isError), or a function of the
     arguments that gives one}. `faults` is one for each coming request, None for none: "cut" (its stream ends inside the answer), "hang up",

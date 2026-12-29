@@ -104,6 +104,14 @@ def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
     for cursors, and gives the answer; a change has to leave the same workspace too. `ask.kit` is the Agent, with what each tool was sent in `ran`."""
     kit, path = linear_agent_kit.use(test, fc_auth, fc_signin, fc_signlinear)
     kit.answers = dict(TOOLS)
+    kit.tools = [[], list(linear_agent_kit.TOOLS.values())]
+    fc_linearagent.fc_lineardoor.fc_lineartools.keep(path, "acme", at=time.time())  # today's look at the list is made: test_linear_expected.py has the looks
+    def expected():
+        """Every call the test made is told of by an example in fc_lineartools.EXPECTED, which is what is compared with Linear's list."""
+        for tool, sent in kit.ran:
+            if not linear_agent_kit.told(sent, fc_linearagent.fc_lineardoor.fc_lineartools.EXPECTED.get(tool, []), linear_agent_kit.TOOLS[tool]["inputSchema"]):
+                test.fail(f"no example tells of this call, so add one beside the code that makes it: expect({tool!r}, {sent})")
+    test.addCleanup(expected)
     def even(v):
         if isinstance(v, dict):
             return {k: bool(x) if k == "endCursor" else even(x) for k, x in v.items()}

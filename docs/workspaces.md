@@ -186,6 +186,43 @@ Update every compose on the Mac before you connect the first time: an older one 
 - `compose workspace disconnect <name> --linear` deletes the sign-in here first, then tells Linear, and so does `compose workspace remove <name>`.
 - On a machine with no browser, use a key.
 
+### A key or a sign-in
+
+Both ways connect a workspace to Linear, and both stay supported.
+
+- A key, `compose workspace key <name> --linear`, is asked with Linear's ordinary API.
+- A sign-in, `compose workspace connect <name> --linear`, is asked with Linear's own server for agents.
+
+A workspace uses one of them at a time, the one you chose last.
+compose never changes it by itself: a refused key stays a refused key, and a sign-in that has ended waits until you sign in again or store a key.
+
+The commands are the same either way, but a sign-in cannot do all of what a key can:
+
+- It cannot create the Planning state: add a state named "Planning" to the team in Linear's settings, and compose uses it.
+- It cannot delete a comment by its id: delete it in Linear.
+- It cannot save a picture exactly as it was uploaded: open it in Linear to save the original.
+- A search finds tickets by the words in their title and text.
+
+#### When Linear changes its tools
+
+Linear can change the tools of its server for agents at any time, and compose has to match them.
+For a workspace that is signed in, compose looks at Linear's list of tools with the first command that uses Linear after the sign-in, with the first one of each day, and when Linear refuses a request in a way that points to such a change.
+When something compose uses is no longer there, it says:
+
+```text
+Linear changed how its tools work, and this compose is older than that change. Update compose, or use a key meanwhile.
+```
+
+Only the commands that need what was changed stop, before they send what was changed, and everything else goes on.
+Run `compose update`, or store a key until there is an update.
+While the message stands, the list is looked at again after 10 minutes, with the next command that uses Linear, and the message goes away by itself when nothing is wrong any more.
+A look takes 5 seconds at most, and one that fails changes nothing and is tried again after 10 minutes.
+`compose doctor` gives it up to 20 seconds, and looks even when a command's look has just failed.
+An update of compose starts without the message.
+`compose doctor` prints it as a `WARNING` line, and `compose doctor --json` gives it as `accounts.linear.problem`, which is null otherwise.
+What the last look found is kept in `~/.compose/linear-tools-<name>.json`.
+A workspace with a key never looks and never has this message.
+
 ## Linear state names
 
 compose reads and moves Linear issues by six state names: Backlog, Todo, Planning, In Progress, In Review and Done.

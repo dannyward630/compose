@@ -2,21 +2,25 @@
 import functools, re, time
 import fc_lineardoor, fc_lineargql, fc_linearwait
 
-Unknown, Changed, FIELDS, EXPECTED = fc_lineardoor.Unknown, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.EXPECTED
+Unknown, Changed, FIELDS, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.PAGE
+expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
 root, select, thing, plain, rows, nodes, whole = (
     fc_lineardoor.root, fc_lineardoor.select, fc_lineardoor.thing, fc_lineardoor.plain, fc_lineardoor.rows, fc_lineardoor.nodes, fc_lineardoor.whole)
-
-EXPECTED["GetCurrentUser"] = ["select"]
-EXPECTED["RetrieveEntities"] = ["entities.type", "entities.id", "selectByType"]
-EXPECTED["ListTeams"] = ["limit", "skip", "select"]
-EXPECTED["ListUsers"] = ["team.id", "query", "orderBy", "limit", "skip", "select"]
-EXPECTED["ListIssueLabels"] = ["view.type", "view.team.id", "view.includeWorkspaceLabels", "view.includeInheritedLabels", "name", "includeGroups", "orderBy", "limit", "skip", "select"]
-EXPECTED["CreateIssueLabel"] = ["name", "team.id", "parent.id"]
-EXPECTED["ReadFile"] = ["assetUrl"]
 
 USERS_PAGE = 250
 STATES = 250  # the most states of a team, far more than one has: more is Changed
 LABEL = {"id": True, "name": True, "isGroup": True, "groupType": True, "parent": {"select": {"id": True, "name": True}}}
+
+_page, _team_row = {"limit": PAGE, "skip": 0}, {"id": True, "issueStates": {"offset": 0, "limit": STATES, "select": {"id": True}}}
+expect("GetCurrentUser", {"select": {"id": True}})
+expect("RetrieveEntities", {"entities": [{"type": "Team", "id": ID}], "selectByType": {"Team": _team_row}})
+expect("ListTeams", {**_page, "select": _team_row})
+expect("ListUsers", {"orderBy": "createdAt", "limit": USERS_PAGE, "skip": 0, "select": {"id": True}},
+       {"team": {"id": ID}, "query": TEXT, "limit": USERS_PAGE, "skip": 0, "select": {"id": True}})
+expect("ListIssueLabels", {"view": {"type": "Team", "team": {"id": ID}}, "includeGroups": True, "orderBy": "createdAt", **_page, "select": LABEL},
+       {"view": {"type": "Team", "team": {"id": ID}, "includeWorkspaceLabels": False, "includeInheritedLabels": False}, "name": TEXT, "includeGroups": True, "orderBy": "createdAt", **_page, "select": LABEL})
+expect("CreateIssueLabel", {"name": TEXT, "team": {"id": ID}}, {"name": TEXT, "team": {"id": ID}, "parent": {"id": ID}})
+expect("ReadFile", {"assetUrl": "https://uploads.linear.app/a/b"})
 
 
 class NoState(RuntimeError):

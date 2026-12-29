@@ -4,12 +4,13 @@ fc_lineardocs: after a change by Linear, only these files and tests/linear_agent
 
 A *thing* is a dict under GraphQL's names. A value may be a function of the field's arguments, called only when it is asked for.
 ROOTS holds the resolver of each root field, FIELDS how each field of a kind is selected from a tool and read from its row."""
-import fc_linearmcp, fc_lineargql
+import time
+import fc_linearmcp, fc_lineargql, fc_lineartools
 
-Unknown, Refused = fc_lineargql.Unknown, fc_linearmcp.Refused
+Unknown, Refused, Changed = fc_lineargql.Unknown, fc_linearmcp.Refused, fc_lineartools.Changed
+expect, ID, TEXT = fc_lineartools.expect, fc_lineartools.ID, fc_lineartools.TEXT
 PAGE = 50    # the most rows a listing tool gives at once
 BATCH = 10   # the most things RetrieveEntities takes at once
-CHANGED = "Linear changed how its tools work, and this compose is older than that change. Update compose, or use a key meanwhile."
 
 
 class Once(dict):
@@ -23,13 +24,9 @@ class Once(dict):
 ROOTS = Once()   # (operation, root field) -> resolver(door, field): the thing, the whole list of a connection, or None
 FIELDS = Once()  # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))}
 MAYBE = Once()   # kind -> the tool's names of what may be empty, and which Linear may then leave out (to confirm with the real server)
-EXPECTED = {}    # tool -> the inputs compose sends it, nested ones by dots: what the check of the tools compares
 
-
-class Changed(RuntimeError):
-    """A tool compose needs is not as compose knows it, by a look at the server's own list or by an answer that lacks what was selected."""
-    def __init__(self):
-        super().__init__(CHANGED)
+# what this module itself calls; a group adds the calls it makes
+expect("RetrieveEntities", {"entities": [{"type": "Issue", "id": "ENG-1"}], "selectByType": {"Issue": {"id": True}}})
 
 
 class Door:
@@ -45,12 +42,25 @@ class Door:
         return self._call(tool, arguments, True)
 
     def _call(self, tool, arguments, write, **how):
+        if tool in fc_lineartools.kept(self.path, self.holder)["altered"]:
+            self._look(fc_lineartools.daily)
+            if tool in fc_lineartools.kept(self.path, self.holder)["altered"]:
+                raise Changed
         try:
-            return fc_linearmcp.call(self.path, self.holder, tool, arguments, write, self.deadline, **how)
+            out = fc_linearmcp.call(self.path, self.holder, tool, arguments, write, self.deadline, **how)
         except Refused as e:
-            if e.suspect and altered(fc_linearmcp.tools(self.path, self.holder), [tool]):
-                raise Changed from None
+            if e.suspect:
+                self._look(fc_lineartools.again)
+                if tool in fc_lineartools.kept(self.path, self.holder)["altered"]:
+                    raise Changed from None
             raise
+        self._look(fc_lineartools.daily)  # after a call that was answered: with no network nothing is tried and nothing waits
+        return out
+
+    def _look(self, how):
+        """A look at the list of tools, when all the time it may take is left: an answer Linear gave is never lost to it."""
+        if self.deadline - time.monotonic() > fc_lineartools.LOOK_SECONDS:
+            how(self.path, self.holder)
 
     def pages(self, tool, arguments, most=PAGE):
         """Every row a listing tool has, from all its pages. Each page begins with the last row of the one before: when it is another one, the
@@ -150,12 +160,6 @@ def thing(kind, row, door):
 
 def plain(value, row, door):
     return value
-
-def altered(listed, needed=None):
-    """The tools of EXPECTED, or of `needed`, that the server's list no longer has as compose uses them. Task 6 fills this in."""
-    names = {t.get("name") for t in listed}
-    return [t for t in (needed or EXPECTED) if t not in names]
-
 
 def root(name, operation="query"):
     def known(resolver):
