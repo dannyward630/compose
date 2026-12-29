@@ -270,6 +270,14 @@ class Restart(Base):
         self.assertIn("was closed but its fresh replacement did not start", msg)
         self.assertIn("boom", msg)
         self.assertIn("crew start", msg)
+        def cut(a):  # its record is still `booting`: nothing says a session came up
+            self.record(NAME, "orchestrator", booting=True)
+            raise SystemExit("cut")
+        crew.cmd_crew.side_effect = cut
+        self.agents.append(dict(AGENT))
+        with self.assertRaises(SystemExit) as cm:
+            lead.cmd_crew(self.args())
+        self.assertIn("did not start: cut", str(cm.exception))
 
     def test_a_replacement_held_at_a_dialog_is_told_in_the_holds_own_words_and_stays_blocked(self):
         held = "teammate shop-orchestrator came up but waits at a Claude Code dialog: New MCP server\nIts tab 'orchestrator' is left open"
