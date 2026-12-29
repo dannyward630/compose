@@ -485,6 +485,7 @@ All of these live in `~/.compose/` (the folder of `config.json`).
 | `model-probe.json` | The day's cached crew model probes, and the ten-minute pass of the Figma sign-in check a design role's start makes. | No. `compose models --probe` clears it. |
 | `pi-providers.js` | The pi extension generated from `providers`. | No. It is rewritten when `providers` changes. |
 | `<name>.key` | A 0600 key file for OpenCode: `openrouter.key`, or `<provider>.key` for a keyed local provider. | No. `compose` writes it. |
+| `usage/` | What was counted of each Claude Code session log, so a log is not read whole again. Once a day the files of logs that are gone are deleted. | No. A deleted file costs one read of its log. |
 
 ## The access record
 

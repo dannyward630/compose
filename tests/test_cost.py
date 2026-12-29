@@ -137,7 +137,7 @@ class SessionDiskCache(unittest.TestCase):
         saved = json.loads(self.saved.read_text())
         self.assertEqual(sorted(saved), ["by_quarter", "model", "offset", "result", "seen", "stat", "sums", "turns"])
         self.assertEqual((saved["seen"], saved["offset"], saved["result"]), (["m1", "m2"], self.log.stat().st_size, want))
-        self.assertEqual([x.name for x in self.saved.parent.iterdir()], [self.saved.name])
+        self.assertEqual({x.name for x in self.saved.parent.iterdir()}, {self.saved.name, "pruned"})
         before = self.saved.read_bytes()
         self.assertEqual(self.read(), (want, 0, 0))
         self.assertEqual(self.saved.read_bytes(), before)
@@ -194,10 +194,37 @@ class SessionDiskCache(unittest.TestCase):
             real(src, dst)
         with mock.patch("os.replace", replace):
             want = self.read()[0]
-        self.assertEqual((len(seen), seen[0] != self.saved.name + ".tmp", seen[0].startswith(self.saved.name), [x.name for x in self.saved.parent.iterdir()]), (1, True, True, [self.saved.name]))
+        self.assertEqual((len(seen), seen[0] != self.saved.name + ".tmp", seen[0].startswith(self.saved.name), {x.name for x in self.saved.parent.iterdir()}), (1, True, True, {self.saved.name, "pruned"}))
         self.saved.unlink()
         with mock.patch("os.replace", side_effect=FileNotFoundError):
             self.assertEqual(self.read()[0], want)
+
+    def test_once_a_day_a_save_drops_what_belongs_to_a_log_that_is_gone(self):
+        self.two()
+        self.read()
+        d, logs = self.saved.parent, self.home / ".claude" / "projects" / "p"
+        name = lambda log: hashlib.sha1(str(log).encode()).hexdigest() + ".json"
+        kept = [logs / "a.jsonl", logs / "a" / "subagents" / "w" / "agent-1.jsonl"]
+        for log in kept:
+            write(log, [])
+        def fill():
+            for f in (*map(name, kept), name(logs / "gone.jsonl"), "new.tmp", "old.tmp"):
+                (d / f).write_text("{}")
+            os.utime(d / "old.tmp", (1_000_000, 1_000_000))
+            return {f.name for f in d.iterdir()}
+        full = fill()
+        fc_sessions._prune(d)
+        self.assertEqual({f.name for f in d.iterdir()}, full)  # looked at already today, by the read above
+        os.utime(d / "pruned", (1_000_000, 1_000_000))
+        with self.log.open("a") as f:
+            f.write("{}\n")
+        self.read()  # its own log lies outside the folder: dropped, and written again by the next read
+        self.assertEqual({f.name for f in d.iterdir()}, {*map(name, kept), "new.tmp", "pruned"})
+        fill()
+        os.utime(d / "pruned", (1_000_000, 1_000_000))
+        shutil.rmtree(logs)
+        fc_sessions._prune(d)
+        self.assertEqual({f.name for f in d.iterdir()}, full - {self.saved.name})  # no log at all: the folder is away, not emptied
 
     def test_usage_on_a_day(self):
         self.addCleanup(time.tzset)

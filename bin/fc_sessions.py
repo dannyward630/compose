@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import os
@@ -64,11 +65,31 @@ def with_subagents(path):
     return [path, *sorted(Path(d) / f for d, _, files in found for f in files if f.startswith("agent-") and f.endswith(".jsonl"))]
 
 
+def _saved_name(p):
+    return hashlib.sha1(str(p).encode()).hexdigest() + ".json"
+
+
+def _prune(d):
+    """Once a day, drop from the cache folder `d` the files of logs that are gone (Claude Code deletes its old ones) and what a save cut
+    short left. Not by age: a file is as old as its log's last line, and an old log still there would be read whole again."""
+    mark, day_ago = d / "pruned", time.time() - 86400
+    if mark.exists() and mark.stat().st_mtime > day_ago:
+        return
+    mark.touch()  # first, so another process does not do it too; both doing it is harmless
+    files = list(d.iterdir())  # before the logs: a log begun since keeps its file
+    found = os.walk((Path.home() / ".claude" / "projects").resolve())
+    logs = {_saved_name(os.path.join(at, f)) for at, _, names in found for f in names if f.endswith(".jsonl")}
+    for f in files if logs else []:  # not one log: the folder is away or unreadable
+        with contextlib.suppress(FileNotFoundError):
+            if f.suffix == ".json" and f.name not in logs or f.suffix == ".tmp" and f.stat().st_mtime < day_ago:
+                f.unlink()
+
+
 def _read(p, st, by_day=False):
     """What has been read of the log, up to date. `by_quarter` sums tokens by UTC quarter hour (epoch seconds // 900) and
     model, so a day can be added up in any zone. A cache without it serves only an unchanged log when no day is asked for: continued from its
     offset, it would hold the new lines alone."""
-    saved = Path.home() / ".compose" / "usage" / (hashlib.sha1(str(p).encode()).hexdigest() + ".json")
+    saved = Path.home() / ".compose" / "usage" / _saved_name(p)
     c = _cache.get(str(p))
     if not c:
         try:
@@ -130,6 +151,7 @@ def _read(p, st, by_day=False):
         tmp.write_text(json.dumps({"offset": c["offset"], "seen": sorted(c["seen"], key=lambda i: (i is None, i or "")), "model": c["model"],
                                    "turns": c["turns"], "sums": c["sums"], "result": c["result"], "stat": c["stat"], "by_quarter": c["by_quarter"]}))
         os.replace(tmp, saved)
+        _prune(saved.parent)
     except OSError:  # the cache is only a shortcut: a save that fails costs the next process one full read
         pass
     return c
