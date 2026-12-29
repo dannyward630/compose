@@ -656,8 +656,8 @@ class Doors(unittest.TestCase):
         self.assertEqual(self.ask(self.CREATE, {"in": self.NEW})["issueCreate"]["issue"], {"id": uid(9, 8), "identifier": "ENG-8"})
         linear_world.ISSUES.pop()
         self.ask(self.CREATE, {"in": {**self.NEW, "assigneeId": None, "projectMilestoneId": None}})
-        for given in ({"title": "x"}, {**self.NEW, "estimate": None}):
-            with self.assertRaises(fc_lineargql.Unknown):
+        for given, error, text in (({"title": "x"}, RuntimeError, "^A new ticket needs a team"), ({**self.NEW, "teamId": ""}, RuntimeError, "^A new ticket needs a team"), ({**self.NEW, "estimate": None}, fc_lineargql.Unknown, "estimate")):
+            with self.assertRaisesRegex(error, text):
                 self.ask(self.CREATE, {"in": given})
         self.assertEqual(len(self.sent("CreateIssue")), 2)
 
@@ -814,7 +814,7 @@ class Doors(unittest.TestCase):
         refused(READ_DOCUMENT, {"id": DOCUMENT}, fc_linearagent.Changed, "", RetrieveEntities={"entities": [{"id": DOCUMENT, "body": "", "url": "", "parent": None}]})
         answers.update(real, RetrieveEntities="Project not found")
         self.assertEqual(self.answer(by_slug, {"s": SLUG})["projects"]["nodes"], [{"id": PROJECT, "name": "Shop"}])  # found in the list
-        answers["RetrieveEntities"] = {"entities": [{"id": DOCUMENT, "title": "Empty", "url": "u"}]}
+        answers["RetrieveEntities"] = {"entities": [{"id": DOCUMENT, "title": "Empty", "url": "u", "parent": None}]}
         self.assertEqual(self.answer(READ_DOCUMENT, {"id": DOCUMENT})["document"], {"id": DOCUMENT, "title": "Empty", "url": "u", "content": None, "project": None})
 
     def test_a_search_goes_through_every_title_once_for_terms_in_a_row(self):

@@ -265,7 +265,7 @@ def _issue_create(door, field):
     given = field.arguments["input"]
     sent = {name: value for name, value in _plain_inputs(given, ("teamId", "description", "labelIds")).items() if value is not None}  # a new ticket has nothing to clear
     if not given.get("teamId"):
-        raise Unknown("teamId")
+        raise RuntimeError("A new ticket needs a team, and none was given, so nothing was sent to Linear.")
     sent["team"] = {"id": given["teamId"]}
     sent.update({"description": given["description"]} if given.get("description") else {})
     sent.update({"labels": [{"id": label} for label in given["labelIds"]]} if given.get("labelIds") else {})

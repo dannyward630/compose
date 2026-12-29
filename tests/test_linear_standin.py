@@ -5,7 +5,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")] + ["linear_world"]: sys.modules.pop(_m, None)
-import fc_linearagent, fc_lineardoor, fc_linearmcp
+import fc_linearagent as agent, fc_lineardoor, fc_linearmcp
 import linear_world
 from linear_world import uid
 
@@ -71,13 +71,17 @@ class StandIn(unittest.TestCase):
         self.assertTrue(fc_linearmcp._refusal("NoSuchTool", "Tool NoSuchTool not found", -32602).suspect)
 
     def test_compose_asks_for_fields_the_real_server_has(self):
-        """By the lists of fields in its refusals. A word it blanked there is one that another call proved."""
-        lists = {kind: set(fields.split(", ")) for c in CALLS for r in c.get("refusal") or () for kind, fields in re.findall(r"- '([\w.]+)' has no field '\w+'. Available fields: ([^\n]*)", r)}
+        """The stand-in refuses any other in every test that asks through the door; here is each field of each kind compose knows, and what is not proven yet."""
+        inside = {"Issue": {"labels": "IssueLabel", "comments": "Comment", "attachments": "Attachment", "projectMilestone": "ProjectMilestone", "assignee": "User", "relations": "Issue.relations"}}
         asked = {kind: {name for name, how, _ in fields.values() if name} for kind, fields in fc_lineardoor.FIELDS.items()}
-        proved = {"Issue": {"url", "description"}, "Project": {"url", "description", "targetDate"}, "Document": {"url"}}
-        self.assertEqual({kind: asked[kind] - lists[kind] for kind in proved}, proved)
-        self.assertLessEqual(set(fc_linearagent.fc_linearteams.LABEL), lists["IssueLabel"])
-        self.assertLessEqual(set(fc_linearagent.fc_linearedits.RELATED), lists["Issue.relations"])
+        issue = {name: how["select"] for name, how, _ in fc_lineardoor.FIELDS["Issue"].values() if name and isinstance(how, dict) and "select" in how}
+        for name, kind in inside["Issue"].items():
+            asked.setdefault(kind, set()).update(issue.get(name, ()))
+        asked["IssueLabel"] |= set(agent.fc_linearteams.LABEL)
+        asked["Issue.relations"] |= set(agent.fc_linearedits.RELATED)
+        known = lambda kind: linear_world.LISTS.get(kind, set()) | linear_world.PROVED.get(kind, set())
+        self.assertEqual({kind: names - known(kind) for kind, names in asked.items() if names - known(kind)}, linear_world.GUESSED)
+        self.assertEqual({kind for kind in asked if kind not in linear_world.LISTS}, {"Team", "WorkflowState", "User", "Comment", "Attachment", "ProjectMilestone"})  # no refusal listed the fields of these
 
 
 if __name__ == "__main__":

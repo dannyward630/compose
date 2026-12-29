@@ -24,7 +24,7 @@ class Once(dict):
 ROOTS = Once()   # (operation, root field) -> resolver(door, field): the thing, the whole list of a connection, or None
 FIELDS = Once()  # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))};
                  # the tool's name is None for a field made of several, and the selection then a function that gives all of them by name
-MAYBE = Once()   # kind -> the tool's names of what may be empty, and which Linear may then leave out (to confirm with the real server; what is known is that a selected `lead`, `assignee`, `archivedAt` or `group` comes as null)
+MAYBE = Once()   # kind -> the tool's names of what may be empty, and which Linear may then leave out (to confirm with the real server: an empty one that was looked at came as null)
 
 # what this module itself calls; a group adds the calls it makes
 expect("RetrieveEntities", {"entities": [{"type": "Issue", "id": "ENG-1"}], "selectByType": {"Issue": {"id": True}}})

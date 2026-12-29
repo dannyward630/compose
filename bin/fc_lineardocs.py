@@ -89,7 +89,7 @@ FIELDS["Project"] = {
     "teams": _some_of("teams", "Team"), "projectMilestones": _some_of("milestones", "ProjectMilestone")}
 FIELDS["Document"] = {**{name: (name, True, plain) for name in ("id", "title", "url", "createdAt", "updatedAt")}, "content": _content("Document"), "project": ("parent", True, _parent)}
 
-MAYBE["Project"], MAYBE["Document"], MAYBE["ProjectMilestone"] = ("content", "description", "targetDate", "lead"), ("body", "parent"), ("targetDate",)
+MAYBE["Project"], MAYBE["Document"], MAYBE["ProjectMilestone"] = ("description", "targetDate"), ("body",), ("targetDate",)
 
 def _only(arguments, *known):
     for name in arguments:

@@ -3,6 +3,7 @@
 fc_lineargql itself; the door for a sign-in gets it from the tools in TOOLS, written after the real list and the shapes of real answers in
 tests/linear_agent (test_linear_standin.py holds the two together). Each group adds its tools and what DATA lacks in its own section."""
 import copy, json, re, time
+from pathlib import Path
 import fc_lineargql, linear_agent_kit
 
 def uid(kind, n):
@@ -133,15 +134,33 @@ TOOLS = {}  # tool -> its answer for the arguments, a text for a refusal; see li
 WRITES = {}  # mutation -> what the ordinary API answers for its arguments, DATA left as it is
 ENTITIES = {}  # kind -> the whole row of an id, or None: what RetrieveEntities picks from
 
+def _said():
+    """{kind: its fields} as the real server listed them in its refusals, a word it was not let through with left out."""
+    calls = json.loads((Path(__file__).parent / "linear_agent" / "shapes-2026-12-29.json").read_text())["calls"]
+    return {kind: {f for f in fields.split(", ") if "<" not in f} for call in calls for text in call.get("refusal") or ()
+            for kind, fields in re.findall(r"- '([\w.]+)' has no field '\w+'. Available fields: ([^\n]*)", text)}
+
+LISTS = _said()
+# fields a real answer gave: words blanked in the lists, and the kinds that no refusal listed
+PROVED = {"Issue": {"url", "description"}, "Project": {"url", "description", "targetDate"}, "Document": {"url"}, "IssueLabel": {"url", "description"}, "Team": {"id", "name", "key", "issueStates"},
+          "WorkflowState": {"id", "name", "stateType", "position"}, "User": {"id", "name", "email", "organization"}, "Comment": {"id", "createdAt", "author", "body", "isResolved", "isResolvingComment", "replies", "url"}}
+# fields compose asks for and nobody has seen: the write proof has to ask for them
+GUESSED = {"User": {"displayName"}, "Attachment": {"id", "title", "sourceType", "url"}, "ProjectMilestone": {"id", "name", "targetDate"}}
+INSIDE = {"Issue": {"team": "Team", "project": "Project", "projectMilestone": "ProjectMilestone", "assignee": "User", "labels": "IssueLabel", "parentIssue": "Issue", "subIssues": "Issue", "comments": "Comment",
+                    "relations": "Issue.relations", "attachments": "Attachment"}, "Issue.relations": {"issue": "Issue"}, "Comment": {"author": "User", "replies": "Comment"}, "Team": {"issueStates": "WorkflowState"},
+          "IssueLabel": {"group": "IssueLabel"}, "Project": {"lead": "User", "teams": "Team", "milestones": "ProjectMilestone"}}  # what a field of a kind holds
+
 def picked(row, select, of):
-    """What a tool gives of `row`, a thing or a list's thing that Linear names `of`, for a selection: a list in a window with its page, a text's lines
-    too (that form is a guess); ValueError for a field it does not have."""
-    if lacks := [name for name in select if name not in row]:
-        raise ValueError("Invalid selection:" + "".join(f"\n- '{of}' has no field '{name}'. Available fields: {', '.join(row)}" for name in lacks))
+    """What a tool gives of `row`, a thing of the kind `of`, for a selection: a list in a window with its page, a text's lines too (that form is a
+    guess); ValueError, in Linear's words, for a field the real server does not have."""
+    has = LISTS.get(of, set()) | PROVED.get(of, set()) | GUESSED.get(of, set())
+    if of and (lacks := [name for name in select if name not in has]):
+        order = [name for name in ("relationType", "direction", "issue") if name in has] if of == "Issue.relations" else sorted(has)
+        raise ValueError("Invalid selection:" + "".join(f"\n- '{of}' has no field '{name}'. Available fields: {', '.join(order)}" for name in lacks))
     out = {"id": row["id"]} if "id" in row else {}
     for name, how in select.items():
         value, how = row[name]() if callable(row[name]) else row[name], how if isinstance(how, dict) else {}
-        inside = lambda x, how=how, name=name: picked(x, how.get("select") or DEFAULT.get(name) or dict.fromkeys(x, True), f"{of}.{name}") if isinstance(x, dict) else x
+        inside = lambda x, how=how, name=name: picked(x, how.get("select") or DEFAULT.get(name) or dict.fromkeys(x, True), INSIDE.get(of, {}).get(name) if "select" in how else None) if isinstance(x, dict) else x
         if isinstance(value, list):
             window = _window([inside(x) for x in value], how)
             value = window if "limit" in how or name == "subIssues" else window["items"]
