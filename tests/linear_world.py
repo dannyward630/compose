@@ -48,7 +48,7 @@ def full(thing):
     """A thing of DATA with every field a filter or a question may name: things in place of ids, connections as plain lists."""
     if thing in ISSUES:
         kids = lambda a: [full(i) for i in ISSUES if i["parent"] == thing["id"]]
-        blocks = lambda of, by: {"id": uid(11, ISSUES.index(of) * 100 + ISSUES.index(by)), "type": "blocks", "issue": lambda a: full(by), "relatedIssue": lambda a: full(of)}
+        blocks = lambda of, by: {"id": f"blocks:{by['id']}:{of['id']}", "type": "blocks", "issue": lambda a: full(by), "relatedIssue": lambda a: full(of)}
         return {**thing, "state": _by(STATES, thing["state"]), "labels": [full(_by(LABELS, l)) for l in thing["labels"]], "parent": full(_by(ISSUES, thing["parent"])), "children": kids,
                 "project": lambda a: full(_by(PROJECTS, thing["project"])), "team": lambda a: full(_by(TEAMS, thing["team"])), "projectMilestone": _by(MILESTONES, thing["projectMilestone"]),
                 "assignee": {**_by(USERS, thing["assignee"]), "isMe": thing["assignee"] == USERS[0]["id"]} if thing["assignee"] else None, "searchableContent": thing["title"] + " " + thing["description"],
@@ -152,11 +152,11 @@ def _comment_row(c):
 
 def _issue_row(i):
     state, label = _by(STATES, i["state"]), lambda id: {**_by(LABELS, id), "parent": _by(LABELS, _by(LABELS, id)["parent"])}
-    other = lambda type, of, by, x: {"id": uid(11, ISSUES.index(of) * 100 + ISSUES.index(by)), "type": type, "issue": lambda: _issue_row(x)}
+    other = lambda type, x: {"type": type, "issue": lambda: _issue_row(x)}
     return {**i, "status": state["name"], "statusType": state["type"], "labels": [label(l) for l in i["labels"]], "parentIssue": lambda: i["parent"] and _issue_row(_by(ISSUES, i["parent"])),
             "subIssues": lambda: [_issue_row(k) for k in ISSUES if k["parent"] == i["id"]], "project": _by(PROJECTS, i["project"]), "projectMilestone": _by(MILESTONES, i["projectMilestone"]),
             "team": {**_by(TEAMS, i["team"]), "issueStates": [{**s, "stateType": s["type"]} for s in STATES]}, "assignee": _by(USERS, i["assignee"]),
-            "relations": lambda: [other("isBlockedBy", i, _by(ISSUES, b), _by(ISSUES, b)) for b in i["blockedBy"]] + [other("isBlocking", x, i, x) for x in ISSUES if i["id"] in x["blockedBy"]],
+            "relations": lambda: [other("isBlockedBy", _by(ISSUES, b)) for b in i["blockedBy"]] + [other("isBlocking", x) for x in ISSUES if i["id"] in x["blockedBy"]],
             "comments": lambda: [_comment_row(c) for c in COMMENTS if c["issue"] == i["id"] and not c.get("parent")]}
 
 ENTITIES = {"Issue": lambda id: (found := _by(ISSUES, id)) and _issue_row(found)}  # kind -> the whole row of an id, or None

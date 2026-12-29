@@ -5,7 +5,8 @@ holds a sign-in).
 
 A *thing* is a dict under GraphQL's names. A value may be a function of the field's arguments, called only when it is asked for.
 ROOTS holds the resolver of each root field, FIELDS how each field of a kind is selected from a tool and read from its row."""
-import fc_linearmcp, fc_lineargql
+import re
+import fc_linearmcp, fc_lineargql, fc_linearstore
 
 Unknown, Refused = fc_lineargql.Unknown, fc_linearmcp.Refused
 PAGE = 50    # the most rows a listing tool gives at once
@@ -192,11 +193,11 @@ for _tool, _inputs in {
 # To confirm with the real server, all down to FIELDS["Issue"]: the names and forms of an issue's fields. What is not as it is written here is Changed.
 TYPES = {t: t for t in ("triage", "backlog", "unstarted", "started", "completed", "canceled")}
 TYPES["duplicate"] = "canceled"  # as the ordinary API has it, and fc_tasks.state_name counts on it
-# A relation's type as this issue sees it, in the words UpdateIssue takes: (the ordinary API's list that holds it, its type there). A bare
-# "blocks" is not taken: it would not say which of the two blocks the other.
-RELATIONS = {"isBlocking": ("relations", "blocks"), "isBlockedBy": ("inverseRelations", "blocks"), "isDuplicateOf": ("relations", "duplicate"),
-             "isDuplicatedBy": ("inverseRelations", "duplicate"), "isRelatedTo": ("relations", "related")}
-LABELS = {"offset": 0, "limit": PAGE, "select": {"id": True, "name": True, "parent": {"select": {"id": True, "name": True}}}}
+# A relation's type as this issue sees it, without "is" and in small letters: (the ordinary API's list that holds it, its type there). A bare
+# "blocks" or "duplicate" is not taken: it may not be this issue that does it, and a blocker read the wrong way round starts work too early.
+SEEN_AS = {"blocking": ("relations", "blocks"), "blockedby": ("inverseRelations", "blocks"), "duplicateof": ("relations", "duplicate"),
+           "duplicatedby": ("inverseRelations", "duplicate"), "relatedto": ("relations", "related"), "related": ("relations", "related")}
+LISTED_LABELS = {"offset": 0, "limit": PAGE, "select": {"id": True, "name": True, "parent": {"select": {"id": True, "name": True}}}}
 PERSON = {"select": {"id": True, "name": True, "displayName": True, "email": True}}
 COMMENT = {"id": True, "body": True, "createdAt": True, "author": {"select": {"name": True}}}
 
@@ -259,18 +260,20 @@ def _alive(row):
 
 def _related(f):
     other = [part for part in _nodes(f) if part.name in ("issue", "relatedIssue")]
-    return {"offset": 0, "limit": PAGE, "select": {"id": True, "type": True, "issue": {"select": select("Issue", [x for part in other for x in part.tree])}}}
+    return {"offset": 0, "limit": PAGE, "select": {"type": True, "issue": {"select": select("Issue", [x for part in other for x in part.tree])}}}
 
 def _relations(connection):
     here, there = ("issue", "relatedIssue") if connection == "relations" else ("relatedIssue", "issue")
     def read(value, row, door):
         out = []
         for r in _all(value):
-            if _with(r, "id", "type", "issue")["type"] not in RELATIONS:
+            word = re.sub(r"[^a-z]|^is", "", str(_with(r, "type", "issue")["type"]).lower())
+            if word not in SEEN_AS:
                 raise Changed
-            held, type = RELATIONS[r["type"]]
+            held, type = SEEN_AS[word]
             if held == connection:
-                out.append({"id": r["id"], "type": type, here: thing("Issue", row, door), there: thing("Issue", _with(r["issue"], "id"), door)})
+                ids = {here: row["id"], there: _with(r["issue"], "id")["id"]}  # the tools name no relation, so its id is this: issueRelationDelete takes it apart
+                out.append({"id": f"{type}:{ids['issue']}:{ids['relatedIssue']}", "type": type, here: thing("Issue", row, door), there: thing("Issue", r["issue"], door)})
         return out
     return "relations", _related, read
 
@@ -296,7 +299,7 @@ def _team_in(value, row, door):
     def labels(arguments):
         kept = door.__dict__.setdefault("team_labels", {})  # one question may ask the same team for many issues
         if team["id"] not in kept:
-            names = {"id": True, "name": True, "isGroup": True, "groupType": True, "parent": LABELS["select"]["parent"]}
+            names = {"id": True, "name": True, "isGroup": True, "groupType": True, "parent": LISTED_LABELS["select"]["parent"]}
             view = {"type": "Team", "team": {"id": team["id"]}}
             kept[team["id"]] = [_with(l, *names) for l in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "select": names})]
         return [l for l in kept[team["id"]] if fc_lineargql.passes(l, arguments.get("filter"))]
@@ -313,7 +316,7 @@ FIELDS["Issue"] = {
     "description": ("description", True, _description),
     "searchableContent": (None, lambda f: {"title": True, "description": True}, _searchable),
     "state": (None, lambda f: {"status": True, "statusType": True}, _state),
-    "labels": ("labels", LABELS, _issue_labels),
+    "labels": ("labels", LISTED_LABELS, _issue_labels),
     "parent": ("parentIssue", lambda f: {"select": select("Issue", f.tree)}, lambda value, row, door: thing("Issue", value, door)),
     "children": ("subIssues", _children, lambda value, row, door: [thing("Issue", child, door) for child in _all(value) if _alive(child)]),
     "relations": _relations("relations"), "inverseRelations": _relations("inverseRelations"),
@@ -367,7 +370,7 @@ def _rest(door, id, name, how, value):
             if not items(value):
                 break
             found += items(value)
-        ids = [_with(x, "id")["id"] for x in found]
+        ids = [(x.get("type"), _with(x["issue"] if "issue" in x else x, "id")["id"]) for x in found]
         if not page["hasMore"] and len(set(ids)) == len(ids) and page.get("totalCount") == total and total in (None, len(ids)):
             return found
     raise RuntimeError("What was asked for kept changing in Linear while it was read, so it was not read whole. Try again in a moment.")
@@ -469,14 +472,32 @@ def _issues(door, field):
     return found if _covered(asked, FACTS) else fresh(found)
 
 def _of_projects(door, projects, filter, whole, passing, fresh):
-    """The issues of `projects` that pass: chosen by what a list tells, and the rest that is asked of them read by itself."""
+    """The issues of `projects` that pass: chosen by what the store tells, and with their texts from it. Whatever else is asked of them, their
+    blockers above all, is read now, and they are chosen by that once more: no updatedAt is known to tell of a new relation or label."""
     easy = {key: want for key, want in filter.items() if _covered(select("Issue", _fields_of({key: want})), FACTS)}
-    rows = [row for id in projects for row in _listed(door, id)]
-    found = passing(sorted(rows, key=lambda row: row["createdAt"], reverse=True), easy)
-    return found if _covered(whole, FACTS) else fresh(found)
+    out = []
+    for store in [_store(door, id) for id in projects]:
+        found = passing(sorted(store.rows.values(), key=lambda row: row["createdAt"], reverse=True), easy)
+        if _covered(whole, FACTS):
+            out += found
+        elif _covered(whole, {**FACTS, "description": True}):
+            ids = [t["id"]({}) for t in found]
+            store.texts(ids)
+            out += passing([store.rows.get(id) for id in ids])
+        else:
+            out += fresh(found)
+    return out
 
-def _listed(door, project):
-    return door.pages("ListIssues", {"view": {"type": "Project", "projectId": project}, "archiveMode": "all", "orderBy": "createdAt", "orderDirection": "ASC", "select": FACTS})
+def _store(door, project):
+    if not fc_linearstore.UUID.fullmatch(str(project)):
+        raise Unknown(project)
+    def listed(by, direction, enough):
+        return [_with(row, *FACTS) for row in door.pages("ListIssues", {
+            "view": {"type": "Project", "projectId": project}, "archiveMode": "all", "orderBy": by, "orderDirection": direction, "select": FACTS}, enough=enough)]
+    def read(ids, text):
+        found = _read(door, ids, {**FACTS, "description": True} if text else FACTS)
+        return [row if row and not row.get("trashed") and (row["project"] or {}).get("id") == project else None for row in found]
+    return fc_linearstore.Store(door.path, door.holder, project, FACTS, listed, read)
 
 @root("comment")
 def _comment(door, field):

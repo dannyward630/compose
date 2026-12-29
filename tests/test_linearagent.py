@@ -1,11 +1,12 @@
 import hermetic  # first: no test sees the real home
 import json, os, sys, time, unittest
 from pathlib import Path
+from unittest import mock
 os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")] + ["linear_world"]: sys.modules.pop(_m, None)
-import fc_auth, fc_linearagent, fc_lineargql, fc_signin, fc_signlinear
+import fc_auth, fc_linearagent, fc_lineargql, fc_linearstore, fc_signin, fc_signlinear
 import linear_world
 from linear_world import uid
 
@@ -46,6 +47,75 @@ class Doors(unittest.TestCase):
                 with self.subTest(text, f=f):
                     self.ask(text, {**ids, "f": f})
 
+    BOARD = "query($p: ID!) { issues(first: 100, filter: {project: {id: {eq: $p}}}) { nodes { identifier description labels { nodes { name } } } } }"
+    BLOCKED = "query($p: ID!) { issues(filter: {project: {id: {eq: $p}}}) { nodes { identifier inverseRelations { nodes { issue { identifier } } } } } }"
+
+    LABELLED = BOARD.replace(" description", "")
+
+    def many(self):
+        """Sixty tasks changed after the first seven tickets, so that those are on the second page of what changed."""
+        linear_world.ISSUES += [{**linear_world._issue(n, f"Task {n}", 2, [4], 2), "updatedAt": "2026-12-27T08:00:00.000Z"} for n in range(10, 70)]
+
+    def board(self, question=BOARD):
+        """The tools that one read of the project's issues used."""
+        self.ask.kit.ran.clear()
+        self.ask(question, {"p": uid(7, 1)})
+        return [tool for tool, _ in self.ask.kit.ran]
+
+    def test_a_projects_issues_are_kept_and_only_what_changed_is_read_again(self):
+        store = self.ask.path.parent / "linear-issues"
+        self.assertEqual(self.board(), ["ListIssues", "RetrieveEntities"])
+        self.assertEqual(self.board(), ["ListIssues"])
+        self.assertEqual({p.stat().st_mode & 0o777 for p in (store, *store.iterdir())}, {0o700, 0o600})
+        linear_world.ISSUES[4].update(description="New", updatedAt="2026-12-28T08:00:00.000Z")
+        self.assertEqual(self.board(), ["ListIssues", "RetrieveEntities"])
+        linear_world.ISSUES[3]["blockedBy"].clear()  # no updatedAt tells of it
+        self.assertEqual(self.board(self.BLOCKED), ["ListIssues", "RetrieveEntities"])
+
+    def test_what_compose_wrote_is_read_again(self):
+        self.many()
+        self.board(self.LABELLED)
+        linear_world.ISSUES[1].update(labels=[uid(4, 3)])  # no updatedAt tells of it
+        fc_linearstore.forget(self.ask.path, "acme", ["eng-2", "ENG-99"])
+        self.assertEqual(self.board(self.LABELLED), ["ListIssues", "RetrieveEntities"])
+        self.assertEqual(self.board(self.LABELLED), ["ListIssues"])
+
+    def test_a_write_during_the_first_read_is_not_lost(self):
+        self.many()
+        listed = self.ask.kit.answers["ListIssues"]
+        def writing(a):
+            answer = listed(a)
+            linear_world.ISSUES[1].update(labels=[])
+            fc_linearstore.forget(self.ask.path, "acme", [uid(9, 2)])
+            return answer
+        self.ask.kit.answers["ListIssues"] = writing
+        fc_linearagent.answer(self.ask.path, "acme", self.LABELLED, {"p": uid(7, 1)}, time.monotonic() + 60)
+        self.ask.kit.answers["ListIssues"] = listed
+        self.board(self.LABELLED)
+
+    def test_the_store_ends_with_its_time_and_with_its_sign_in(self):
+        self.many()
+        self.board(self.LABELLED)
+        linear_world.ISSUES[1].update(labels=[])
+        with mock.patch.object(fc_linearstore, "KEEP_SECONDS", 0):
+            self.board(self.LABELLED)
+        linear_world.ISSUES[1].update(labels=[uid(4, 5)])
+        access = self.ask.kit.tokens()[1]["access_token"]
+        with fc_auth.change(self.ask.path) as auth:
+            auth["oauth"]["acme"]["linear"]["access"] = access
+        self.board(self.LABELLED)
+
+    def test_a_ticket_that_slips_between_two_pages_is_found(self):
+        self.many()
+        listed, gone = self.ask.kit.answers["ListIssues"], []
+        def moving(a):
+            if a.get("skip") and not gone:
+                gone.append(linear_world.ISSUES.pop(2))
+            return listed(a)
+        self.ask.kit.answers["ListIssues"] = moving
+        got = fc_linearagent.answer(self.ask.path, "acme", "query($p: ID!) { issues(first: 100, filter: {project: {id: {eq: $p}}}) { nodes { identifier } } }", {"p": uid(7, 1)}, time.monotonic() + 60)
+        self.assertEqual(len(got["issues"]["nodes"]), 65)
+
     def test_an_issue_that_is_not_there(self):
         with self.assertRaisesRegex(RuntimeError, "^Entity not found: Issue$"):
             self.ask("query($id: String!) { issue(id: $id) { id } }", {"id": "ENG-99"})
@@ -56,7 +126,7 @@ class Doors(unittest.TestCase):
         self.assertEqual([tool for tool, _ in self.ask.kit.ran], ["RetrieveEntities", "ListDocuments"])
 
     def test_children_past_one_window_are_read_and_a_list_that_moved_is_read_again(self):
-        linear_world.ISSUES += [linear_world._issue(n, f"Task {n}", 2, [4], 2) for n in range(10, 70)]
+        self.many()
         question, moved = "query($id: String!) { issue(id: $id) { children(first: 100) { nodes { identifier } } } }", []
         retrieve = self.ask.kit.answers["RetrieveEntities"]
         def moving(a):
