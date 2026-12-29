@@ -465,7 +465,16 @@ class CodexArgv(unittest.TestCase):
     def test_no_unfenced_sandbox(self):
         for a in self.argv(work=self.work): self.assertFalse(a == "danger-full-access" or a.startswith("--dangerously"), a)
 
+def programs(test):
+    """`codex` and `grok` last on the test's PATH: a teammate's program is looked for, and this machine may have neither."""
+    bin = Path(tempfile.mkdtemp())
+    for exe in ("codex", "grok"): (bin / exe).write_text("#!/bin/sh\nexit 1\n"); (bin / exe).chmod(stat.S_IRWXU)
+    p = mock.patch.dict(os.environ, {"PATH": f"{os.environ['PATH']}:{bin}"}); p.start(); test.addCleanup(p.stop)
+
+
 class CodexStart(unittest.TestCase):
+    setUp = programs
+
     def start(self, model=None, entry="codex:gpt-6.1-sol", trusted=True, role="tester", signed=True, screen="", status="working", refuse=None, **flags):  # signed None: the real sign-in check runs; refuse: the code herdr answers a prompt with
         proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"; proj.mkdir(parents=True)
         calls, ready = [], mock.Mock()
@@ -521,6 +530,8 @@ class CodexStart(unittest.TestCase):
 
 
 class GrokStart(unittest.TestCase):
+    setUp = programs
+
     def start(self, entry="grok:grok-4.6", **kw):
         with mock.patch.object(time, "sleep", lambda secs: self.calls.append(("sleep", secs))), mock.patch.object(fc.fc_herdr, "herdr_text", return_value="Trust this folder?"):
             return CodexStart.start(self, entry=entry, **kw)
@@ -570,6 +581,7 @@ class GrokStart(unittest.TestCase):
 
 class SignInCheck(unittest.TestCase):
     def setUp(self):
+        programs(self)
         d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); self.tmp = Path(d.name); self.log = self.tmp / "log"; (self.tmp / "bin").mkdir()
         p = mock.patch.dict(os.environ, {"PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "CODEX_HOME": str(self.tmp / "ch")}); p.start(); self.addCleanup(p.stop)
 
@@ -604,6 +616,8 @@ class SignInCheck(unittest.TestCase):
 
 
 class CodexLead(unittest.TestCase):
+    setUp = programs
+
     def test_only_a_codex_team_lead_gets_the_folders_its_commands_write_to(self):
         with mock.patch.object(fc.fc_worktree, "common_dir", return_value=Path("/r/.git")), mock.patch.object(fc.fc_worktree, "use_treehouse") as treehouse:
             def check(role, entry, *more, pool=True):
@@ -748,7 +762,10 @@ class GrokSignIn(unittest.TestCase):
         with mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")) as probe, mock.patch.object(fc_harness, "signed_in", return_value=False) as asked:
             with self.assertRaises(SystemExit) as e: pick("tester", "grok:grok-4.6")
             self.assertIn("grok login", str(e.exception)); probe.assert_not_called()
-            asked.reset_mock(); pick("tester", "codex:x"); asked.assert_not_called()
+            asked.reset_mock()
+            with mock.patch.dict(os.environ, {"PATH": str(self.tmp)}), self.assertRaises(SystemExit) as e: pick("tester", "codex:x")
+            self.assertIn("codex:x unavailable (Codex is not installed", str(e.exception)); probe.assert_not_called()
+            (self.tmp / "codex").symlink_to(self.tmp / "grok"); pick("tester", "codex:x"); asked.assert_not_called()
             asked.return_value = True; probe.reset_mock()
             self.assertEqual(pick("tester", "grok:grok-4.6")[0], "grok:grok-4.6"); probe.assert_called_once_with("grok:grok-4.6")
 

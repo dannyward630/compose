@@ -56,8 +56,9 @@ def crew_pick_full(role, explicit=None, pin=None):
     for model, effort in chain:
         key = fc_harness.harness_of(model)
         h = fc_harness.HARNESSES.get(key, {})
-        asks = "login_text" in h and fc_harness.model_id(model) and shutil.which(h["exe"])  # Grok: a signed-out `grok -p` might open a sign-in, so it is not probed
-        ok = (False, fc_harness.login_message(key)) if asks and not fc_harness.signed_in(key) else fc_models.model_available(model)
+        gone = fc_harness.model_id(model) and not shutil.which(h["exe"])
+        asks = "login_text" in h and fc_harness.model_id(model)  # Grok: a signed-out `grok -p` might open a sign-in, so it is not probed
+        ok = (False, fc_harness.login_message(key)) if gone or asks and not fc_harness.signed_in(key) else fc_models.model_available(model)
         if ok[0]:
             break
         skipped.append(f"{model} unavailable ({ok[1]})")
