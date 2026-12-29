@@ -737,8 +737,10 @@ class GrokSignIn(unittest.TestCase):
             self.assertIs(fc_harness.signed_in("grok"), want, answers)
             self.assertEqual(self.log.read_text(), f"{self.tmp / 'gh'}|1|models\n" * runs, answers)
 
-    def test_no_executable_is_not_signed_in_and_the_message_names_the_command_to_run(self):
-        with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "none")}): self.assertIs(fc_harness.signed_in("grok"), False)
+    def test_the_message_says_not_installed_without_an_executable_and_else_names_the_command_to_run(self):
+        with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "none")}):
+            self.assertIs(fc_harness.signed_in("grok"), False)
+            self.assertEqual(fc_harness.login_message("grok"), "Grok is not installed: there is no `grok` on PATH. Install it, then the same crew start again.")
         self.assertTrue(fc_harness.login_message("grok").endswith(f"run `GROK_HOME={self.tmp / 'gh'} grok login` yourself, then the same crew start again."))
 
     def test_a_signed_out_grok_model_is_passed_over_without_a_probe(self):

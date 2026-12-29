@@ -281,6 +281,8 @@ def signed_in(key):
 
 def login_message(key):
     row, home = HARNESSES[key], home_dir(key)
+    if not shutil.which(row["exe"]):  # signed_in is False for this too
+        return f"{row['name']} is not installed: there is no `{row['exe']}` on PATH. Install it, then the same crew start again."
     return (f"{row['name']} is not signed in for {row['home_env']}={home}. compose never signs in for you: "
             f"run `{row['home_env']}={home} {row['exe']} {' '.join(row['login'])}` yourself, then the same crew start again.")
 
