@@ -131,6 +131,53 @@ def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
 
 TOOLS = {}  # tool -> its answer for the arguments, a text for a refusal; see linear_agent_kit.Agent.answers
 WRITES = {}  # mutation -> what the ordinary API answers for its arguments, DATA left as it is
+ENTITIES = {}  # kind -> the whole row of an id, or None: what RetrieveEntities picks from
+
+def picked(row, select):
+    """What a tool gives of `row` for a selection: a list in a window with its page, the first lines of a text; ValueError for a field it does not have."""
+    out = {"id": row["id"]} if "id" in row else {}
+    for name, how in select.items():
+        if name not in row:
+            raise ValueError(f"Unknown field '{name}'")
+        value, how = row[name]() if callable(row[name]) else row[name], how if isinstance(how, dict) else {}
+        inside = (lambda x, how=how: picked(x, how["select"])) if "select" in how else lambda x: x
+        if isinstance(value, list):
+            window = _page([inside(x) for x in value], {"skip": how.get("offset", 0), "limit": how.get("limit", 50)})
+            value = window if "limit" in how else window["items"]
+        elif isinstance(value, str) and "limit" in how:
+            value = "\n".join(value.split("\n")[:how["limit"]])
+        elif value is not None:
+            value = inside(value)
+        out[name] = value
+    return out
+
+def _page(rows, a):
+    at, most = a.get("skip", 0), a["limit"]
+    more = at + most < len(rows)
+    return {"items": rows[at:at + most], "page": {"offset": at, "count": len(rows[at:at + most]), "totalCount": len(rows), "hasMore": more, **({"nextOffset": at + most} if more else {})}}
+
+def _listed(rows, a):
+    return _page([picked(row, a["select"]) for row in rows], a)
+
+def tool(name):
+    """The answer of a tool; a name two groups give is refused, and a ValueError is what the tool says."""
+    def known(answer):
+        assert name not in TOOLS, f"{name} is here twice"
+        def told(a):
+            try:
+                return answer(a)
+            except ValueError as e:
+                return str(e)
+        TOOLS[name] = told
+        return answer
+    return known
+
+@tool("RetrieveEntities")
+def _retrieve(a):
+    found = [(e["type"], ENTITIES[e["type"]](e["id"])) for e in a["entities"]]
+    if gone := [kind for kind, row in found if not row]:
+        return f"Entity not found: {gone[0]}"
+    return {"entities": [picked(row, a["selectByType"][kind]) for kind, row in found]}
 
 
 # ---------- group: teams, people, labels, files, the viewer ----------
@@ -144,31 +191,44 @@ def _label_row(l):
     return {"id": l["id"], "name": l["name"], "isGroup": l["isGroup"], "groupType": l["groupType"], "parent": parent and {"id": parent["id"], "name": parent["name"]}}
 
 def _team_row(t):
-    return {**t, "issueStates": _page([_state_row(s) for s in STATES], {"limit": 250})}
+    return {**t, "issueStates": [_state_row(s) for s in STATES]}
 
-def _page(rows, a):
-    at, most = a.get("skip", 0), a["limit"]
-    more = at + most < len(rows)
-    return {"items": rows[at:at + most], "page": {"offset": at, "count": len(rows[at:at + most]), "totalCount": len(rows), "hasMore": more, **({"nextOffset": at + most} if more else {})}}
-
+@tool("ListIssueLabels")
 def _list_labels(a):
     found = [_label_row(l) for l in LABELS if a.get("name", l["name"]).lower() == l["name"].lower()]
-    return _page(found[::-1] if a.get("orderBy") == "createdAt" else sorted(found, key=lambda l: l["name"]), a)  # LABELS has the oldest first
-
-def _retrieve_teams(a):
-    found = [_team_row(t) for e in a["entities"] if (t := _by(TEAMS, e["id"]))]
-    return {"entities": found} if found else "Entity not found: Team"
+    return _listed(found[::-1] if a.get("orderBy") == "createdAt" else sorted(found, key=lambda l: l["name"]), a)  # LABELS has the oldest first
 
 MADE = uid(4, 99)  # the id of a label either door makes
-TOOLS["RetrieveEntities"] = _retrieve_teams
-TOOLS["ListTeams"] = lambda a: _page([_team_row(t) for t in TEAMS], a)
-TOOLS["ListUsers"] = lambda a: _page([u for u in USERS if a.get("query", "").lower() in u["email"]], a)
-TOOLS["ListIssueLabels"] = _list_labels
+ENTITIES["Team"] = lambda id: (found := _by(TEAMS, id)) and _team_row(found)
+tool("ListTeams")(lambda a: _listed([_team_row(t) for t in TEAMS], a))
+tool("ListUsers")(lambda a: _listed([u for u in USERS if a.get("query", "").lower() in u["email"]], a))
 TOOLS["CreateIssueLabel"] = lambda a: {"label": {"id": MADE, "name": a["name"]}}
 WRITES["issueLabelCreate"] = lambda a: {"success": True, "issueLabel": {"id": MADE, "name": a["input"]["name"]}}
 
 
 # ---------- group: reading tickets ----------
+def _comment_row(c):
+    return {**c, "author": _by(USERS, c["user"]), "replies": lambda: [_comment_row(r) for r in COMMENTS if r.get("parent") == c["id"]]}
+
+def _issue_row(i):
+    state, label = _by(STATES, i["state"]), lambda id: {**_by(LABELS, id), "parent": _by(LABELS, _by(LABELS, id)["parent"])}
+    other = lambda type, x: {"type": type, "issue": lambda: _issue_row(x)}
+    return {**i, "status": state["name"], "statusType": _state_row(state)["stateType"], "labels": [label(l) for l in i["labels"]], "parentIssue": lambda: i["parent"] and _issue_row(_by(ISSUES, i["parent"])),
+            "subIssues": lambda: [_issue_row(k) for k in ISSUES if k["parent"] == i["id"]], "project": _by(PROJECTS, i["project"]), "projectMilestone": _by(MILESTONES, i["projectMilestone"]),
+            "team": _team_row(_by(TEAMS, i["team"])), "assignee": _by(USERS, i["assignee"]),
+            "relations": lambda: [other("isBlockedBy", _by(ISSUES, b)) for b in i["blockedBy"]] + [other("isBlocking", x) for x in ISSUES if i["id"] in x["blockedBy"]],
+            "comments": lambda: [_comment_row(c) for c in COMMENTS if c["issue"] == i["id"] and not c.get("parent")]}
+
+ENTITIES["Issue"] = lambda id: (found := _by(ISSUES, id)) and _issue_row(found)
+
+@tool("ListIssues")
+def _list_issues(a):
+    view, mode = a["view"], a.get("archiveMode", "active")
+    found = [i for i in ISSUES if (mode == "all" or not i["archivedAt"]) and {"All": True, "Project": i["project"] == view.get("projectId"), "User": i["assignee"] == view.get("userId")}[view["type"]]]
+    return _listed([_issue_row(i) for i in sorted(found, key=lambda i: i[a["orderBy"]], reverse=a.get("orderDirection", "DESC") == "DESC")], a)
+
+COMMENTS.append({"id": uid(10, 2), "issue": uid(9, 3), "parent": uid(10, 1), "body": "Seen", "createdAt": "2026-12-22T08:00:00.000Z", "user": uid(1, 1)})
+ISSUES[2]["attachments"].append({"id": uid(12, 1), "title": "A plan", "sourceType": "github", "url": "https://github.com/acme/shop/pull/1"})
 
 
 # ---------- group: writing tickets and relations ----------
@@ -194,68 +254,24 @@ _change(PROJECTS, "projectUpdate")
 _change(DOCUMENTS, "documentUpdate")
 CHANGES["documentCreate"] = _new_document
 
-def picked(row, select):
-    """What a tool gives of `row` for an EntitySelection; ValueError for a field it does not have."""
-    out = {"id": row["id"]}
-    for name, how in select.items():
-        if name not in row:
-            raise ValueError(f"Unknown field '{name}'")
-        value, how = row[name], how if isinstance(how, dict) else {}
-        if isinstance(value, list):
-            at, size = how.get("offset", 0), how.get("limit", 50)
-            some = [picked(x, how.get("select") or dict.fromkeys(x, True)) for x in value[at:at + size]]
-            value = {"page": {"offset": at, "count": len(some), "totalCount": len(value), "hasMore": len(value) > at + size}, "items": some} if "limit" in how else some
-        elif isinstance(value, dict) and "select" in how:
-            value = picked(value, how["select"])
-        out[name] = value
-    return out
-
-def page(name, found, a):
-    at, size = a.get("skip", 0), a.get("limit", 25)
-    return {"page": {"offset": at, "count": len(found[at:at + size]), "hasMore": len(found) > at + size}, name: [picked(r, a["select"]) for r in found[at:at + size]]}
-
 def _project_row(p):
     return {**p, "lead": _by(USERS, p["lead"]), "teams": TEAMS, "milestones": MILESTONES}
 
 def _document_row(d):
     return {**{k: v for k, v in d.items() if k != "project"}, "parent": {"entityName": "Project", **{k: _by(PROJECTS, d["project"])[k] for k in ("id", "name")}}}
 
-def _tool(name, mine=lambda a: True):
-    """The answer of a tool where `mine(arguments)`; another group's stays for the rest."""
-    def known(answer):
-        before = TOOLS.get(name)
-        def either(a):
-            if not mine(a):
-                return before(a)
-            try:
-                return answer(a)
-            except ValueError as e:
-                return str(e)
-        TOOLS[name] = either
-        return answer
-    return known
+ENTITIES["Project"] = lambda id: (found := _by(PROJECTS, id)) and _project_row(found)
+ENTITIES["Document"] = lambda id: (found := _by(DOCUMENTS, id)) and _document_row(found)
 
-@_tool("RetrieveEntities", lambda a: a["entities"][0]["type"] in ("Project", "Document"))
-def _retrieved(a):
-    kind = a["entities"][0]["type"]
-    things, row = (PROJECTS, _project_row) if kind == "Project" else (DOCUMENTS, _document_row)
-    found = [_by(things, e["id"]) for e in a["entities"]]
-    return {"entities": [picked(row(t), a["selectByType"][kind]) for t in found]} if all(found) else f"{kind} not found"
-
-@_tool("ListProjects")
+@tool("ListProjects")
 def _projects(a):
-    return page("projects", [_project_row(p) for p in PROJECTS], a)
+    return _listed([_project_row(p) for p in PROJECTS], a)
 
-@_tool("ListDocuments")
+@tool("ListDocuments")
 def _documents(a):
     if "parent" in a and not _by(PROJECTS, a["parent"]["id"]):
         return "Project not found"
-    return page("documents", [_document_row(d) for d in sorted(DOCUMENTS, key=lambda d: d["updatedAt"], reverse=True) if "parent" not in a or d["project"] == a["parent"]["id"]], a)
-
-@_tool("ListIssues", lambda a: a["limit"] == 2)
-def _newest(a):
-    assert (a["archiveMode"], a["orderBy"], a["orderDirection"]) == ("all", "updatedAt", "DESC")
-    return page("issues", sorted((i for i in ISSUES if i["project"] == a["view"]["projectId"]), key=lambda i: i["updatedAt"], reverse=True), a)
+    return _listed([_document_row(d) for d in sorted(DOCUMENTS, key=lambda d: d["updatedAt"], reverse=True) if "parent" not in a or d["project"] == a["parent"]["id"]], a)
 
 def _edited(kind, things, change):
     def answer(a):

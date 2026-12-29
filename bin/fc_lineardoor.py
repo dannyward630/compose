@@ -22,7 +22,8 @@ class Once(dict):
 
 
 ROOTS = Once()   # (operation, root field) -> resolver(door, field): the thing, the whole list of a connection, or None
-FIELDS = Once()  # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))}
+FIELDS = Once()  # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))};
+                 # the tool's name is None for a field made of several, and the selection then a function that gives all of them by name
 MAYBE = Once()   # kind -> the tool's names of what may be empty, and which Linear may then leave out (to confirm with the real server)
 
 # what this module itself calls; a group adds the calls it makes
@@ -62,10 +63,11 @@ class Door:
         if self.deadline - time.monotonic() > fc_lineartools.LOOK_SECONDS:
             how(self.path, self.holder)
 
-    def pages(self, tool, arguments, most=PAGE):
-        """Every row a listing tool has, from all its pages. Each page begins with the last row of the one before: when it is another one, the
-        list moved in between, so a row may have been skipped, and it is read again from the start. A list of several pages ends with a look at
-        the first one again: a row that is there now and was not read came from a page still to be read, while another one's end kept the pages in step."""
+    def pages(self, tool, arguments, most=PAGE, enough=None):
+        """Every row a listing tool has, from all its pages, or up to the page with a row that is `enough`. Each page begins with the last row of
+        the one before: when it is another one, the list moved in between, so a row may have been skipped, and it is read again from the start.
+        What was read from several pages ends with a look at the first one again: a row that is there now and was not read came from a page still
+        to be read, while another one's end kept the pages in step."""
         first = {**arguments, "limit": most, "skip": 0}
         for _ in range(3):
             out = []
@@ -77,7 +79,7 @@ class Door:
                 if out and (not found or found[0]["id"] != out[-1]["id"]):
                     break
                 out += found[1:] if out else found
-                if not page["hasMore"]:
+                if not page["hasMore"] or enough and any(map(enough, found)):
                     if len(out) <= most or {row.get("id") for row in rows(self.read(tool, first))} <= {row["id"] for row in out}:
                         return out
                     break
@@ -143,7 +145,20 @@ def select(kind, tree):
             raise Unknown(f.name)
         name, how, _ = FIELDS[kind][f.name]
         if name:
-            out[name] = how(f) if callable(how) else how
+            out = merged(out, {name: how(f) if callable(how) else how})
+        elif callable(how):
+            out = merged(out, how(f))
+    return out
+
+def merged(a, b):
+    """One selection of what the selections `a` and `b` ask for: two fields of a question can come from one of a tool."""
+    out = dict(a)
+    for name, how in b.items():
+        have = out.get(name)
+        if isinstance(have, dict) and isinstance(how, dict):
+            out[name] = {**have, **how, **({"select": merged(have["select"], how["select"])} if "select" in have and "select" in how else {})}
+        else:
+            out[name] = have if isinstance(have, dict) else how
     return out
 
 def thing(kind, row, door):

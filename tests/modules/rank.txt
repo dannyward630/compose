@@ -19,9 +19,11 @@ fc_linearwait
 fc_linearmcp
 fc_lineartools
 fc_lineargql
+fc_linearstore
 fc_lineardoor
 fc_linearteams
 fc_lineardocs
+fc_linearissues
 fc_linearagent
 fc_fanout
 fc_transcript

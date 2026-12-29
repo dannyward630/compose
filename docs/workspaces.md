@@ -183,6 +183,9 @@ Update every compose on the Mac before you connect the first time: an older one 
 - A command that starts after the sign-in has ended works as it does without a key, and says to sign in again; only the connector stays held back.
 - compose never uses the `default` workspace's connection in place of a sign-in that has ended.
   A command that is running stays with the workspace whose connection it began with, also after `disconnect`; a command started after `disconnect` uses `default`'s.
+- compose keeps the tickets of a project it read through a sign-in in `~/.compose/linear-issues`, readable by you alone, and asks Linear only for what changed.
+  A ticket that was deleted or taken out of a project may stay in `compose prd` and `compose ground` for up to 10 minutes, and so may a ticket that just got its label be missing from the delivery plan and the factory.
+  `compose linear list`, `compose reconcile list` and `compose reconcile check` always show what Linear has now.
 - `compose workspace disconnect <name> --linear` deletes the sign-in here first, then tells Linear, and so does `compose workspace remove <name>`.
 - On a machine with no browser, use a key.
 

@@ -36,7 +36,7 @@ def _unfiltered(things, arguments):
         raise Unknown("filter")
     return things
 
-def _state_type(value, row, door):
+def state_type(value, row, door):
     # to confirm with the real server: a state's type is `stateType`, since `type` names the kind of an entity
     if value not in ("triage", "backlog", "unstarted", "started", "completed", "canceled", "duplicate"):
         raise Changed
@@ -77,7 +77,7 @@ def _team_labels(value, row, door):
     return of
 
 # to confirm with the real server: a team's states come as `issueStates`, and the rows of teams, states and people use these names
-FIELDS["WorkflowState"] = {"id": ("id", True, plain), "name": ("name", True, plain), "type": ("stateType", True, _state_type), "position": ("position", True, plain)}
+FIELDS["WorkflowState"] = {"id": ("id", True, plain), "name": ("name", True, plain), "type": ("stateType", True, state_type), "position": ("position", True, plain)}
 FIELDS["User"] = {name: (name, True, plain) for name in ("id", "name", "displayName", "email")}
 FIELDS["Team"] = {
     **{name: (name, True, plain) for name in ("id", "key", "name")},
@@ -114,12 +114,15 @@ def _people(door, arguments):
             raise Changed
         skip = page["nextOffset"]
 
-@root("users")
-def _users(door, field):
+def everybody(door):
     found = _people(door, {"orderBy": "createdAt", "select": {name: True for name in FIELDS["User"]}})
     if any(name not in row for row in found for name in FIELDS["User"]):
         raise Changed
-    return [u for u in ({name: row[name] for name in FIELDS["User"]} for row in found) if fc_lineargql.passes(u, field.arguments.get("filter"))]
+    return [{name: row[name] for name in FIELDS["User"]} for row in found]
+
+@root("users")
+def _users(door, field):
+    return [u for u in everybody(door) if fc_lineargql.passes(u, field.arguments.get("filter"))]
 
 def _teams_of(door, me, tree):
     """The teams `me` is a member of: ListTeams gives all they can see, so each team is asked whether they are in it."""
