@@ -830,10 +830,11 @@ class SeveralRepos(unittest.TestCase):
                 with self.assertRaises(ValueError):  # everyone else still hears of it
                     fc_core.all_projects(tmp)
             (checkouts[0][0] / ".compose" / "pay" / "results" / "manager.json").write_text("[]")
-            left = []
-            with mock.patch.object(fc_fleetview, "project_view", side_effect=lambda wt, proj, live, full: {"project": proj.name}):
-                got = fc_fleetview.views(SimpleNamespace(manager=["w1:p1"]), {s: (checkouts[0][0], checkouts[0][0] / ".compose" / s) for s in ("cart", "pay")}, ["/r"], left)
-            self.assertEqual(([p["project"] for p in got], [x["project"] for x in left]), (["cart"], ["pay"]))
+            views = lambda: fc_fleetview.views(SimpleNamespace(manager=["w1:p1"]), {s: (checkouts[0][0], checkouts[0][0] / ".compose" / s) for s in ("cart", "pay")}, ["/r"], left)
+            for view, shown, out in ((lambda wt, proj, live, full: {"project": proj.name}, ["cart"], []), (ValueError("damaged"), [], ["cart"])):  # `[]` is no manager record, so pay matches no session
+                left = []
+                with mock.patch.object(fc_fleetview, "project_view", side_effect=view):
+                    self.assertEqual(([p["project"] for p in views()], [x["project"] for x in left]), (shown, out))
 
     def test_project_with_several_is_refused(self):
         with self.assertRaises(SystemExit) as stop:

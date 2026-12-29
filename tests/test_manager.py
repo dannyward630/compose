@@ -166,6 +166,15 @@ class Takeover(Seat):
         self.assertEqual((self.owner("chat-ui"), self.herdr.prompts), (NEW, []))
 
 
+    def test_a_record_that_is_no_object_is_no_record_and_the_next_claim_replaces_it(self):
+        f = self.proj("chat-ui") / "results" / "manager.json"
+        for text in ("[]", '"w1:p1"', "null"):
+            f.write_text(text)
+            self.assertEqual(fc.fc_herdr.herdr_manager_record(self.proj("chat-ui")), {}, text)
+        self.claim(NEW, "chat-ui")
+        self.assertEqual(self.owner("chat-ui"), NEW)
+
+
 class OwnerLines(Seat):
     def test_the_session_that_lost_the_project_gets_owner_taken_in_a_watch_and_in_now(self):
         self.claim(OLD, "chat-ui")

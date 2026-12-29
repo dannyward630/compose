@@ -257,7 +257,8 @@ MANAGER = "manager"
 def herdr_manager_record(proj):
     """results/manager.json: the engineering manager session (herdr pane) that drives the project, set by its first `crew start` or `watch`."""
     try:
-        return json.loads((Path(proj) / "results" / "manager.json").read_text())
+        rec = json.loads((Path(proj) / "results" / "manager.json").read_text())
+        return rec if isinstance(rec, dict) else {}
     except (OSError, json.JSONDecodeError):
         return {}
 
