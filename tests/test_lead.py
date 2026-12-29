@@ -271,6 +271,20 @@ class Restart(Base):
         self.assertIn("boom", msg)
         self.assertIn("crew start", msg)
 
+    def test_a_replacement_held_at_a_dialog_is_told_in_the_holds_own_words_and_stays_blocked(self):
+        held = "teammate shop-orchestrator came up but waits at a Claude Code dialog: New MCP server\nIts tab 'orchestrator' is left open"
+        def hold(a):
+            self.record(NAME, "orchestrator")
+            self.report(NAME, "blocked", "waiting at a Claude Code dialog before its brief")
+            raise SystemExit(held)
+        crew.cmd_crew.side_effect = hold
+        with self.assertRaises(SystemExit) as cm:
+            lead.cmd_crew(self.args())
+        self.assertIn(held, str(cm.exception))
+        self.assertNotIn("did not start", str(cm.exception))
+        self.assertNotIn("compose crew start", str(cm.exception))  # it would refuse, or make a second one
+        self.assertEqual(crew.crew_reports(self.proj, NAME)[-1]["state"], "blocked")
+
     def test_a_closed_lead_that_herdr_still_lists_is_not_started_over(self):
         with mock.patch.object(fc.fc_lead, "GONE_SECONDS", 0), mock.patch.object(fc.fc_herdr, "herdr", side_effect=lambda *a, **k: {"agents": [dict(AGENT)]} if a[:2] == ("agent", "list") else {}):
             with self.assertRaises(SystemExit) as cm:

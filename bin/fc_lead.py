@@ -149,6 +149,9 @@ def restart(a):
     try:
         fc_crew.cmd_crew(fresh)
     except SystemExit as e:
+        up = fc_crew.crew_record(proj, name)
+        if up and not up.get("closed") and not up.get("booting"):  # crew_hold kept it, at a dialog, and reported it blocked: that stays its last report
+            sys.exit(f"{name} was closed and its fresh replacement is not at work yet: {e}")
         sys.exit(f"{name} was closed but its fresh replacement did not start: {e}\nStart it with: compose crew start --project {proj.name} --role orchestrator --title orchestrator --brief -")
     fc_crew.write_report(proj, name, "working", f"restarted fresh, from its handoff {fc_crew.handoff_path(proj, name)}")
     print(f"team lead {name} restarted fresh; it reads {fc_crew.handoff_path(proj, name)}")
