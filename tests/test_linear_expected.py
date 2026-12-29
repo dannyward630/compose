@@ -7,6 +7,7 @@ os.environ["HERDR_ENV"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 import fc_auth, fc_linearagent as agent, fc_linearmcp, fc_linearwait, fc_signin, fc_signlinear
+import fc_linearapi  # noqa: F401  it gives fc_signlinear the look
 import linear_agent_kit
 from linear_agent_kit import TOOLS
 
@@ -169,7 +170,7 @@ class Looks(unittest.TestCase):
 
     def test_a_new_sign_in_is_looked_at_and_forgets_what_the_last_one_found(self):
         self.kit.tools = self.bad
-        agent.signed_in(self.path, "acme")
+        fc_signlinear.signed_in(self.path, "acme")  # as fc_linearapi put it there
         self.assertEqual(agent.problem(self.path, "acme"), agent.CHANGED)
         self.kit.refuse = {"tools/list": 500}
         agent.signed_in(self.path, "acme")

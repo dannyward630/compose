@@ -8,6 +8,8 @@ LINEAR_URL = "https://api.linear.app/graphql"
 RENEW_SECONDS = 60  # a token with less time left is renewed first
 TOKENS = {}  # every access token this process has read -> the workspace that holds it: what tells one from a pasted key in fc_config.LINEAR_KEY
 
+signed_in = None  # signed_in(path, workspace), called after a sign-in was stored: fc_linearapi puts it here, since this module is below the one that looks
+
 
 class SignInNeeded(RuntimeError):
     """The browser sign-in has ended; the text is one sentence with the command that signs in again."""
@@ -251,6 +253,8 @@ def connect(path, workspace):
 
     name, org = sign_in(workspace, store, registered)
     print(f"Connected Linear workspace {org} as {name}")
+    if signed_in:
+        signed_in(path, workspace)
 
 def revoke(record):
     """Tell Linear that a sign-in deleted here has ended, as far as it answers: the refresh token first, 5 seconds each."""
