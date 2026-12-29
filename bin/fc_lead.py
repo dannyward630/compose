@@ -9,7 +9,7 @@ import fc_core, fc_herdr, fc_fleet, fc_tasks, fc_screens, fc_crew, fc_update
 
 # Only the core up front: every section read stays in the lead's context and is paid again on each later turn (#634).
 LEAD_READS = ("SKILL.md, sections/0h.md and sections/0f.md (the factory), then each other section only when you reach its step (SKILL.md names the file at each step's heading), "
-              "one at a time with Read, never several up front or with cat")
+              "one at a time with your file reading tool (`sed -n` where you have none), never several up front or with cat")
 GONE_SECONDS = 30  # how long a closed team lead's name may stay in herdr's agent list before the start gives up waiting for it
 
 def lead_name(proj):

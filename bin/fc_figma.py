@@ -4,7 +4,7 @@ from pathlib import Path
 import fc_core, fc_config, fc_tasks, fc_linear, fc_models, fc_textmodel, fc_herdr, fc_fleet, fc_layers, fc_crew, fc_init, fc_figmaplan, fc_figmanodes, fc_figmashots, fc_figmascope, fc_framelink, fc_designmatch, fc_figmatree, fc_figmaauth
 
 
-FIGMA_CONNECTOR = ("Figma tools: the authenticated Figma connector, `mcp__claude_ai_Figma__*` or the Figma plugin's `mcp__plugin_figma_figma__*` (the same server; use whichever ToolSearch finds), is for WRITES ONLY: `use_figma` (and the `create_session` it needs), never a read-only script, and never `whoami`, `get_libraries`, `search_design_system`, or `create_new_file`. Load it in one ToolSearch select call.\n"
+FIGMA_CONNECTOR = ("Figma tools: the authenticated Figma connector, `mcp__claude_ai_Figma__*` or the Figma plugin's `mcp__plugin_figma_figma__*` (the same server; use whichever your session has), is for WRITES ONLY: `use_figma` (and the `create_session` it needs), never a read-only script, and never `whoami`, `get_libraries`, `search_design_system`, or `create_new_file`. Where your tools load through ToolSearch, load it in one select call.\n"
                    "A `use_figma` script that sets nothing is a read, even when it only measures layout, sizes, or positions: measure from Framelink tree data (`mcp__framelink-figma__get_figma_data` on the written nodes, or `compose figma tree`) after the write.\n"
                    "Every write script returns the facts it set (ids of nodes, variable bindings, component keys), so no read is needed to prove a binding.\n"
                    "Every READ goes through Framelink (`mcp__framelink-figma__get_figma_data` for node trees, `download_figma_images` for images): never `get_screenshot`, `get_metadata`, or `get_design_context`.\n"

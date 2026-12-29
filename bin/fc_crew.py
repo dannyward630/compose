@@ -122,11 +122,11 @@ def crew_preamble(proj, name, title, reports_to=None, workdir=None):
             f"Run only test files of what you changed, never the whole suite: `compose verify` runs it. Run compose's own commands (`compose sync`, `status`, `verify`, `report`, ...) "
             f"directly: under `compose timed` they get scratch config, no workspace, no keys.\n"
             f"macOS and zsh: call `{report}` written out in full, never from a shell variable or alias (zsh does not word-split a command held in a variable). "
-            f"BSD sed is `sed -i '' <expr> <file>`. Write and edit files with the Write and Edit tools, never inline `node -e` or `python3 -c`. "
+            f"BSD sed is `sed -i '' <expr> <file>`. Write and edit files with your file editing tools, never inline `node -e` or `python3 -c`. "
             f"Every `cd` names the exact absolute path; your worktree is {workdir or fc_herdr.project_worktree(proj)}. {lead_checkout}"
             f"`trail note` learnings go in the commit only in a repo that tracks `.trail/`; when `git check-ignore -q .trail` succeeds there, leave them out of the commit, never `git add -f`. "
-            f"Load Monitor schema with ToolSearch before first use. `sleep` longer than a few seconds is blocked: use a background until-loop.\n"
-            f"Never end a turn on a wait that cannot wake you (Monitor expires silently): wait with a Bash background command that exits when it is true (`until <test>; do sleep 1; done`); run `compose watch` that way.\n"
+            f"If your tools include Monitor, load its schema with ToolSearch before first use. A `sleep` longer than a few seconds may be blocked: use an until-loop.\n"
+            f"Never end a turn on a wait that cannot wake you (Monitor expires silently): wait with a background command that exits when it is true (`until <test>; do sleep 1; done`), or with the same loop in the foreground when the end of a background command does not start your next turn; run `compose watch` that way.\n"
             f"Scratch and temp files go under {scratch_dir(proj, name)}, never /tmp or your home. Stop every server, "
             f"watcher, and browser you start before you report done.\n\n")
 

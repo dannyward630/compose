@@ -37,7 +37,7 @@ def read_failure(wt, meta, output, log_path, diff="", earlier=()):
     prompt = (f"A test run failed in this repository after an implementer's attempt.\nTest command: {meta['test']}\nFull output: {log_path}\nOutput (tail):\n{output[-6000:]}\n\n"
               + (f"The attempt's change (diff):\n{cut}\n\n" if diff else "")
               + (f"Earlier attempts' reflections, oldest first:\n{_numbered(earlier)}\n\n" if earlier else "")
-              + f"Files the fix may change: {', '.join(meta['files']) or 'any'}. Open the test file and those files with Read when the output "
+              + f"Files the fix may change: {', '.join(meta['files']) or 'any'}. Open the test file and those files when the output "
               "and the diff alone do not show where the problem is; you cannot edit files or run commands. "
               "Reply with at most 8 short lines in three labelled parts and nothing else:\n"
               "DID: what the change did, in one line.\n"

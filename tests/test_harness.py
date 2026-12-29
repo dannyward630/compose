@@ -1513,8 +1513,8 @@ class GuardCorpus(unittest.TestCase):
             self.assertIn("never drives the browser", self.decision(cmd, "orchestrator"), cmd)
             self.assertIsNone(self.decision(cmd, "crew"), cmd)
         for cmd in (f"cat {co}/SKILL.md {co}/sections/4.md", f"cd {co} && cat sections/0h.md", f"less {co}/commands/factory.md"):
-            self.assertIn("with the Read tool", self.decision(cmd, "crew"), cmd)
-            self.assertIn("with the Read tool", self.decision(cmd, "orchestrator"), cmd)
+            self.assertIn("skill files one at a time", self.decision(cmd, "crew"), cmd)
+            self.assertIn("skill files one at a time", self.decision(cmd, "orchestrator"), cmd)
         for cmd in (f"sed -n 1,40p {co}/sections/4.md", f"cat {co}/README.md", f"grep -n bp {co}/sections/6a.md", "cat sections/0h.md"):
             self.assertIsNone(self.decision(cmd, "orchestrator"), cmd)  # bounded reads, other files, and a repo's own sections/ stay open
 

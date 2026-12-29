@@ -192,7 +192,7 @@ def bash_decision(command, cwd, role):
                     "The hand test is `compose handtest` (6b); for other browser work (reproducing a ticket, checking a page) start a teammate with "
                     "`compose crew start --project <slug> --role browser --title browser --brief -`, naming what to open and what to report, and read its report.")
         if prog in DUMPS and any(skill_file(here / expand(w, {})) for w in words[1:] if not w.startswith("-")):
-            return ("Read compose's skill files with the Read tool, one file at a time and only the section your step needs, never with "
+            return ("Read compose's skill files one at a time with your file reading tool (`sed -n` where you have none) and only the section your step needs, never with "
                     f"{prog}: a dump of several overflows into a file that is then read again, and all of it is paid again on every later turn.")
     return None
 
