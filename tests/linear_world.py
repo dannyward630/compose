@@ -94,6 +94,8 @@ def both(test, fc_auth, fc_signin, fc_signlinear, fc_linearagent):
     for cursors, and gives the answer. `ask.kit` is the Agent, with what each tool was sent in `ran`."""
     kit, path = linear_agent_kit.use(test, fc_auth, fc_signin, fc_signlinear)
     kit.answers = dict(TOOLS)
+    kit.tools = [[], list(linear_agent_kit.TOOLS.values())]
+    fc_linearagent._keep(path, "acme", at=time.time())  # today's look at the list is made: test_linear_expected.py has the looks
     def even(v):
         if isinstance(v, dict):
             return {k: bool(x) if k == "endCursor" else even(x) for k, x in v.items()}
