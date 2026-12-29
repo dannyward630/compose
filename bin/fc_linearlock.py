@@ -21,25 +21,46 @@ def issue_lock(ident):
 
 def lines(text):
     """The words of each line Linear keeps of `text`, so a line it punctuates its own way still reads the same."""
-    return {tuple(re.findall(r"[^\W_]+", l.lower())) for l in fc_plan.linear_markdown(text).split("\n")} - {()}
+    return {tuple(_words(l)) for l in fc_plan.linear_markdown(text).split("\n")} - {()}
 
-# what Linear's server for agents may show as a tag, or as another tag than was written: a link, an address, a mention, a ticket's identifier
-REFERENCE = re.compile(r"<([\w-]+)\b[^<>]*>.*?</\1>|<[^<>]*>|\[(?:\\.|[^\]])*\]\([^)]*\)|https?://\S+|@[\w.-]+|\b[A-Za-z][A-Za-z0-9]*-\d+\b")
+# what is in a line beside words: a tag, as Linear's server for agents may show a reference, or a reference as it is written: a link, an address, a mention, a ticket's identifier
+TAG = r"<([A-Za-z][\w-]*)\b([^<>]*)>(.*?)</\1>"
+PARTS = re.compile(TAG + r"|\[(?:\\.|[^\]])*\]\([^)]*\)|https?://\S+|@[\w.-]+|\b[A-Za-z][A-Za-z0-9]*-\d+\b")
+TICKET = re.compile(r"(?:https?://linear\.app/[^/\s]+/issue/)?([A-Za-z][A-Za-z0-9]*-\d+)(?![\w-])", re.I)
 
-def _only_references_differ(o, new, now, missing):
-    """Whether each of the lines `missing` is in `now` with its references shown another way, as a line that the text `old`, whose lines are `o`, had not."""
-    words = lambda l: re.findall(r"[^\W_]+", l.lower())
-    def bare(text, of):  # [(the words around the references, the tickets it names)]
-        return [(words(REFERENCE.sub(" ", l)), set(re.findall(r"\b[A-Z][A-Z0-9]*-\d+\b", re.sub(r"<[^<>]*>", " ", l))))
-                for l in fc_plan.linear_markdown(text).split("\n") if of(tuple(words(l))) and REFERENCE.search(l)]
-    shown, wanted = bare(now, lambda l: l not in o), bare(new, lambda l: l in missing)
-    return len(wanted) >= len(missing) and all(any(around == a and (not named or not n or named & n) for a, n in shown) for around, named in wanted)
+def _words(text):
+    return re.findall(r"[^\W_]+", text.lower())
+
+def _names(tag, reference):
+    """Whether a tag says that it stands for this reference: it names the same ticket and no other, or has the same address or handle."""
+    said = [v.strip() for v in (*(a or b for a, b in re.findall(r"""=\s*(?:"([^"]*)"|'([^']*)')""", tag[2])), tag[3])]
+    ours = reference.rstrip(".,;:!?)")
+    if (ticket := TICKET.match(ours)) and "#" not in ours:  # an address of a comment in it is no more than itself
+        return {m[1].upper() for v in said if (m := TICKET.match(v))} == {ticket[1].upper()}
+    return any(v.lower().lstrip("@") == ours.lower().lstrip("@") if ours[0] == "@" else v == ours for v in said)
+
+def _same_line(ours, shown):
+    """Whether `shown` is our line with tags in the place of references, everything else as it was written."""
+    a, b = list(PARTS.finditer(ours)), list(PARTS.finditer(shown))
+    around = lambda line, parts: [_words(line[i:j]) for i, j in zip([0, *(m.end() for m in parts)], [*(m.start() for m in parts), len(line)])]
+    return len(a) == len(b) and around(ours, a) == around(shown, b) and all(x[0] == y[0] or y[1] and not x[1] and _names(y, x[0]) for x, y in zip(a, b))
+
+def _shown_in_tags(o, new, now, missing):
+    """Whether each of our lines in `missing` is in `now` as a line of its own that the text `old`, whose lines are `o`, had not, with tags for its references."""
+    of = lambda text, wanted: [l for l in fc_plan.linear_markdown(text).split("\n") if _words(l) and wanted(tuple(_words(l)))]
+    shown = of(now, lambda l: l not in o)
+    for ours in of(new, lambda l: l in missing):
+        found = next((l for l in shown if _same_line(ours, l)), None)
+        if found is None:
+            return False
+        shown.remove(found)  # it stands for one of ours
+    return True
 
 def lost(old, new, now, signed_in=False):
     """The lines of the write `old` -> `new` that `now`, read back, does not show: a line it added that is missing, a line it took out that is back.
-    With a browser sign-in (`signed_in`) a line whose links and mentions alone are shown another way is there."""
+    With a browser sign-in (`signed_in`) a line that shows tags for its references alone is there; in doubt it is not."""
     o, n, c = lines(old), lines(new), lines(now)
-    if signed_in and not (o - n) & c and _only_references_differ(o, new, now, (n - o) - c):
+    if signed_in and not (o - n) & c and _shown_in_tags(o, new, now, (n - o) - c):
         return []
     return sorted(" ".join(l) for l in ((n - o) - c) | ((o - n) & c))
 

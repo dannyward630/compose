@@ -358,6 +358,47 @@ class Doors(unittest.TestCase):
         self.gave(6)
         self.update(uid(9, 6), description="Its first text")
 
+    def test_the_first_text_of_what_has_none_is_written_when_linear_gives_null_for_it(self):
+        whole = linear_world.TOOLS["RetrieveEntities"]
+        def nulls(where):
+            def answer(a):
+                out = whole(a)
+                for row in out["entities"]:
+                    asked = a["selectByType"][a["entities"][0]["type"]]
+                    for name in {"description", "content"} & set(row):
+                        if where == "both" or (where == "whole") == (asked[name] is True):
+                            row[name] = None
+                        elif where == "61" and asked[name] is not True:
+                            row[name] = {"page": {"hasMore": False, "totalCount": 61}, "text": ""}
+                return out
+            return answer
+        linear_world.DOCUMENTS[0]["content"] = ""
+        write = lambda: (self.update(uid(9, 6), description="Its first text"), self.ask(WRITE_DOCUMENT, {"id": DOCUMENT, "in": {"content": "Its first text"}}))
+        read = lambda: (self.answer("{ issue(id: \"ENG-6\") { description } }", {}), self.answer(READ_DOCUMENT, {"id": DOCUMENT}))
+        for where in ("window", "61"):  # a text that is said to be empty and has a window that does not say so
+            self.ask.kit.answers["RetrieveEntities"] = nulls(where)
+            with self.subTest(where), self.assertRaisesRegex(fc_linearwait.TextChanged, "whole text"):
+                read(); write()
+        self.ask.kit.answers["RetrieveEntities"] = nulls("both")
+        read(); write()
+
+    def test_a_persons_edit_while_the_end_of_the_text_is_looked_at_is_kept(self):
+        real = self.ask.kit.mcp
+        for waits in (None, (429, {}, [("Retry-After", "1")]), (503, {}, [])):  # and while that look waits to be asked again
+            linear_world.ISSUES[1]["description"] = "One\nTwo\nThree\n"
+            self.gave(2)
+            came = []
+            def mcp(method, headers, sent):
+                look = "offset" in json.dumps(sent["params"].get("arguments", {}).get("selectByType", {}))
+                out = real(method, headers, sent) if not (look and waits and not came) else waits
+                if look and not came:
+                    came.append(linear_world.ISSUES[1].update(description="One\nA person's word\nThree\n"))
+                return out
+            with self.subTest(waits), mock.patch.object(self.ask.kit, "mcp", mcp), mock.patch.object(fc_linearwait, "TRANSIENT_WAITS", (0,)), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaisesRegex(fc_linearwait.TextChanged, "^ENG-2 changed meanwhile, so nothing was written"):
+                    self.answer("mutation($id: String!) { issueUpdate(id: $id, input: {description: \"One\\nTwo\\nThree\\nMine\"}) { success } }", {"id": uid(9, 2)})
+                self.assertEqual((linear_world.ISSUES[1]["description"], len(came)), ("One\nA person's word\nThree\n", 1))
+
     def test_a_text_that_linear_cut_and_did_not_say_so_is_not_written_over(self):
         text = "".join(f"Line {n}\n" for n in range(100))
         linear_world.ISSUES[1]["description"] = linear_world.DOCUMENTS[0]["content"] = linear_world.PROJECTS[0]["content"] = text
@@ -378,7 +419,9 @@ class Doors(unittest.TestCase):
             return answer
         same = lambda part: part
         forty = lambda t: "\n".join(t.split("\n")[:40])
-        for cut, window in ((forty, same), (lambda t: forty(t)[:-3], same), (same, lambda part: ""), (same, lambda part: {**part, "page": {}}), (same, lambda part: {**part, "page": {**part["page"], "hasMore": True}})):
+        paged = lambda **more: lambda part: {**part, "page": {**part["page"], **more}}
+        for cut, window in ((forty, same), (lambda t: forty(t)[:-3], same), (same, lambda part: ""), (same, lambda part: {**part, "page": {}}), (same, paged(hasMore=True)), (same, paged(totalCount=161)), (same, paged(totalCount=99)),
+                            (same, lambda part: None), (same, lambda part: {"page": part["page"]}), (same, lambda part: {"page": {**part["page"], "lines": []}})):
             self.ask.kit.answers["RetrieveEntities"] = odd(cut, window)
             for kind, name, which, id in things:
                 with self.subTest(kind), self.assertRaisesRegex(fc_linearwait.TextChanged, f"whole text of {which}, so nothing was written"):

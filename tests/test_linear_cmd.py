@@ -1014,14 +1014,22 @@ class LinearStaleRead(unittest.TestCase):
     def test_with_a_sign_in_a_link_shown_as_a_tag_is_the_write_and_another_text_is_never_called_lost(self):
         old = self.stored
         new = old + "\n- Blocked by [ENG-3](https://linear.app/acme/issue/ENG-3/the-form), says @ann\n"
-        shown = old + '\n* Blocked by <issue id="00000009-0000-4000-8000-000000000003">ENG-3</issue>, says <user id="u1">Ann Lee</user>\n'
+        shown = old + '\n* Blocked by <issue id="00000009-0000-4000-8000-000000000003">ENG-3</issue>, says <user id="u1">ann</user>\n'
         wait = lambda served: fc.fc_linear_cmd.await_write(lambda: served, old, new)
         with mock.patch.dict(fc.fc_linear_cmd.fc_signlinear.TOKENS, {KEY: "work"}):
             self.assertIsNone(wait(shown))
             self.assertEqual(self.clock[0], 0)
-            for other in (shown.replace("ENG-3<", "ENG-4<"), shown.replace("Blocked", "Freed"), old + "\n## Planner\n"):
+            for other in (shown.replace("ENG-3<", "ENG-4<"), shown.replace(">ENG-3<", ">the form<"), shown.replace("Blocked", "Freed"), shown.replace(">ann<", ">bob<"), old + "\n## Planner\n"):
                 with self.subTest(other), self.assertRaisesRegex(fc.fc_linear_cmd.fc_linearlock.LostWrite, "^Linear took the change, and shows another text .* Do not repeat the change before you looked in Linear"):
                     wait(other)
+            lost = lambda ours, now: fc.fc_linear_cmd.fc_linearlock.lost("Old", f"Old\n{ours}", f"Old\n{now}", True)
+            tag = lambda of, text: f'<issue href="https://linear.app/acme/issue/{of}/x">{text}</issue>'
+            for ours, now in (("PR-12 is in", "PR-13 is in"), ("the top-10", "the top-20"), ("see https://a.example/x", "see https://a.example/y"), ("ask @ann", "ask @bob"), ("see ENG-3 now", "see https://linear.app/acme/issue/ENG-3/x now"),
+                              ("- see ENG-3\n- see https://linear.app/acme/issue/ENG-3/x", "- see " + tag("ENG-3", "ENG-3")), ("see ENG-3 and ENG-4", f"see {tag('ENG-4', 'ENG-4')} and {tag('ENG-3', 'ENG-3')}"),
+                              ("see ENG-3", "see " + tag("ENG-3", "ENG-4")), ("see https://a.example/x", 'see <link href="https://a.example/X">x</link>')):
+                with self.subTest(ours=ours):
+                    self.assertTrue(lost(ours, now))
+            self.assertEqual(lost("- see ENG-3 and top-10\n- see https://linear.app/acme/issue/ENG-3/x", f"- see {tag('ENG-3', 'ENG-3')} and top-10\n- see {tag('ENG-3', 'The form')}"), [])
             with redirect_stderr(io.StringIO()) as err:
                 self.assertIs(wait(old), False)
             self.assertIn("still serves the old text", err.getvalue())

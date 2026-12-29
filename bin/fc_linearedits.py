@@ -44,14 +44,21 @@ def replace(door, kind, id, new, tool, arguments):
     _memory()["replaced", kind, id.lower()] = read[-1]
     return answer
 
-def _whole(part, last, at):
-    """Whether the window of a text's lines from `at` on, asked for as `part`, is no more than the last line that was read, and says that nothing follows
-    it. To confirm with the real server: its form, which is refused when it is another one."""
+def _whole(part, text):
+    """Whether the window of the lines of `text` from its last one on, asked for as `part`, holds that line and nothing after it, and says so. A text that
+    is null has a window that is null. To confirm with the real server: the form of a window, which is refused when it is another one."""
+    lines = (text or "").split("\n")
+    if part is None:
+        return text is None
     page = part.get("page") if isinstance(part, dict) else None
-    if not isinstance(page, dict) or page.get("hasMore") is not False or type(page.get("totalCount", 0)) is not int or page.get("totalCount", 0) > at + PAGE:
+    inside = [value for name, value in part.items() if name != "page"] if isinstance(page, dict) else []
+    if len(inside) != 1 or page.get("hasMore") is not False:
         return False
-    inside = [line for name, value in part.items() if name != "page" for line in (value if isinstance(value, list) else [value])]
-    return all(isinstance(line, str) for line in inside) and "\n".join(inside).strip() == last.strip()
+    rest = inside[0].split("\n") if isinstance(inside[0], str) else [""] if inside[0] is None else inside[0]
+    if not isinstance(rest, list) or not rest or not all(isinstance(line, str) for line in rest) or "\n".join(rest).strip() != lines[-1].strip():
+        return False
+    fewest = len((text or "").rstrip().split("\n")) if (text or "").strip() else 0  # it may count the blank lines at the end, or not
+    return "totalCount" not in page or type(page["totalCount"]) is int and fewest <= page["totalCount"] < len(lines) + len(rest)
 
 def _holds(new, old, now):
     """Whether `new` keeps what is different between the readings `old` and `now`, line by line: then it loses nothing, whichever it was made from."""
@@ -60,21 +67,27 @@ def _holds(new, old, now):
     return bool(moved) and all(will[line] >= there[line] if there[line] > was[line] else will[line] <= there[line] for line in moved)
 
 def check(door, kind, id, read, new):
-    """Raise TextChanged unless the text of a thing is still the one last given out, of all those in `read`, `new` was made from it, and it is whole."""
+    """Raise TextChanged unless the text of a thing was shown whole and is still the one last given out, of all those in `read`, and `new` was made from it.
+    The comparison comes last: between it and the write nothing else is asked, so nobody's change in between is lost to a wait."""
     name, word = TEXTS[kind]
-    row = door.entities(kind, [id], {"id": True, name: True, **({"identifier": True} if kind == "Issue" else {})})[0]
-    if not row:
-        raise RuntimeError(f"Entity not found: {kind}")
-    now, which = row.get(name), row.get("identifier") or f"The {word}"
+    def look(how):
+        row = door.entities(kind, [id], {"id": True, name: how, **({"identifier": True} if kind == "Issue" else {})})[0]
+        if not row:
+            raise RuntimeError(f"Entity not found: {kind}")
+        return row
+    # an answer may leave a text out, or cut a long one, and not say so: what it did not show would be deleted
+    end = look({"offset": (read[-1] if read else "").count("\n"), "limit": PAGE})
+    which = end.get("identifier") or f"the {word}"
+    if not read:
+        raise fc_linearwait.TextChanged(f"Read {which} first: this command has not seen its text, so nothing was written.")
+    row = look(True)
+    now = row.get(name)
     if not isinstance(now, (str, type(None))):
         raise Changed
-    if not read:
-        raise fc_linearwait.TextChanged(f"Read {row.get('identifier') or 'the ' + word} first: this command has not seen its text, so nothing was written.")
     if read[-1] != (now or "") or not all(_holds(new, old, read[-1]) for old in read[:-1]):
-        raise fc_linearwait.TextChanged(f"{which} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
-    lines = (now or "").split("\n")  # an answer may leave a text out, or cut a long one, and not say so: what it did not show would be deleted
-    if not _whole(found(door, kind, id, {name: {"offset": len(lines) - 1, "limit": PAGE}})[name], lines[-1], len(lines) - 1):
-        raise fc_linearwait.TextChanged(f"Compose cannot tell whether Linear showed it the whole text of {row.get('identifier') or 'the ' + word}, so nothing was written. Change it in Linear.")
+        raise fc_linearwait.TextChanged(f"{which[0].upper()}{which[1:]} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
+    if name not in row or name not in end or not _whole(end[name], now):
+        raise fc_linearwait.TextChanged(f"Compose cannot tell whether Linear showed it the whole text of {which}, so nothing was written. Change it in Linear.")
 
 def labels_given(part):
     """Remember the labels each ticket in an answer was given out with: its list may have been cut, and a write of the whole list must spare the rest."""
