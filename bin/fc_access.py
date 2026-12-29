@@ -16,8 +16,8 @@ def _old():
     return cfg if isinstance(cfg, dict) and "access" in cfg else None, trusted if trusted.exists() else None
 
 def _claude_file(folder):
-    """Whether there is a ~/.claude.json, refusing one compose cannot write `folder`'s trust into: it is named, never called busy."""
-    path = Path.home() / ".claude.json"
+    """Whether Claude Code has its .claude.json, refusing one compose cannot write `folder`'s trust into: it is named, never called busy."""
+    path = fc_claude.state_file()
     if not path.exists():
         return False
     try:
@@ -109,7 +109,7 @@ def trust(folder):
             _save(record)
         except OSError as e:
             if added and not fc_claude.keep_trust(main, yes=False):  # a trust with no record could never be taken back
-                raise ValueError(f"compose could not record {main} ({e}) or take the trust back, so it is still trusted in {Path.home() / '.claude.json'}.")
+                raise ValueError(f"compose could not record {main} ({e}) or take the trust back, so it is still trusted in {fc_claude.state_file()}.")
             raise
 
 def untrust(folder):

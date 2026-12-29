@@ -160,6 +160,15 @@ class Access(unittest.TestCase):
         self.claude.write_text("[]")
         self.assertIsNone(fc_claude.claude_trusted(self.shop))
 
+    def test_claude_config_dir_moves_the_file_the_trust_is_in_and_an_empty_one_does_not(self):
+        work = self.home / "claude-work"; work.mkdir()
+        (work / ".claude.json").write_text(json.dumps({"projects": {}}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(work)}):
+            fc_access.trust(self.shop)
+            self.assertIs(fc_claude.claude_trusted(self.shop), True)
+        self.assertIsNone(self.entry(self.shop))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}): self.assertIs(fc_claude.claude_trusted(self.shop), False)
+
     @unittest.skipUnless(sys.platform == "darwin", "a Mac's disk finds a name typed in any case")
     def test_a_folder_typed_in_the_wrong_case_is_recorded_as_the_disk_spells_it(self):
         fc_access.trust(self.home / "SHOP")

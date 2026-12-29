@@ -134,13 +134,17 @@ def claude_json(system, user, model, timeout=300, effort=None):
     fc_core.LEDGER.add("claude-subscription", tokens_in, usage.get("output_tokens", 0), 0.0, reference=out.get("total_cost_usd"))
     return str(out.get("result") or "")
 
+def state_file():
+    """The .claude.json Claude Code keeps folder trust in: in its config folder when $CLAUDE_CONFIG_DIR names one, else in the home folder."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
+
 def claude_trusted(path):
     """Whether Claude Code has accepted its folder-trust dialog for `path` (None when it cannot tell), by Claude Code's own rule:
     in a repo, the repo's main checkout or a folder from `path` up to the repo's top accepted it, and a folder above the repo never
     counts, so a repo nested in a trusted folder still asks; outside git, `path` or any parent accepted it.
     An untrusted folder parks a new session at the trust prompt, so `crew start` says so instead of starting one."""
     try:
-        state = json.loads((Path.home() / ".claude.json").read_text())
+        state = json.loads(state_file().read_text())
     except (OSError, ValueError):
         return None
     projects = (state.get("projects") or {}) if isinstance(state, dict) else None
@@ -156,7 +160,7 @@ def keep_trust(folder, yes=True):
     compose has just made of an empty folder Claude Code trusted through a parent a moment before (git init ends that trust), and for a
     folder the person trusts (`compose access`). This entry is what Claude Code's docs name for trusting a folder by hand.
     Running sessions rewrite the file, so this takes the lock they take, and writes nothing when it cannot get it or the file moved meanwhile."""
-    path = (Path.home() / ".claude.json").resolve()
+    path = state_file().resolve()
     lock, tmp = path.with_name(path.name + ".lock"), None
     for _ in range(50):
         try:
