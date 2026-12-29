@@ -563,7 +563,7 @@ def cmd_workspace(a):
         del spaces[name]
         with fc_auth.change(AUTH_PATH) as auth:
             try:
-                fc_signin.drop_copy(AUTH_PATH, auth.get("workspaces", {}).get(name, {}).get("openrouter"))
+                fc_signin.drop_copies(AUTH_PATH, auth.get("workspaces", {}).get(name, {}))
             except fc_signin.NotConnected as e:  # leaves the block, so nothing is written
                 sys.exit(str(e))
             _, gone = [auth.get(part, {}).pop(name, None) for part in ("workspaces", "oauth")]

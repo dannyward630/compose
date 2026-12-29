@@ -15,15 +15,21 @@ class NotConnected(RuntimeError):
     """The sign-in did not happen; the text is one plain sentence, fit to show a person."""
 
 
-def drop_copy(path, key):
-    """Delete openrouter.key beside the auth.json at `path`, the copy compose writes for OpenCode (fc_config.key_file), when it holds `key`.
-    NotConnected when that cannot be told or done: call it before anything is changed."""
-    copy = Path(path).with_name("openrouter.key")
+def drop_copies(path, own):
+    """Delete the copies compose writes beside the auth.json at `path` for OpenCode (fc_config.key_file), openrouter.key and
+    <provider>.key, that hold a key of `own`, one workspace's {kind: key}. A copy another workspace needs too is written again on its next
+    use. NotConnected when that cannot be told or done: call it before anything is changed."""
+    names = ((re.fullmatch(r"openrouter|provider:([a-z0-9][a-z0-9_-]*)", kind), key) for kind, key in own.items())  # a provider name apply_config takes: no path
+    copies = [(Path(path).with_name(f"{m[1] or 'openrouter'}.key"), key) for m, key in names if m and key]
     try:
-        if key and copy.is_file() and copy.read_bytes() == key.encode():
+        held = []
+        for copy, key in copies:  # every one is read before the first is deleted
+            if copy.is_file() and copy.read_bytes() == key.encode():
+                held.append(copy)
+        for copy in held:
             copy.unlink()
     except OSError:
-        raise NotConnected(f"Compose could not read or delete {fc_core.tilde(copy)}, its copy of an OpenRouter key, so nothing was changed. Check that the file is yours.") from None
+        raise NotConnected(f"Compose could not read or delete {fc_core.tilde(copy)}, its copy of a key, so no saved key was changed. Check that the file is yours.") from None
 
 def remove_key(path, workspace, kind, service):
     """Remove the pasted key `workspace` itself holds from the auth.json at `path`, and print one line. NotConnected, with nothing
@@ -34,8 +40,7 @@ def remove_key(path, workspace, kind, service):
             if own.get(kind) is None and fc_auth.held(auth, workspace, kind):  # an empty key of its own keeps the default's out
                 raise NotConnected(f"Workspace {workspace} has no {service} key of its own and uses the default workspace's, so nothing was changed.")
             raise NotConnected(f"Workspace {workspace} has no {service} key, so nothing was changed.")
-        if kind == "openrouter":
-            drop_copy(path, own[kind])
+        drop_copies(path, {kind: own[kind]})
         del own[kind]
         left = fc_auth.held(auth, workspace, kind)
     print(f"Removed the {service} key of workspace {workspace}." + (f" It uses the default workspace's {service} connection from now on." if left and left[1] != workspace else ""))

@@ -715,12 +715,13 @@ class Workspaces(unittest.TestCase):
     def test_add_key_remove_and_listing_use_auth_json_and_never_print_a_key(self):
         listing = ws("add", "client-x", stdin="sk-or-test-c1c1\n") + ws("key", "client-x", stdin="lin-test-cx\n", linear=True)
         listing += ws("key", "default", stdin="sk-or-test-r0t8\n") + ws()
-        self.same([json.loads(self.auth.read_text())["workspaces"]["client-x"]], [{"openrouter": "sk-or-test-c1c1", "linear": "lin-test-cx"}])
+        fc.fc_config.fc_auth.set_key(self.auth, "client-x", "provider:ollama", "sk-test-ol1")
+        self.same([json.loads(self.auth.read_text())["workspaces"]["client-x"]], [{"openrouter": "sk-or-test-c1c1", "linear": "lin-test-cx", "provider:ollama": "sk-test-ol1"}])
         for line in ("work             openrouter key …w1x2, linear key inherits default", "client-x         openrouter key …c1c1, linear key set",
                      "default          openrouter key …r0t8, linear key set"):
             self.assertIn(line, listing)
         self.assertFalse(any(w in listing + self.path.read_text() for w in ("-test-", "api_key")))  # no key printed, none in config.json
-        copy = fc.fc_config.key_file("sk-or-test-c1c1")
+        copy, other = fc.fc_config.key_file("sk-or-test-c1c1"), fc.fc_config.key_file("sk-test-ol1", "ollama.key")
         before = self.path.read_bytes(), self.auth.read_bytes()
         copy.chmod(0)
         with self.assertRaisesRegex(SystemExit, "could not read or delete .*openrouter.key"):
@@ -728,7 +729,7 @@ class Workspaces(unittest.TestCase):
         self.assertEqual((self.path.read_bytes(), self.auth.read_bytes()), before)
         copy.chmod(0o600)
         ws("remove", "client-x")
-        self.assertFalse(copy.exists())
+        self.assertFalse(copy.exists() or other.exists())
         self.assertFalse({"client-x"} & {*json.loads(self.auth.read_text())["workspaces"], *fc.fc_config.read_config()["workspaces"]})
 
     def test_an_empty_key_exits_instead_of_billing_default_and_names_are_checked(self):

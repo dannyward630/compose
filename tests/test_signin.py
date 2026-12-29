@@ -120,9 +120,26 @@ class RemoveKey(unittest.TestCase):
             self.assertEqual(copy.exists(), held == "sk-other")
         fc_auth.write_auth(path, {"workspaces": {"acme": {"openrouter": "sk-a"}}})
         copy.chmod(0)
-        with self.assertRaisesRegex(fc_signin.NotConnected, "openrouter.key, .* nothing was changed"):
+        with self.assertRaisesRegex(fc_signin.NotConnected, "openrouter.key, .* no saved key was changed"):
             fc_signin.remove_key(path, "acme", "openrouter", "OpenRouter")
         self.assertEqual(fc_auth.read_auth(path)["workspaces"]["acme"], {"openrouter": "sk-a"})
+
+    def test_a_workspaces_copies_go_together_or_not_at_all_and_only_from_the_folder(self):
+        d = Path(tempfile.mkdtemp()) / "in"
+        d.mkdir()
+        files = {n: d / f"{n}.key" for n in ("openrouter", "lm-studio", "ollama", "../out")}
+        def put():
+            for f in files.values():
+                f.write_text("sk-a")
+        own = {"openrouter": "sk-a", "linear": "sk-a", "provider:lm-studio": "sk-a", "provider:ollama": "sk-b", "provider:../out": "sk-a", "provider:gone": "sk-a"}
+        put()
+        fc_signin.drop_copies(d / "auth.json", own)
+        self.assertEqual([n for n, f in files.items() if f.exists()], ["ollama", "../out"])
+        put()
+        files["lm-studio"].chmod(0)
+        with self.assertRaisesRegex(fc_signin.NotConnected, "lm-studio.key, "):
+            fc_signin.drop_copies(d / "auth.json", own)
+        self.assertTrue(all(f.exists() for f in files.values()))
 
 
 class Request(unittest.TestCase):

@@ -325,6 +325,7 @@ The key goes into `auth.json` as `provider:<name>`.
 A workspace without its own key for a provider uses `default`'s.
 Every command exports it as `<NAME>_API_KEY`, with the name in capitals and every other character as `_` (`lm-studio` gives `LM_STUDIO_API_KEY`).
 pi reads it from that variable, and OpenCode from a 0600 file `~/.compose/<name>.key` that `compose` writes.
+`compose workspace remove` deletes that file when it holds the removed workspace's key.
 The reach check sends it as a bearer token.
 A server with no key needs no key command, and the reach check sends no `Authorization` header.
 
