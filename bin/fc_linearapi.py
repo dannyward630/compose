@@ -166,6 +166,18 @@ def linear_gql(query, variables):
     return fc_states.read(fc_linearwait.answered(lambda limited: _linear_post(query, variables, limited), write, deadline, "linear",
                                                  lambda: fc_pace.wait("linear", linear_pace, deadline - time.monotonic(), "Linear"), LINEAR_CALL_SECONDS))
 
+def signed_in():
+    """Whether this command began with a browser sign-in, and not with a pasted key."""
+    return bool(fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY))
+
+def merged_already(issue, other, gql):
+    """Signed in: whether `issue` is marked as a duplicate of `other`. RuntimeError when it is the other way round, which no change of compose's turns.
+    `gql` is fc_linear.linear_gql, as for `assignee`."""
+    seen = gql("query($id: String!) { issue(id: $id) { relations { nodes { type relatedIssue { id } } } inverseRelations { nodes { type issue { id } } } } }", {"id": issue["id"]})["issue"]
+    if any(r["type"] == "duplicate" and r["issue"]["id"] == other["id"] for r in seen["inverseRelations"]["nodes"]):
+        raise RuntimeError(f"{other['identifier']} is marked as a duplicate of {issue['identifier']} in Linear, so nothing was written: take that off in Linear first, or merge {other['identifier']} into {issue['identifier']}")
+    return any(r["type"] == "duplicate" and r["relatedIssue"]["id"] == other["id"] for r in seen["relations"]["nodes"])
+
 def user_filter(ref):
     """The Linear filter for the user `ref` names: a name, a display name or an email, whatever its case (`users`, `list --assignee`)."""
     return {"or": [{k: {"eqIgnoreCase": ref}} for k in ("displayName", "name", "email")]}

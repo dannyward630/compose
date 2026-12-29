@@ -53,11 +53,12 @@ def full(thing):
 def full_of(thing):
     if thing in ISSUES:
         kids = lambda a: [full(i) for i in ISSUES if i["parent"] == thing["id"]]
+        rel = lambda type, one, two: {"id": f"{type}:{one}:{two}", "type": type, "issue": lambda a: full(_by(ISSUES, one)), "relatedIssue": lambda a: full(_by(ISSUES, two))}
         blocks = lambda of, by: {"id": uid(11, ISSUES.index(of) * 100 + ISSUES.index(by)), "type": "blocks", "issue": lambda a: full(by), "relatedIssue": lambda a: full(of)}
         return {**thing, "state": _by(STATES, thing["state"]), "labels": [full(_by(LABELS, l)) for l in thing["labels"]], "parent": full(_by(ISSUES, thing["parent"])), "children": kids,
                 "project": lambda a: full(_by(PROJECTS, thing["project"])), "team": lambda a: full(_by(TEAMS, thing["team"])), "projectMilestone": _by(MILESTONES, thing["projectMilestone"]),
                 "assignee": {**_by(USERS, thing["assignee"]), "isMe": thing["assignee"] == USERS[0]["id"]} if thing["assignee"] else None, "searchableContent": thing["title"] + " " + thing["description"].strip("\n"),
-                "inverseRelations": lambda a: [blocks(thing, _by(ISSUES, b)) for b in thing["blockedBy"]], "relations": lambda a: [blocks(i, thing) for i in ISSUES if thing["id"] in i["blockedBy"]],
+                "inverseRelations": lambda a: [blocks(thing, _by(ISSUES, b)) for b in thing["blockedBy"]] + [rel(*o) for o in OTHERS if o[0] == "duplicate" and o[2] == thing["id"]], "relations": lambda a: [blocks(i, thing) for i in ISSUES if thing["id"] in i["blockedBy"]] + [rel(*o) for o in OTHERS if o[0] == "duplicate" and o[1] == thing["id"]],
                 "comments": lambda a: [full(c) for c in COMMENTS if c["issue"] == thing["id"]]}
     if thing in LABELS:
         return {**thing, "parent": full(_by(LABELS, thing["parent"]))}
@@ -292,6 +293,7 @@ ISSUES[2]["attachments"].append({"id": uid(12, 1), "title": "A plan", "sourceTyp
 
 
 # ---------- group: writing tickets and relations ----------
+DUPLICATE = uid(3, 7)
 OTHERS = []  # (type, issue, relatedIssue) of every relation that does not block
 DATA.append(OTHERS)
 
@@ -308,6 +310,8 @@ def _put_fields(ticket, given):
             ticket["labels"] = [l for l in ticket["labels"] if l not in value] + (value if name == "addedLabelIds" else [])
         else:
             ticket[FIELD.get(name, name)] = value
+            if name == "stateId" and value != DUPLICATE:  # Linear drops the relation then, as the write proof saw
+                OTHERS[:] = [o for o in OTHERS if o[:2] != ("duplicate", ticket["id"])]
 
 def _relate(ticket, how, other):
     """Linear keeps one relation between two tickets: a new one takes the place of the one before."""
@@ -318,7 +322,7 @@ def _relate(ticket, how, other):
         _by(ISSUES, other)["blockedBy"].append(ticket["id"])
     elif how == "isDuplicateOf":
         OTHERS.append(("duplicate", ticket["id"], other))
-        ticket["state"] = uid(3, 7)
+        ticket["state"] = DUPLICATE
 
 def _update_ticket(a):
     ticket = _by(ISSUES, a["issue"]["id"])

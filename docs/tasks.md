@@ -254,6 +254,7 @@ So does a ticket that is under Duplicate when `ready` marks what can start and w
 A payload piped to `sync --stdin` or `spec-check --stdin` has no state type, so it reads the status `Duplicate` and `Won't Do` (Linear's own canceled-type states) as Canceled too.
 For a team's own canceled-type state, give the issue, or the blocker, `"statusType": "canceled"` beside its `status`, or the status `Canceled` (or `Cancelled`).
 `cancel --into` never leaves the issue in `Duplicate`: Linear may file it there once the duplicate relation exists, so `cancel` reads it again and moves it back to Canceled.
+With a browser sign-in it leaves the issue there, because the move would drop the relation.
 
 `sync` refuses a feature other than the one `linear.json` names, a block without `id` or `test`, and an id used twice.
 `run`, `verify`, `resume`, `bench`, and `tasks` read what was last synced, so the team lead syncs right before each.

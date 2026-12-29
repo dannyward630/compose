@@ -206,6 +206,7 @@ The commands are the same either way, but a sign-in cannot do all of what a key 
 - It cannot create the Planning state: add a state named "Planning" to the team in Linear's settings, and compose uses it.
 - It cannot delete a comment by its id: delete it in Linear.
 - It keeps one relation between two tickets, so a new blocker takes the place of a plain "related", which compose says; two tickets that are marked as duplicates stay so, and compose refuses to make one block the other.
+  The "related" does not come back when the blocker is taken off.
 - A ticket that is merged into another one stays in Linear's Duplicate state.
 - It cannot save a picture exactly as it was uploaded: open it in Linear to save the original.
 - A search finds tickets by the words in their title and text, and documents (`compose linear doc search`) by the words in their title only.

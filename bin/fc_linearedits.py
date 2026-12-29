@@ -1,6 +1,6 @@
 """The safe edit, by which no text is written over but the one it was made from, and changes to tickets, their comments and relations, for a
 workspace that is signed in in the browser (fc_linearagent)."""
-import collections, re, sys, threading
+import collections, re, sys, threading, time
 import fc_lineardoor, fc_linearstore, fc_lineartags, fc_linearteams, fc_linearwait
 
 Unknown, Changed, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Changed, fc_lineardoor.PAGE
@@ -280,11 +280,18 @@ SAID = {("blocks", True): "blocks", ("blocks", False): "is blocked by", ("relate
 
 def _between(door, a, b):
     """(the identifier of the ticket `a`, that of `b`, what `relation` says of each relation between them): Linear keeps one, and a new one takes its place."""
-    row, shown = _every(door, a, "relations", {**RELATED, "issue": {"select": {"id": True, "identifier": True}}}, {"identifier": True})
+    row, shown = _every(door, a, "relations", {**RELATED, "issue": {"select": {"id": True, "identifier": True, "statusType": True}}}, {"identifier": True, "statusType": True})
     if any(r["issue"] is not None and not (isinstance(r["issue"], dict) and r["issue"].get("id")) for r in shown):
         raise Changed
     there = [r for r in shown if r["issue"] and r["issue"]["id"].lower() == b.lower()]
-    return row["identifier"], there and there[0]["issue"].get("identifier") or "the other ticket", [relation(r) for r in there]
+    return row["identifier"], there and there[0]["issue"].get("identifier") or "the other ticket", [relation(r) for r in there], {row["statusType"], *(r["issue"]["statusType"] for r in there)}
+
+def _lost_duplicate(door, ids):
+    """Say of a ticket that is under Duplicate and names no other: Linear keeps one relation between two tickets, so a duplicate that somebody set between
+    compose's look and its change is gone, and only the state still tells of it."""
+    for row in door.entities("Issue", ids, {"id": True, "identifier": True, "statusType": True, "relations": {"offset": 0, "limit": PAGE, "select": RELATED}}):
+        if row and row.get("statusType") == "duplicate" and row["relations"]["page"].get("hasMore") is False and ("duplicate", True) not in map(relation, row["relations"]["items"]):
+            print(f"{row['identifier']} is under Duplicate in Linear and names no ticket it is a duplicate of: this change may have taken that relation's place, so look at it in Linear", file=sys.stderr)
 
 @root("issueRelationCreate", "mutation")
 def _relation_create(door, field):
@@ -296,14 +303,20 @@ def _relation_create(door, field):
     if not how:
         raise Unknown(given["type"])
     a, b = _uuid(door, given["issueId"]), _uuid(door, given["relatedIssueId"])
-    one, other, there = _between(door, a, b)
-    if (given["type"], True) in there:
-        return {"success": True}
-    if any(type == "duplicate" for type, _ in there):  # to say so moved its ticket to another state
+    for wait in (0.5, 1, 1, None):
+        one, other, there, states = _between(door, a, b)
+        if (given["type"], True) in there:
+            return {"success": True}
+        if not (twice := any(type == "duplicate" for type, _ in there)) or "duplicate" in states or wait is None:
+            break
+        time.sleep(wait)  # neither is under Duplicate any more: Linear is about to drop the relation, as after an undo has moved the ticket back
+    if twice:
         raise RuntimeError(f"Linear has {one} and {other} as duplicates, and keeps one relation between two tickets, so nothing was changed. Take that one off in Linear first.")
     for before in there:
         print(f"Linear keeps one relation between two tickets: {one} {SAID[given['type'], True]} {other} takes the place of {one} {SAID[before]} {other}", file=sys.stderr)
     _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{how: b}]}, [a, b])  # both: a duplicate may move to another state
+    if given["type"] != "duplicate":
+        _lost_duplicate(door, [a, b])
     return {"success": True}
 
 @root("issueRelationDelete", "mutation")
@@ -312,7 +325,7 @@ def _relation_delete(door, field):
     type, a, b = (*str(field.arguments["id"]).split(":"), "", "")[:3]
     if not (UUID.fullmatch(a) and UUID.fullmatch(b)):
         raise Unknown(field.arguments["id"])
-    one, other, there = _between(door, a, b)
+    one, other, there, _ = _between(door, a, b)
     if (type, True) not in there:
         raise RuntimeError("Entity not found: IssueRelation")
     if len(there) > 1:  # Linear takes off every relation between two tickets at once

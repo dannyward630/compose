@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, io, json, os, sys, tempfile, threading, time, unittest
+import contextlib, io, json, os, re, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -697,6 +697,20 @@ class Doors(unittest.TestCase):
                 self.ask(self.RELATE % "blocks", {"a": uid(9, 2), "b": uid(9, 6)})
         self.assertEqual(self.sent(), [])
 
+    def test_a_duplicate_set_between_the_look_and_the_change_is_told(self):
+        update = linear_world.TOOLS["UpdateIssue"]
+        def answer(a):
+            linear_world._relate(linear_world.ISSUES[1], "isDuplicateOf", uid(9, 6))  # a person, right before
+            return update(a)
+        self.ask.kit.answers["UpdateIssue"] = answer
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.answer(self.RELATE % "blocks", {"a": uid(9, 2), "b": uid(9, 6)})
+        self.assertIn("ENG-2 is under Duplicate in Linear and names no ticket it is a duplicate of", said.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.ask.kit.answers["UpdateIssue"] = update
+            self.answer(self.RELATE % "blocks", {"a": uid(9, 3), "b": uid(9, 6)})
+        self.assertEqual(said.getvalue(), "")
+
     def test_a_relation_is_taken_off_and_not_another_one(self):
         self.unblock(3, 4)
         linear_world.ISSUES[4]["blockedBy"], linear_world.OTHERS[:] = [], [("related", uid(9, 2), uid(9, 5))]
@@ -715,6 +729,55 @@ class Doors(unittest.TestCase):
             self.assertTrue(fc_linear.linear_cancel("ENG-5", "The same as ENG-6", into="ENG-3"))
         self.assertEqual((linear_world.ISSUES[4]["state"], linear_world.OTHERS), (uid(3, 7), [("duplicate", uid(9, 5), uid(9, 3))]))
         self.assertEqual([list(a) for a in self.sent()], [["issue", "issueRelations"]])  # no move after the relation: it would drop it
+
+    def test_a_merge_that_is_there_already_is_seen_before_the_comment(self):
+        self.through_the_door()
+        said = lambda: [c["body"] for c in linear_world.COMMENTS if c["issue"] in (uid(9, 5), uid(9, 3))]
+        before = said()
+        linear_world.OTHERS[:] = [("duplicate", uid(9, 3), uid(9, 5))]  # the other way round, and nobody moved it
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "^ENG-3 is marked as a duplicate of ENG-5 in Linear, so nothing was written"):
+                fc_linear.linear_cancel("ENG-5", "The same", into="ENG-3")
+        self.assertEqual((said(), self.sent()), (before, []))
+        linear_world.OTHERS[:] = [("duplicate", uid(9, 5), uid(9, 3))]
+        with mock.patch.object(fc_linear.time, "sleep"):
+            self.assertTrue(fc_linear.linear_cancel("ENG-5", "The same", into="ENG-3"))
+        self.assertEqual(len(said()), len(before) + 1)
+
+    def test_an_undo_of_a_merge_puts_the_state_and_the_blocker_back(self):
+        self.through_the_door()
+        with mock.patch.object(fc_linear.time, "sleep"), contextlib.redirect_stderr(io.StringIO()):
+            fc_linear.linear_cancel("ENG-5", "The same", into="ENG-2")  # which blocked it
+            self.assertEqual(linear_world.ISSUES[4]["blockedBy"], [])
+            late, move = [("duplicate", uid(9, 5), uid(9, 2))], linear_world.TOOLS["UpdateIssue"]
+            def slow(a):  # Linear drops the relation a moment after the move
+                out = move(a)
+                if "state" in a:
+                    linear_world.OTHERS[:] = late
+                return out
+            self.ask.kit.answers["UpdateIssue"] = slow
+            with mock.patch.object(fc_linearedits, "time", SimpleNamespace(sleep=lambda s: linear_world.OTHERS.clear())):
+                fc_change.linear_restore("ENG-5", {"status": "Todo", "blockedBy": ["ENG-2"]}, "")
+        self.assertEqual((linear_world.ISSUES[4]["state"], linear_world.ISSUES[4]["blockedBy"], linear_world.OTHERS), (uid(3, 2), [uid(9, 2)], []))
+
+    def test_a_plan_that_is_the_same_but_for_linears_forms_is_not_written_again(self):
+        self.through_the_door()
+        documents, pages = linear_world.DOCUMENTS, []
+        with mock.patch.object(fc_linear, "linear_pages", lambda query, v, *path: self.pages_of(query, v, path)):
+            for _ in range(2):
+                fc_linear.linear_plan("ENG-1")
+                pages.append(len(self.sent("UpdateDocument")))
+                plan = next(d for d in documents if d["title"] == "ENG-1: delivery plan")
+                plan["content"] = re.sub(r"(?<![\[/\w-])(ENG-\d)(?![\w/\]-])", r"[\1](https://linear.app/acme/issue/\1/ticket)", plan["content"])  # as Linear gives a plain id back
+            linear_world.ISSUES[4]["title"] = "Pay much later"
+            fc_linear.linear_plan("ENG-1")
+        self.assertEqual((pages, len(self.sent("UpdateDocument"))), ([1, 1], 2))
+
+    def pages_of(self, query, variables, path):
+        found = self.answer(query, {**variables, "after": None})
+        for name in path:
+            found = found[name]
+        return found["nodes"]
 
     # ---------- group: comments, projects, milestones, documents ----------
     def calls(self, query, variables=None):

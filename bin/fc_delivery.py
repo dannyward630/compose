@@ -2,7 +2,7 @@
 import fcntl, json, sys, time
 from contextlib import contextmanager
 
-import fc_core, fc_config, fc_linear, fc_linear_cmd, fc_plan, fc_prd, fc_tasks
+import fc_core, fc_config, fc_linear, fc_linear_cmd, fc_linearapi, fc_linearlock, fc_plan, fc_prd, fc_tasks
 
 PRODUCT_TITLE = "Product delivery plan"
 NO_PLAN = "no product delivery plan yet: compose delivery seed starts one"
@@ -197,7 +197,7 @@ def write_doc(doc, build):
         fresh = read()
         if fresh == base:
             content = build(base)
-            if not fc_plan.same_markdown(content, base):
+            if not (fc_linearlock.same if fc_linearapi.signed_in() else fc_plan.same_markdown)(content, base):
                 fc_linear.linear_gql(DOC_UPDATE, {"id": doc["id"], "content": content})
                 fc_linear_cmd.await_write(read, base, content)
             return content

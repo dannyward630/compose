@@ -127,6 +127,8 @@ def linear_cancel(ident: str, comment: str, into: Optional[str] = None, done: tu
         raise RuntimeError(f"{issue['identifier']} cannot be merged into itself")
     if other and other["state"]["type"] == "canceled":
         raise RuntimeError(f"{other['identifier']} is {other['state']['name']}: a ticket is merged only into an open or finished one")
+    if other and fc_linearapi.signed_in() and fc_linearapi.merged_already(issue, other, linear_gql):  # before the comment, which every new try would post again
+        done = (*done, "relation")
     if "comment" not in done:
         linear_comment(issue, comment.strip())
         on_step and on_step("comment")
@@ -134,7 +136,7 @@ def linear_cancel(ident: str, comment: str, into: Optional[str] = None, done: tu
         linear_gql("mutation($id: String!, $o: String!) { issueRelationCreate(input: {issueId: $id, relatedIssueId: $o, type: duplicate}) { success } }",
                    {"id": issue["id"], "o": other["id"]})
         on_step and on_step("relation")
-    if other and fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY):  # Linear files it under Duplicate by itself then, and drops the relation when it is moved from there
+    if other and fc_linearapi.signed_in():  # Linear files it under Duplicate by itself then, and drops the relation when it is moved from there
         for _ in range(3):
             if linear_issue(issue["identifier"])["state"]["type"] == "canceled":  # its Duplicate state is one of these
                 return True
@@ -487,7 +489,7 @@ def linear_plan(feature):
     content = doc["content"]
     for heading, text in fc_plan.plan_sections(lanes).items():
         content = fc_plan.replace_section(content, heading, text)
-    if not fc_plan.same_markdown(content, doc["content"]):
+    if not (fc_linearlock.same if fc_linearapi.signed_in() else fc_plan.same_markdown)(content, doc["content"]):
         linear_gql("mutation($id: String!, $content: String!) { documentUpdate(id: $id, input: {content: $content}) { success } }", {"id": doc["id"], "content": content})
 
 def ready_line(items):

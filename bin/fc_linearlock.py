@@ -50,6 +50,11 @@ def _same_line(ours, shown):
     around = lambda line, parts: [_words(line[i:j]) for i, j in zip([0, *(m.end() for m in parts)], [*(m.start() for m in parts), len(line)])]
     return len(a) == len(b) and around(ours, a) == around(shown, b) and all(x[0] == y[0] or _ticket(x[0]) and _ticket(x[0]) == _ticket(y[0]) or y[1] and not x[1] and _names(y, x[0]) for x, y in zip(a, b))
 
+def same(ours, shown):
+    """With a browser sign-in: whether the text Linear shows is ours, line for line, but for the forms Linear gives to references."""
+    a, b = ([l for l in fc_plan.linear_markdown(text or "").split("\n") if l.strip()] for text in (ours, shown))
+    return len(a) == len(b) and all(x == y or _same_line(x, y) for x, y in zip(a, b))
+
 def _shown_in_tags(o, new, now, missing):
     """Whether each of our lines in `missing` is in `now` as a line of its own that the text `old`, whose lines are `o`, had not, with tags for its references."""
     of = lambda text, wanted: [l for l in fc_plan.linear_markdown(text).split("\n") if _words(l) and wanted(tuple(_words(l)))]
