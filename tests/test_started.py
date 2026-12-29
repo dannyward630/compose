@@ -39,6 +39,13 @@ class Started(unittest.TestCase):
         (self.dir() / "60.json").write_text('{"pid": 60, "at": null}')
         self.assertEqual([e["pid"] for e in fc_started.entries()], [10, 20, 30])
 
+    def test_a_field_missing_or_of_another_kind_reads_as_none_and_the_process_stays_one_compose_started(self):
+        self.dir().mkdir(parents=True)
+        (self.dir() / "1.json").write_text(json.dumps({"pid": os.getpid(), "kind": "teammate", "at": 1}))
+        (self.dir() / "2.json").write_text(json.dumps({"pid": os.getpid(), "kind": 5, "project": ["p"], "waiter": "x", "until": "soon", "cwd": 7, "at": 2}))
+        none = {"pid": os.getpid(), "project": None, "waiter": None, "until": None, "cwd": None, "alive": True}
+        self.assertEqual(fc_started.entries(), [{**none, "kind": "teammate", "at": 1.0}, {**none, "kind": None, "at": 2.0}])
+
     def test_alive_follows_the_process(self):
         fc_started.record(os.getpid(), "k", "p")
         fc_started.record(dead_pid(), "k", "p")
