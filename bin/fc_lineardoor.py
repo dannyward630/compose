@@ -24,7 +24,7 @@ class Once(dict):
 ROOTS = Once()   # (operation, root field) -> resolver(door, field): the thing, the whole list of a connection, or None
 FIELDS = Once()  # kind, as RetrieveEntities names it -> {GraphQL name: (the tool's name, True or the nested selection, read(value, row, door))};
                  # the tool's name is None for a field made of several, and the selection then a function that gives all of them by name
-MAYBE = Once()   # kind -> the tool's names of what may be empty, and which Linear may then leave out (to confirm with the real server)
+MAYBE = Once()   # kind -> the tool's names of what may be empty, and which Linear may then leave out (to confirm with the real server; what is known is that a selected `lead`, `assignee`, `archivedAt` or `group` comes as null)
 
 # what this module itself calls; a group adds the calls it makes
 expect("RetrieveEntities", {"entities": [{"type": "Issue", "id": "ENG-1"}], "selectByType": {"Issue": {"id": True}}})
@@ -74,13 +74,14 @@ class Door:
             out = []
             while True:
                 answer = self.read(tool, {**arguments, "limit": most, "skip": max(0, len(out) - 1)})
-                found, page = rows(answer), answer.get("page")
-                if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool) or not all(row.get("id") for row in found):  # to confirm with the real server
+                found = rows(answer)
+                more = follows(answer, max(0, len(out) - 1))
+                if not all(row.get("id") for row in found):
                     raise Changed
                 if out and (not found or found[0]["id"] != out[-1]["id"]):
                     break
                 out += found[1:] if out else found
-                if not page["hasMore"] or enough and any(map(enough, found)):
+                if not more or enough and any(map(enough, found)):
                     if len(out) <= most or {row.get("id") for row in rows(self.read(tool, first))} <= {row["id"] for row in out}:
                         return out
                     break
@@ -104,17 +105,26 @@ class Door:
             return [None] if len(ids) == 1 else [row for i in ids for row in self._some(kind, [i], select)]
         if len(ids) == len(found) == 1:  # also one asked for by its slug, its address or a former identifier
             return found
-        by = {str(row.get(k)).lower(): row for row in found for k in ("id", "identifier", "slugId", "url") if row.get(k)}
+        by = {str(row.get(k)).lower(): row for row in found for k in ("id", "identifier", "url") if row.get(k)}
         return [by.get(str(i).lower()) or (self._some(kind, [i], select)[0] if len(ids) > 1 else None) for i in ids]  # one that an answer about several lacks is asked for alone: only that says it is gone
 
 
 # ---------- reading an answer ----------
 def rows(answer):
-    """The one list an answer holds. To confirm with the real server: under which name each tool gives it."""
+    """The one list an answer holds: `issues`, `projects`, `entities`, each tool by a name of its own."""
     lists = [v for k, v in answer.items() if isinstance(v, list)]
     if len(lists) != 1 or not all(isinstance(r, dict) for r in lists[0]):
         raise Changed
     return lists[0]
+
+def follows(answer, at):
+    """Whether more follow the page of rows that begins at `at`. ListProjects does not say so, and its counts do."""
+    page, total = answer.get("page"), answer.get("totalCount")
+    if isinstance(page, dict) and isinstance(page.get("hasMore"), bool):
+        return page["hasMore"]
+    if not isinstance(page, dict) or type(total) is not int or page.get("offset") != at:
+        raise Changed
+    return at + len(rows(answer)) < total
 
 def nodes(connection):
     """What is selected of each thing of a connection."""
@@ -135,7 +145,8 @@ def whole(value):
     return items(value)
 
 def missing(refused):
-    """Whether a refusal says that a thing is not there, and not a field or a tool. To confirm with the real server."""
+    """Whether a refusal says that a thing is not there, and not a field or a tool. RetrieveEntities refuses nothing then: it leaves the thing out. To
+    confirm with the real server: the words of the other tools."""
     return not refused.suspect and ("not found" in refused.text.lower() or "does not exist" in refused.text.lower())
 
 def select(kind, tree):

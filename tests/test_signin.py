@@ -175,7 +175,7 @@ class Request(unittest.TestCase):
 
 class Linear(unittest.TestCase):
     """fc_signlinear against the stand-in, and fc_linearapi's questions with what it holds."""
-    ME = {"user": {"id": "u1", "name": "Ann Lee", "organization": {"name": "Acme", "slug": "acme"}}}
+    ME = {"user": {"id": "u1", "name": "Ann Lee", "organization": {"name": "Acme", "url": "https://linear.app/acme"}}}
 
     def setUp(self):
         with mock.patch.object(oauth_kit, "Kit", linear_agent_kit.Agent):

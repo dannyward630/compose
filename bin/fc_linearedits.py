@@ -1,7 +1,7 @@
 """The safe edit, by which no text is written over but the one it was made from, and changes to tickets, their comments and relations, for a
 workspace that is signed in in the browser (fc_linearagent)."""
 import collections, re, sys, threading
-import fc_lineardoor, fc_linearstore, fc_linearteams, fc_linearwait
+import fc_lineardoor, fc_linearstore, fc_lineartags, fc_linearteams, fc_linearwait
 
 Unknown, Changed, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Changed, fc_lineardoor.PAGE
 expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
@@ -9,7 +9,7 @@ root, items, UUID = fc_lineardoor.root, fc_lineardoor.items, fc_linearstore.UUID
 
 
 # ---------- what was given out, and is about to be changed ----------
-TEXTS = {"Issue": ("description", "ticket"), "Document": ("content", "document"), "Project": ("content", "project")}  # kind -> (the tool's field with its text, a person's word)
+TEXTS = {"Issue": ("description", "ticket"), "Document": ("body", "document"), "Project": ("content", "project")}  # kind -> (the tool's field with its text, a person's word)
 _given = threading.local()  # each thread edits what it read itself: another's later read must not vouch for its edit
 
 def _memory():
@@ -21,6 +21,22 @@ def gave(kind, id, text):
     at, text = (kind, id.lower()), text or ""
     stale = _memory().get(("replaced", *at))  # Linear may serve the text from before our own write for a while
     _memory()[at] = [t for t in _memory().get(at, []) if t not in (text, stale)] + [text]
+
+def given(door, kind, id, text):
+    """`gave`, for a text on its way to whoever asked for it: what they get has links in the place of Linear's tags (fc_lineartags)."""
+    out, links = fc_lineartags.shown(door, text)
+    gave(kind, id, text)
+    kept = _memory().setdefault(("links", kind, id.lower()), {})
+    kept.update({link: tag if kept.get(link, tag) == tag else None for link, tag in links.items()})
+    return out
+
+def as_linear(kind, id, text):
+    """A text about to be written, with the tags back that `given` made links of: a mention stays the one it was."""
+    for link, tag in _memory().pop(("links", kind, id.lower()), {}).items():
+        if link in text and tag is None:
+            raise fc_linearwait.TextChanged(f"The text names {link} in two ways, and Compose cannot tell which one to keep, so nothing was written. Change it in Linear.")
+        text = text.replace(link, tag or link)
+    return text
 
 def forget_readings():
     """For a process that goes on for hours: what this thread read before is no longer what its next edits are made from."""
@@ -111,7 +127,7 @@ def labels_given(part):
 _ticket = {"issue": {"id": ID}}
 _window = lambda select, **how: {"offset": 0, "limit": PAGE, "select": {"id": True, **select}, **how}
 expect("RetrieveEntities", *({"entities": [{"type": "Issue", "id": ID}], "selectByType": {"Issue": {"id": True, "description": {"offset": 0, "limit": PAGE}, "team": {"select": {"id": True}},
-    "labels": _window({"parent": {"select": {"id": True}}}, offset=at), "relations": _window({"issue": {"select": {"id": True}}}, offset=at)}}} for at in (0, PAGE)))
+    "labels": _window({"group": {"select": {"id": True}}}, offset=at), "relations": _window({"issue": {"select": {"id": True}}}, offset=at)}}} for at in (0, PAGE)))
 expect("UpdateIssue", _ticket, {**_ticket, "title": TEXT, "priority": 1, "state": {"id": ID}, "assignee": {"id": ID}, "milestone": {"id": ID}, "parent": {"id": ID}, "project": {"id": ID},
                                 "labels": [{"type": "remove", "ids": [ID]}, {"type": "add", "ids": [ID]}], "description": [{"type": "replace", "value": TEXT}]},
        {**_ticket, "assignee": None, "milestone": None, "parent": None, "project": None},
@@ -120,15 +136,15 @@ expect("CreateIssue", {"title": TEXT, "team": {"id": ID}},
        {"title": TEXT, "team": {"id": ID}, "description": TEXT, "project": {"id": ID}, "state": {"id": ID}, "labels": [{"id": ID}], "priority": 1, "milestone": {"id": ID}, "assignee": {"id": ID}, "parent": {"id": ID}})
 expect("PostComment", {"body": TEXT, "target": {"type": "Issue", "id": ID}})
 
-RELATIONS = {  # a relation as a ticket shows it, without "is" and in small letters -> (GraphQL's type, whether the ticket is its `issue`). To confirm
-    # with the real server; a bare "blocks" or "duplicate" does not say which of the two does it, and is not taken: a blocker read
-    # the wrong way round starts work too early
-    "blocking": ("blocks", True), "blockedby": ("blocks", False), "relatedto": ("related", True), "related": ("related", True),
-    "duplicateof": ("duplicate", True), "duplicatedby": ("duplicate", False), "similar": ("similar", True), "similarto": ("similar", True)}
+RELATIONS = {  # (a relation's type as a ticket shows it, its direction), in small letters -> (GraphQL's type, whether the ticket is its `issue`). To confirm
+    # with the real server: the two words for the direction. A blocker read the wrong way round starts work too early, so another pair is Changed
+    ("blocks", "outbound"): ("blocks", True), ("blockedby", "inbound"): ("blocks", False), ("related", "outbound"): ("related", True), ("related", "inbound"): ("related", True),
+    ("duplicate", "outbound"): ("duplicate", True), ("duplicate", "inbound"): ("duplicate", False)}
+RELATED = {"relationType": True, "direction": True}  # what `relation` reads of one
 
-def relation(shown):
-    """What RELATIONS says of a relation's type as a ticket shows it: "blockedBy", "Blocked by", "is_blocked_by". Any other word is Changed: it may mean a blocker."""
-    if (known := RELATIONS.get(re.sub(r"[^a-z]|^is", "", str(shown).lower()))) is None:
+def relation(row):
+    """What RELATIONS says of a relation in a ticket's list. Any other type or direction is Changed: it may mean a blocker."""
+    if (known := RELATIONS.get(tuple(str(row.get(name)).lower() for name in RELATED))) is None:
         raise Changed
     return known
 
@@ -176,7 +192,7 @@ def _plain_inputs(given, others):
     return out
 
 def _every(door, id, name, select, more):
-    """(the ticket, every thing of its list `name`), a window at a time. To confirm with the real server: that each such list takes a window."""
+    """(the ticket, every thing of its list `name`), a window at a time. Each such list takes one."""
     out = []
     while True:
         row = found(door, "Issue", id, {**more, name: {"select": select, "offset": len(out), "limit": PAGE}})
@@ -209,8 +225,8 @@ def _label_steps(door, id, given):
     compose never saw, or a person added since, stays. A step the ticket does not need is left out, and one that would push out a label is refused."""
     if any(not isinstance(given[name], list) for name in given) or "labelIds" in given and len(given) > 1:
         raise Unknown(next(iter(given)))
-    row, now = _every(door, id, "labels", {"id": True, "name": True, "parent": {"select": {"id": True}}}, {"identifier": True, "team": {"select": {"id": True}}})
-    if not isinstance(row["team"], dict) or not row["team"].get("id") or any(l["parent"] is not None and not (isinstance(l["parent"], dict) and l["parent"].get("id")) for l in now):
+    row, now = _every(door, id, "labels", {"id": True, "name": True, "group": {"select": {"id": True}}}, {"identifier": True, "team": {"select": {"id": True}}})
+    if not isinstance(row["team"], dict) or not row["team"].get("id") or any(l["group"] is not None and not (isinstance(l["group"], dict) and l["group"].get("id")) for l in now):
         raise Changed
     add, remove = given.get("addedLabelIds", []), given.get("removedLabelIds", [])
     if "labelIds" in given:
@@ -220,7 +236,7 @@ def _label_steps(door, id, given):
         add, remove = [x for x in given["labelIds"] if x not in seen], [x for x in seen if x not in given["labelIds"]]
     have = {label["id"] for label in now}
     add, remove = [x for x in dict.fromkeys(add) if x not in have], [x for x in dict.fromkeys(remove) if x in have]
-    _one_of_a_group(door, row["identifier"], row["team"]["id"], add, {label["parent"]["id"]: f" (it has {label['name']})" for label in now if label["parent"] and label["id"] not in remove})
+    _one_of_a_group(door, row["identifier"], row["team"]["id"], add, {label["group"]["id"]: f" (it has {label['name']})" for label in now if label["group"] and label["id"] not in remove})
     return row["id"], [{"type": how, "ids": ids} for how, ids in (("remove", remove), ("add", add)) if ids]
 
 @root("issueUpdate", "mutation")
@@ -233,6 +249,8 @@ def _issue_update(door, field):
         sent.update({"labels": steps} if steps else {})
     text = (given["description"] or "") if "description" in given else None
     if text is not None:
+        id = _uuid(door, id)
+        text = as_linear("Issue", id, text)
         sent["description"] = [{"type": "replace", "value": text}]
     if sent:
         id = _uuid(door, id)
@@ -291,11 +309,11 @@ def _relation_delete(door, field):
     type, a, b = (*str(field.arguments["id"]).split(":"), "", "")[:3]
     if not (UUID.fullmatch(a) and UUID.fullmatch(b)):
         raise Unknown(field.arguments["id"])
-    row, shown = _every(door, a, "relations", {"type": True, "issue": {"select": {"id": True, "identifier": True}}}, {"identifier": True})
+    row, shown = _every(door, a, "relations", {**RELATED, "issue": {"select": {"id": True, "identifier": True}}}, {"identifier": True})
     if any(r["issue"] is not None and not (isinstance(r["issue"], dict) and r["issue"].get("id")) for r in shown):
         raise Changed
     between = [r for r in shown if r["issue"] and r["issue"]["id"].lower() == b.lower()]
-    others = [relation(r["type"]) for r in between]
+    others = [relation(r) for r in between]
     if (type, True) not in others:
         raise RuntimeError("Entity not found: IssueRelation")
     others.remove((type, True))

@@ -7,7 +7,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")] + ["linear_world"]: sys.modules.pop(_m, None)
-import fc_auth, fc_change, fc_config, fc_core, fc_decide, fc_evidence, fc_factoryturn, fc_labels, fc_linear, fc_linear_cmd, fc_linearagent, fc_linearapi, fc_lineardocs, fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearmcp, fc_linearwait
+import fc_auth, fc_change, fc_config, fc_core, fc_decide, fc_evidence, fc_factoryturn, fc_labels, fc_linear, fc_linear_cmd, fc_linearagent, fc_linearapi, fc_lineardocs, fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearmcp, fc_lineartags, fc_linearwait
 import fc_linearws, fc_planstate, fc_policy, fc_quick, fc_readiness, fc_regress, fc_repolist, fc_route, fc_signin, fc_signlinear
 import linear_world
 from linear_world import uid
@@ -26,6 +26,8 @@ class Doors(unittest.TestCase):
     """Every question is asked through both doors of one made-up workspace, and the answers are the same."""
     def setUp(self):
         self.ask = linear_world.both(self, fc_auth, fc_signin, fc_signlinear, fc_linearagent)
+        fc_linearedits.forget_readings()
+        fc_lineartags._known.clear()
 
     def test_two_groups_cannot_give_the_same_name(self):
         for table in (fc_lineardoor.ROOTS, fc_lineardoor.FIELDS):
@@ -36,8 +38,8 @@ class Doors(unittest.TestCase):
     def test_who_is_signed_in(self):
         self.assertEqual(self.ask("{ viewer { id name organization { name } } }")["viewer"]["organization"], {"name": "Acme"})
         self.ask("{ viewer { id name displayName email organization { name urlKey } teams { nodes { key name } } } }")
-        for lacks in ("slug", "name"):
-            me = linear_world.TOOLS["GetCurrentUser"]({})
+        for lacks in ("url", "name"):
+            me = linear_world.TOOLS["GetCurrentUser"]({"select": {"name": True, "organization": True}})
             del me["user"]["organization"][lacks]
             self.ask.kit.answers["GetCurrentUser"] = me
             with self.subTest(lacks), self.assertRaises(fc_linearagent.Changed):
@@ -211,7 +213,7 @@ class Doors(unittest.TestCase):
         self.board(fc_groundsrc.ISSUES_QUERY)
         self.assertEqual(self.board(fc_groundsrc.ISSUES_QUERY), ["ListIssues"])
         linear_world.ISSUES.pop(4)
-        self.assertGreater(len(self.board(self.BLOCKED)), 3)
+        self.assertEqual(self.board(self.BLOCKED), ["ListIssues", "RetrieveEntities", "RetrieveEntities"])  # the one that is gone, once more alone
         self.assertEqual(self.board(self.BLOCKED), ["ListIssues", "RetrieveEntities"])
 
     def test_lists_come_newest_first(self):
@@ -277,12 +279,12 @@ class Doors(unittest.TestCase):
         got = fc_linearagent.answer(self.ask.path, "acme", question, {"id": "ENG-2"}, time.monotonic() + 60)
         self.assertEqual(len(got["issue"]["children"]["nodes"]), 61)
 
-    def test_a_blocker_whose_direction_is_not_plain_is_refused_and_another_kind_left_out(self):
-        blockers = lambda word: fc_lineardoor.thing("Issue", {"id": "a", "relations": [{"type": word, "issue": {"id": "b"}}]}, None)["inverseRelations"]({})
-        self.assertEqual((len(blockers("blocked by")), blockers("similar to")), (1, []))
-        for word in ("blocks", "dependsOn"):  # the first does not say who, and the second is not known, so it may be a blocker
-            with self.subTest(word), self.assertRaises(fc_linearagent.Changed):
-                blockers(word)
+    def test_a_blocker_whose_direction_is_not_plain_is_refused(self):
+        blockers = lambda word, way: fc_lineardoor.thing("Issue", {"id": "a", "relations": [{"relationType": word, "direction": way, "issue": {"id": "b"}}]}, None)["inverseRelations"]({})
+        self.assertEqual([len(blockers(*pair)) for pair in (("blockedBy", "inbound"), ("blocks", "outbound"), ("related", "inbound"), ("duplicate", "inbound"), ("duplicate", "outbound"))], [1, 0, 0, 1, 0])
+        for pair in (("blockedBy", "outbound"), ("blocks", "inbound"), ("blocks", None), ("dependsOn", "inbound")):  # the last is not known, so it may be a blocker
+            with self.subTest(pair), self.assertRaises(fc_linearagent.Changed):
+                blockers(*pair)
 
     def test_what_does_not_say_that_it_is_whole_is_refused(self):
         retrieve, listed = self.ask.kit.answers["RetrieveEntities"], self.ask.kit.answers["ListIssues"]
@@ -294,7 +296,7 @@ class Doors(unittest.TestCase):
             return {"RetrieveEntities": answer}, "query { issue(id: \"ENG-2\") { children { nodes { identifier } } } }"
         def time_of(a):
             out = listed(a)
-            out["items"][0]["updatedAt"] = "2026-12-29"
+            out["issues"][0]["updatedAt"] = "2026-12-29"
             return out
         for what, (answers, question) in {"a plain list": children(lambda v: v["items"]), "no count": children(lambda v: {**v, "page": {"hasMore": False}}),
                                           "a day in place of a time": ({"ListIssues": time_of}, self.BOARD)}.items():
@@ -365,7 +367,7 @@ class Doors(unittest.TestCase):
                 out = whole(a)
                 for row in out["entities"]:
                     asked = a["selectByType"][a["entities"][0]["type"]]
-                    for name in {"description", "content"} & set(row):
+                    for name in {"description", "body", "content"} & set(row):
                         if where == "both" or (where == "whole") == (asked[name] is True):
                             row[name] = None
                         elif where == "61" and asked[name] is not True:
@@ -424,7 +426,7 @@ class Doors(unittest.TestCase):
             def answer(a):
                 out = whole(a)
                 for row in out["entities"]:
-                    for name in ("description", "content"):
+                    for name in ("description", "body", "content"):
                         if name in row:
                             row[name] = cut(row[name]) if isinstance(row[name], str) else window(row[name])
                 return out
@@ -459,6 +461,58 @@ class Doors(unittest.TestCase):
             fc_factoryturn.turn("repo", {"said": {}}, 0)
         self.gave(2)
         self.update(uid(9, 2), description="One\nA line that went since\nMine\n")
+
+    LINKED = "See [ENG-3](https://linear.app/acme/issue/ENG-3/ticket) and [PRD](https://linear.app/acme/document/doc-000000000002).\n\n```\n<issue id=\"x\" />\n```\nFor <user id=\"u1\" />.\n"
+
+    def test_a_text_has_links_for_linears_tags_and_an_edit_puts_the_tags_back(self):
+        linear_world.ISSUES[1]["description"] = linear_world.DOCUMENTS[0]["content"] = linear_world.PROJECTS[0]["content"] = linear_world.COMMENTS[0]["body"] = self.LINKED
+        self.ask("{ issue(id: \"ENG-3\") { comments { nodes { body } } } }")
+        for kind, name, id, tool in (("issue", "description", uid(9, 2), "UpdateIssue"), ("document", "content", DOCUMENT, "UpdateDocument"), ("project", "content", PROJECT, "UpdateProject")):
+            with self.subTest(kind):
+                self.assertEqual(self.ask("query($id: String!) { %s(id: $id) { %s } }" % (kind, name), {"id": id})[kind][name], self.LINKED)  # as through the ordinary API
+                self.ask("mutation($id: String!, $in: X!) { %sUpdate(id: $id, input: $in) { success } }" % kind, {"id": id, "in": {name: self.LINKED + "Mine\n"}})
+                sent = self.sent(tool)[-1][name][0]["value"]
+                self.assertEqual(sent, f'See <issue id="{uid(9, 3)}" /> and <document id="{uid(8, 2)}" />.\n\n```\n<issue id="x" />\n```\nFor <user id="u1" />.\nMine\n')
+        asked = [a for tool, a in self.ask.kit.ran if tool == "RetrieveEntities" and [e["id"] for e in a["entities"]] == [uid(9, 3)] and set(a["selectByType"]["Issue"]) == {"id", "identifier", "url"}]
+        self.assertEqual(len(asked), 1)  # what a tag stands for is asked once in a process
+
+    def test_a_tag_is_read_whichever_of_its_values_name_its_ticket(self):
+        door = fc_lineardoor.Door(self.ask.path, "acme", time.monotonic() + 60)
+        link = "[ENG-3](https://linear.app/acme/issue/ENG-3/ticket)"
+        for tag in (f'<issue id="{uid(9, 3)}" />', f"<issue id='{uid(9, 3)}'>The form</issue>", '<issue identifier="ENG-3"/>', '<issue href="https://linear.app/acme/issue/ENG-3/ticket">The form</issue>', '<issue x="1">ENG-3</issue>'):
+            with self.subTest(tag):
+                fc_lineartags._known.clear()
+                self.assertEqual(fc_lineartags.shown(door, f"a {tag} b"), (f"a {link} b", {link: tag}))
+        with self.assertRaisesRegex(RuntimeError, "names a issue in a form this compose cannot read .the tag says key."):
+            fc_lineartags.shown(door, '<issue key="x" />')
+        gone = f'<issue id="{uid(9, 99)}" />'
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(fc_lineartags.shown(door, gone), (gone, {}))
+        self.assertIn("this sign-in cannot see", said.getvalue())
+        self.assertEqual(fc_lineartags.shown(door, "compose linear get <issue id> and `<issue id=\"y\" />`")[1], {})
+
+    def test_an_edit_of_a_text_that_names_a_ticket_in_two_ways_is_refused(self):
+        whole, link = linear_world.TOOLS["RetrieveEntities"], "[ENG-3](https://linear.app/acme/issue/ENG-3/ticket)"
+        for text in (f'<issue id="{uid(9, 3)}" /> {link}\n', f'<issue id="{uid(9, 3)}" /> <issue id="{uid(9, 3)}" color="red" />\n'):
+            def answer(a):
+                out = whole(a)
+                for row in out["entities"]:
+                    if row.get("description") and row["id"] == uid(9, 2):
+                        row["description"] = text if isinstance(row["description"], str) else {**row["description"], "text": ""}
+                return out
+            self.ask.kit.answers["RetrieveEntities"] = answer
+            read = self.answer("{ issue(id: \"ENG-2\") { description } }", {})["issue"]["description"]
+            self.assertEqual(read, f"{link} {link}\n")
+            with self.subTest(text), self.assertRaisesRegex(fc_linearwait.TextChanged, "in two ways.*nothing was written"):
+                self.answer("mutation($id: String!, $t: String!) { issueUpdate(id: $id, input: {description: $t}) { success } }", {"id": uid(9, 2), "t": read + "Mine"})
+        self.assertEqual(self.sent(), [])
+
+    def test_what_a_project_of_200_tickets_costs(self):
+        linear_world.ISSUES += [{**linear_world._issue(n, f"Task {n}", 2, [4], 2, description=f"After [ENG-{n - 1}](https://linear.app/acme/issue/ENG-{n - 1}/ticket)"), "id": uid(9, n), "updatedAt": "2026-12-27T08:00:00.000Z"} for n in range(8, 201)]
+        count = lambda ran: {tool: ran.count(tool) for tool in ran}
+        self.assertEqual(count(self.board()), {"ListIssues": 6, "RetrieveEntities": 20})  # the texts, once; the tickets they name are in the list
+        self.assertEqual(count(self.board()), {"ListIssues": 1})
+        self.assertEqual(count(self.board(self.BLOCKED)), {"ListIssues": 7})  # blockers and their states are read now, from the list when that takes fewer calls
 
     def update(self, id, **given):
         return self.ask("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": id, "in": given})
@@ -730,7 +784,7 @@ class Doors(unittest.TestCase):
         first, _ = stamp()
         self.assertIn(uid(9, 7), first)  # the newest one is archived
         listed = self.ask.kit.answers["ListDocuments"]
-        self.ask.kit.answers["ListDocuments"] = lambda a: {**(got := listed(a)), "items": got["items"][::-1]}
+        self.ask.kit.answers["ListDocuments"] = lambda a: {**(got := listed(a)), "documents": got["documents"][::-1]}
         self.assertEqual(stamp(), (first, ["ListDocuments", "ListIssues"][::-1]))
         linear_world.DOCUMENTS[0]["updatedAt"] = "2026-12-29T09:00:00.000Z"
         self.assertNotEqual(stamp()[0], first)
@@ -751,13 +805,13 @@ class Doors(unittest.TestCase):
             with self.assertRaisesRegex(error, text):
                 self.answer(query, variables)
         with mock.patch.object(fc_lineardoor.fc_linearmcp, "tools", return_value=[{"name": "RetrieveEntities"}]):
-            refused(by_slug, {"s": SLUG}, fc_linearagent.Refused, "slugId", RetrieveEntities="Field 'slugId' does not exist on Project")
+            refused(by_slug, {"s": SLUG}, fc_linearagent.Refused, "has no field", RetrieveEntities="Invalid selection:\n- 'Project' has no field 'url'. Available fields: id")
         refused(DOCUMENTS % "id", {"p": uid(7, 99)}, RuntimeError, "^Entity not found: Project$", ListDocuments={"page": {"hasMore": False}, "documents": []})
         refused(DOCUMENTS % "id", {"p": PROJECT}, fc_linearagent.Changed, "", ListDocuments={"page": {"hasMore": False}, "documents": [{"createdAt": "2026-12-01"}]})
-        refused(STAMP, {"slug": SLUG}, fc_linearagent.Changed, "", ListIssues=lambda a: {"issues": real["ListIssues"](a)["items"][::-1]})
+        refused(STAMP, {"slug": SLUG}, fc_linearagent.Changed, "", ListIssues=lambda a: {**(got := real["ListIssues"](a)), "issues": got["issues"][::-1]})
         refused(READ_DOCUMENT, {"id": DOCUMENT}, fc_linearagent.Changed, "",
-                RetrieveEntities={"entities": [{"id": DOCUMENT, "title": "", "content": "", "url": "", "parent": {"entityName": "Folder", "id": "1", "name": "F"}}]})
-        refused(READ_DOCUMENT, {"id": DOCUMENT}, fc_linearagent.Changed, "", RetrieveEntities={"entities": [{"id": DOCUMENT, "content": "", "url": "", "parent": None}]})
+                RetrieveEntities={"entities": [{"id": DOCUMENT, "title": "", "body": "", "url": "", "parent": {"type": "Folder", "id": "1", "name": "F"}}]})
+        refused(READ_DOCUMENT, {"id": DOCUMENT}, fc_linearagent.Changed, "", RetrieveEntities={"entities": [{"id": DOCUMENT, "body": "", "url": "", "parent": None}]})
         answers.update(real, RetrieveEntities="Project not found")
         self.assertEqual(self.answer(by_slug, {"s": SLUG})["projects"]["nodes"], [{"id": PROJECT, "name": "Shop"}])  # found in the list
         answers["RetrieveEntities"] = {"entities": [{"id": DOCUMENT, "title": "Empty", "url": "u"}]}

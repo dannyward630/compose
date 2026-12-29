@@ -9,7 +9,7 @@ root, select, thing, plain, rows, nodes, whole = (
 
 USERS_PAGE = 250
 STATES = 250  # the most states of a team, far more than one has: more is Changed
-LABEL = {"id": True, "name": True, "isGroup": True, "groupType": True, "parent": {"select": {"id": True, "name": True}}}
+LABEL = {"id": True, "name": True, "isGroup": True, "groupType": True, "group": {"select": {"id": True, "name": True}}}
 
 _page, _team_row = {"limit": PAGE, "skip": 0}, {"id": True, "issueStates": {"offset": 0, "limit": STATES, "select": {"id": True}}}
 expect("GetCurrentUser", {"select": {"id": True}})
@@ -37,15 +37,14 @@ def _unfiltered(things, arguments):
     return things
 
 def state_type(value, row, door):
-    # to confirm with the real server: a state's type is `stateType`, since `type` names the kind of an entity
     if value not in ("triage", "backlog", "unstarted", "started", "completed", "canceled", "duplicate"):
         raise Changed
     return "canceled" if value == "duplicate" else value  # as the ordinary API gives it, and fc_tasks.state_name reads it
 
 def _label(row):
-    # to confirm with the real server: the fields of a label, and that a group always says its type
+    # to confirm with the real server: a label that is a group, and one in a group, for the workspace that was looked at had none
     try:
-        parent = row["parent"] and {"id": row["parent"]["id"], "name": row["parent"]["name"]}
+        parent = row["group"] and {"id": row["group"]["id"], "name": row["group"]["name"]}
         label = {**{k: row[k] for k in ("id", "name", "isGroup", "groupType")}, "parent": parent}
         if type(label["isGroup"]) is not bool or label["groupType"] not in (("singleSelect", "multiSelect") if label["isGroup"] else (None, "singleSelect", "multiSelect")) \
                 or not isinstance(label["name"], str) or parent and not isinstance(parent["name"], str):
@@ -76,7 +75,7 @@ def _team_labels(value, row, door):
         return [label for label in kept[row["id"]] if fc_lineargql.passes(label, arguments.get("filter"))]
     return of
 
-# to confirm with the real server: a team's states come as `issueStates`, and the rows of teams, states and people use these names
+# to confirm with the real server: that a person has a `displayName`
 FIELDS["WorkflowState"] = {"id": ("id", True, plain), "name": ("name", True, plain), "type": ("stateType", True, state_type), "position": ("position", True, plain)}
 FIELDS["User"] = {name: (name, True, plain) for name in ("id", "name", "displayName", "email")}
 FIELDS["Team"] = {
@@ -136,7 +135,8 @@ def _viewer(door, field):
     me = door.read("GetCurrentUser", {"select": {"id": True, "name": True, "organization": True, **extra}}).get("user")
     if not isinstance(me, dict) or not isinstance(me.get("organization"), dict) or any(name not in me for name in extra):
         raise Changed
-    org = {"name": me["organization"].get("name"), "urlKey": me["organization"].get("slug")}
+    address = re.match(r"https://linear\.app/([^/?#\s]+)", str(me["organization"].get("url")))
+    org = {"name": me["organization"].get("name"), "urlKey": address and address[1]}
     if not all((me.get("id"), me.get("name"), *org.values())):
         raise Changed
     return {"id": me["id"], "name": me["name"], **{name: me[name] for name in extra}, "organization": org,

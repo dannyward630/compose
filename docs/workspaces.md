@@ -187,6 +187,7 @@ Update every compose on the Mac before you connect the first time: an older one 
 - compose keeps the tickets of a project it read through a sign-in in `~/.compose/linear-issues`, readable by you alone, and asks Linear only for what changed.
   A ticket that was deleted or taken out of a project may stay in `compose prd` and `compose ground` for up to 10 minutes, and so may a ticket that just got its label be missing from the delivery plan and the factory.
   `compose linear list`, `compose reconcile list` and `compose reconcile check` always show what Linear has now.
+  Linear's server takes 1.5 to 2 seconds for each request, so the first read of a project with 200 tickets takes about a minute, and the next ones a few seconds.
 - `compose workspace disconnect <name> --linear` deletes the sign-in here first, then tells Linear, and so does `compose workspace remove <name>`.
 - On a machine with no browser, use a key.
 

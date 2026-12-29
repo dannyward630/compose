@@ -21,6 +21,7 @@ fc_linearmcp
 fc_lineartools
 fc_lineargql
 fc_lineardoor
+fc_lineartags
 fc_linearteams
 fc_linearedits
 fc_lineardocs

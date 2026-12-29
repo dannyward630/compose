@@ -24,7 +24,7 @@ def lines(text):
     return {tuple(_words(l)) for l in fc_plan.linear_markdown(text).split("\n")} - {()}
 
 # what is in a line beside words: a tag, as Linear's server for agents may show a reference, or a reference as it is written: a link, an address, a mention, a ticket's identifier
-TAG = r"<([A-Za-z][\w-]*)\b([^<>]*)>(.*?)</\1>"
+TAG = r"<([A-Za-z][\w-]*)\b([^<>]*)(?:/>|>(.*?)</\1>)"
 PARTS = re.compile(TAG + r"|\[(?:\\.|[^\]])*\]\([^)]*\)|https?://\S+|@[\w.-]+|\b[A-Za-z][A-Za-z0-9]*-\d+\b")
 TICKET = re.compile(r"(?:https?://linear\.app/[^/\s]+/issue/)?([A-Za-z][A-Za-z0-9]*-\d+)(?![\w-])", re.I)
 
@@ -33,7 +33,7 @@ def _words(text):
 
 def _names(tag, reference):
     """Whether a tag says that it stands for this reference: it names the same ticket and no other, or has the same address or handle."""
-    said = [v.strip() for v in (*(a or b for a, b in re.findall(r"""=\s*(?:"([^"]*)"|'([^']*)')""", tag[2])), tag[3])]
+    said = [v.strip() for v in (*(a or b for a, b in re.findall(r"""=\s*(?:"([^"]*)"|'([^']*)')""", tag[2])), tag[3] or "")]
     ours = reference.rstrip(".,;:!?)")
     if (ticket := TICKET.match(ours)) and "#" not in ours:  # an address of a comment in it is no more than itself
         return {m[1].upper() for v in said if (m := TICKET.match(v))} == {ticket[1].upper()}

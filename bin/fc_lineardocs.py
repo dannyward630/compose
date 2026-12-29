@@ -1,6 +1,6 @@
 """Projects, their milestones and documents, for a workspace that is signed in in the browser (fc_linearagent)."""
-import time
-import fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearstore
+import re, time
+import fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearstore, fc_lineartags
 
 Unknown, Refused, Changed, FIELDS, MAYBE, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Refused, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.MAYBE, fc_lineardoor.PAGE
 expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
@@ -8,10 +8,11 @@ root, select, thing, plain, rows, items, nodes, missing, field_of = (
     fc_lineardoor.root, fc_lineardoor.select, fc_lineardoor.thing, fc_lineardoor.plain, fc_lineardoor.rows, fc_lineardoor.items, fc_lineardoor.nodes,
     fc_lineardoor.missing, fc_lineardoor.field_of)
 
+TEXTS = {kind: fc_linearedits.TEXTS[kind][0] for kind in ("Project", "Document")}  # the field with its text, which is `content` in a write
 _page, _new_text = {"limit": PAGE, "skip": 0}, {"content": [{"type": "replace", "value": TEXT}]}
 expect("RetrieveEntities", *({"entities": [{"type": kind, "id": id}], "selectByType": {kind: select}} for id in (ID, "shop-abc123") for kind, select in {
     "Project": {"id": True, "lead": {"select": {"id": True}}, "teams": {"offset": 0, "limit": PAGE, "select": {"id": True}}}, "Document": {"id": True}}.items()),
-       *({"entities": [{"type": kind, "id": ID}], "selectByType": {kind: {"id": True, "content": {"offset": 0, "limit": PAGE}}}} for kind in ("Project", "Document")))
+       *({"entities": [{"type": kind, "id": ID}], "selectByType": {kind: {"id": True, name: {"offset": 0, "limit": PAGE}}}} for kind, name in TEXTS.items()))
 expect("ListProjects", {"view": {"type": "All"}, "orderBy": "createdAt", **_page, "select": {"id": True, "lead": {"select": {"id": True}}, "teams": {"offset": 0, "limit": PAGE, "select": {"id": True}}}})
 expect("ListDocuments", {**_page, "select": {"id": True}}, {"parent": {"type": "Project", "id": ID}, **_page, "select": {"id": True}})
 expect("ListIssues", {"view": {"type": "Project", "projectId": ID}, "archiveMode": "all", "orderBy": "updatedAt", "orderDirection": "DESC", "limit": 2, "select": {"id": True}})
@@ -34,15 +35,17 @@ def _there(door, kind, id, selection):
     return row
 
 def _text(door, kind, id):
-    return _there(door, kind, id, {"id": True, "content": True}).get("content")  # to confirm with the real server: that two reads are equal
+    return _there(door, kind, id, {"id": True, TEXTS[kind]: True}).get(TEXTS[kind])
 
 def _content(kind):
-    def read(value, row, door):
-        fc_linearedits.gave(kind, row["id"], value)
-        return value
-    return "content", True, read  # to confirm with the real server: that content comes whole
+    return TEXTS[kind], True, lambda value, row, door: fc_linearedits.given(door, kind, row["id"], value)
 
-# To confirm with the real server, all down to FIELDS["Document"]: the names and forms of these fields, in a list and alone.
+def _slug(value, row, door):
+    """The end of a project's address, by which compose's own files name it: the tools have no field for it."""
+    if not isinstance(value, str) or not (m := re.fullmatch(r"https://linear\.app/[^/]+/project/(?:[^/?#]*-)?([^-/?#]+)(?:[/?#].*)?", value)):
+        raise Changed
+    return m[1]
+
 def _some_of(name, kind):
     """The first 50 of a list inside a row, as the ordinary API gives without `first`."""
     def read(value, row, door):
@@ -59,9 +62,9 @@ def _date(value, row, door):
     return value
 
 def _status(value, row, door):
-    if not isinstance(value, str):
+    if not isinstance(value, dict) or not isinstance(value.get("name"), str):
         raise Changed
-    return {"name": value}
+    return {"name": value["name"]}
 
 def _lead(value, row, door):
     if value is not None and not (isinstance(value, dict) and value.get("name")):
@@ -81,12 +84,12 @@ def _parent(value, row, door):
 
 FIELDS["ProjectMilestone"] = {"id": ("id", True, plain), "name": ("name", True, plain), "targetDate": ("targetDate", True, _date)}
 FIELDS["Project"] = {
-    **{name: (name, True, plain) for name in ("id", "name", "slugId", "url", "description")}, "content": _content("Project"), "targetDate": ("targetDate", True, _date),
+    **{name: (name, True, plain) for name in ("id", "name", "url", "description")}, "slugId": ("url", True, _slug), "content": _content("Project"), "targetDate": ("targetDate", True, _date),
     "status": ("status", True, _status), "lead": ("lead", {"select": {"id": True, "name": True}}, _lead),
     "teams": _some_of("teams", "Team"), "projectMilestones": _some_of("milestones", "ProjectMilestone")}
 FIELDS["Document"] = {**{name: (name, True, plain) for name in ("id", "title", "url", "createdAt", "updatedAt")}, "content": _content("Document"), "project": ("parent", True, _parent)}
 
-MAYBE["Project"], MAYBE["Document"], MAYBE["ProjectMilestone"] = ("content", "description", "targetDate", "lead"), ("content", "parent"), ("targetDate",)
+MAYBE["Project"], MAYBE["Document"], MAYBE["ProjectMilestone"] = ("content", "description", "targetDate", "lead"), ("body", "parent"), ("targetDate",)
 
 def _only(arguments, *known):
     for name in arguments:
@@ -126,8 +129,9 @@ def _documents(door, project, arguments, tree):
 
 def _with_texts(door, found, tree):
     if any(f.name == "content" for f in tree):
-        texts = door.entities("Document", [row["id"] for row in found], {"id": True, "content": True})
-        found = [{**row, "content": text.get("content")} for row, text in zip(found, texts) if text and not text.get("trashed")]  # one deleted since is gone
+        texts = door.entities("Document", [row["id"] for row in found], {"id": True, "body": True})
+        fc_lineartags.prepare(door, [text.get("body") for text in texts if text])
+        found = [{**row, "body": text.get("body")} for row, text in zip(found, texts) if text and not text.get("trashed")]  # one deleted since is gone
     return [thing("Document", row, door) for row in found]
 
 def _newest(door, project, arguments, field):
@@ -154,9 +158,9 @@ def _projects(door, field):
     _only(field.arguments, "filter", "first", "after")
     wanted, tree, found = field.arguments.get("filter"), nodes(field), []
     def passing(rows):
-        if any(not isinstance(row.get(k), str) for row in rows for k in ("id", "name", "slugId")):
+        if any(not isinstance(row.get(k), str) for row in rows for k in ("id", "name", "url")):
             raise Changed
-        return [row for row in rows if fc_lineargql.passes({k: row[k] for k in ("id", "name", "slugId")}, wanted)]
+        return [row for row in rows if fc_lineargql.passes({"id": row["id"], "name": row["name"], "slugId": _slug(row["url"], row, door)}, wanted)]
     way = wanted["or"][0] if wanted and len(wanted.get("or") or ()) == 1 else wanted or {}
     name, want = next(iter(way.items())) if len(way) == 1 else (None, None)
     one = name in ("id", "slugId") and isinstance(want, dict) and set(want) == {"eq"}
@@ -164,13 +168,13 @@ def _projects(door, field):
         known = _slugs.get((door.holder, want["eq"]))
         if known and not _own(tree):
             return [project_thing(door, {"id": known}, tree)]
-        found = passing([row for row in door.entities("Project", [want["eq"]], {**select("Project", _own(tree)), "name": True, "slugId": True}) if row and not row.get("trashed")])
-    if not found and not (one and name == "id"):  # also for a slug that was not found: to confirm with the real server, that it takes one
+        found = passing([row for row in door.entities("Project", [want["eq"]], {**select("Project", _own(tree)), "name": True, "url": True}) if row and not row.get("trashed")])
+    if not found and not (one and name == "id"):  # also for a slug that was not found: the tool takes the whole end of the address, and the short one is to confirm with the real server
         listed = select("Project", [f for f in _own(tree) if f.name != "content"])
-        found = passing(door.pages("ListProjects", {"view": {"type": "All"}, "orderBy": "createdAt", "select": {**listed, "name": True, "slugId": True}}))
+        found = passing(door.pages("ListProjects", {"view": {"type": "All"}, "orderBy": "createdAt", "select": {**listed, "name": True, "url": True}}))
         if any(f.name == "content" for f in tree):
             found = [{**row, "content": _text(door, "Project", row["id"])} for row in found]
-    _slugs.update({(door.holder, row["slugId"]): row["id"] for row in found})
+    _slugs.update({(door.holder, _slug(row["url"], row, door)): row["id"] for row in found})
     return [project_thing(door, row, tree) for row in found]
 
 def _document_thing(door, id, tree):
@@ -214,6 +218,7 @@ def _update(door, field, kind, tool, known):
         raise Unknown("input")
     text = given.get("content")
     if text is not None:
+        text = fc_linearedits.as_linear(kind, id, text)
         given["content"] = [{"type": "replace", "value": text}]
     _written(door, kind, tool, {kind.lower(): {"id": id}, **given}, text)
     return {"success": True}

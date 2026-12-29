@@ -1,8 +1,8 @@
 """One made-up Linear workspace that both doors answer from, so that a question can be asked through each and the answers compared:
 `both(test, ...)` sets it up. DATA is under GraphQL's names, a relation or a parent by id. The key's door gets its answer from DATA by
-fc_lineargql itself; the door for a sign-in gets it from the tools in TOOLS, written after the real list and, once it is there, after
-tests/linear_agent/shapes-*.json. Each group adds its tools and what DATA lacks in its own section."""
-import copy, json, time
+fc_lineargql itself; the door for a sign-in gets it from the tools in TOOLS, written after the real list and the shapes of real answers in
+tests/linear_agent (test_linear_standin.py holds the two together). Each group adds its tools and what DATA lacks in its own section."""
+import copy, json, re, time
 import fc_lineargql, linear_agent_kit
 
 def uid(kind, n):
@@ -133,32 +133,68 @@ TOOLS = {}  # tool -> its answer for the arguments, a text for a refusal; see li
 WRITES = {}  # mutation -> what the ordinary API answers for its arguments, DATA left as it is
 ENTITIES = {}  # kind -> the whole row of an id, or None: what RetrieveEntities picks from
 
-def picked(row, select):
-    """What a tool gives of `row` for a selection: a list in a window with its page, a text's lines too; ValueError for a field it does not have."""
+def picked(row, select, of):
+    """What a tool gives of `row`, a thing or a list's thing that Linear names `of`, for a selection: a list in a window with its page, a text's lines
+    too (that form is a guess); ValueError for a field it does not have."""
+    if lacks := [name for name in select if name not in row]:
+        raise ValueError("Invalid selection:" + "".join(f"\n- '{of}' has no field '{name}'. Available fields: {', '.join(row)}" for name in lacks))
     out = {"id": row["id"]} if "id" in row else {}
     for name, how in select.items():
-        if name not in row:
-            raise ValueError(f"Unknown field '{name}'")
         value, how = row[name]() if callable(row[name]) else row[name], how if isinstance(how, dict) else {}
-        inside = (lambda x, how=how: picked(x, how["select"])) if "select" in how else lambda x: x
+        inside = lambda x, how=how, name=name: picked(x, how.get("select") or DEFAULT.get(name) or dict.fromkeys(x, True), f"{of}.{name}") if isinstance(x, dict) else x
         if isinstance(value, list):
-            window = _page([inside(x) for x in value], {"skip": how.get("offset", 0), "limit": how.get("limit", 50)})
-            value = window if "limit" in how else window["items"]
+            window = _window([inside(x) for x in value], how)
+            value = window if "limit" in how or name == "subIssues" else window["items"]
         elif isinstance(value, str) and "limit" in how:
-            window = _page(value.split("\n"), {"skip": how.get("offset", 0), "limit": how["limit"]})
+            window = _window(value.split("\n"), how)
             value = {"page": window["page"], "text": "\n".join(window["items"])}
         elif value is not None:
             value = inside(value)
         out[name] = value
     return out
 
-def _page(rows, a):
-    at, most = a.get("skip", 0), a["limit"]
-    more = at + most < len(rows)
-    return {"items": rows[at:at + most], "page": {"offset": at, "count": len(rows[at:at + most]), "totalCount": len(rows), "hasMore": more, **({"nextOffset": at + most} if more else {})}}
+# what a tool shows of a thing inside another one when no fields of it are selected
+DEFAULT = {"relations": {"relationType": True, "direction": True, "issue": {"select": {"title": True, "identifier": True}}}, "labels": {"name": True}, "project": {"name": True, "identifier": True},
+           "team": {"name": True, "key": True}, "teams": {"name": True, "key": True}, "author": {"type": True, "name": True}, "lead": {"name": True}, "assignee": {"name": True},
+           "comments": {name: True for name in ("createdAt", "author", "body", "isResolved", "isResolvingComment", "replies", "url")},
+           **{name: {"title": True, "identifier": True} for name in ("subIssues", "parentIssue", "issue")}}
 
-def _listed(rows, a):
-    return _page([picked(row, a["select"]) for row in rows], a)
+def _window(rows, how):
+    at, most = how.get("offset", 0), how.get("limit", 50)
+    return {"items": rows[at:at + most], "page": {"offset": at, "count": len(rows[at:at + most]), "totalCount": len(rows), "hasMore": at + most < len(rows)}}
+
+def _page(rows, a):
+    """A page of rows as a test made them up."""
+    window = _window(rows, {"offset": a.get("skip", 0), "limit": a["limit"]})
+    window["page"]["nextOffset"] = window["page"]["offset"] + window["page"]["count"]
+    return window
+
+def _listed(name, of, rows, a):
+    """A page of a listing tool: ListIssues and ListUsers give no count of all rows, and ListProjects does not say whether more follow."""
+    window = _window([picked(row, a["select"], of) for row in rows], {"offset": a.get("skip", 0), "limit": a["limit"]})
+    page, total = window["page"], window["page"].pop("totalCount")
+    if name == "users":
+        page["nextOffset"] = page["offset"] + page["count"]
+    if name == "projects":
+        del page["hasMore"]
+    return {**({} if name in ("issues", "users") else {"totalCount": total}), "page": page, name: window["items"]}
+
+LINK = re.compile(r"\[([^\]]+)\]\((https://linear\.app/acme/(issue|document|project)/[^)\s]+)\)")
+TAG = re.compile(r'<(issue|document|project) id="([^"]+)" />')  # which attributes a tag has is a guess, after the tag for a person
+
+def in_tags(text):
+    """A text of DATA as a tool shows it: a link that is titled as Linear titles its own is a tag."""
+    def tag(m):
+        things, title = {"issue": (ISSUES, "identifier"), "document": (DOCUMENTS, "title"), "project": (PROJECTS, "name")}[m[3]]
+        return next((f'<{m[3]} id="{t["id"]}" />' for t in things if (t[title], t["url"]) == (m[1], m[2])), m[0])
+    return LINK.sub(tag, text)
+
+def in_links(text):
+    """A text a tool was sent as DATA keeps it, so that both doors have the same."""
+    def link(m):
+        things, title = {"issue": (ISSUES, "identifier"), "document": (DOCUMENTS, "title"), "project": (PROJECTS, "name")}[m[1]]
+        return f"[{found[title]}]({found['url']})" if (found := _by(things, m[2])) else m[0]
+    return TAG.sub(link, text)
 
 def tool(name):
     """The answer of a tool; a name two groups give is refused, and a ValueError is what the tool says."""
@@ -175,21 +211,19 @@ def tool(name):
 
 @tool("RetrieveEntities")
 def _retrieve(a):
-    found = [(e["type"], ENTITIES[e["type"]](e["id"])) for e in a["entities"]]
-    if gone := [kind for kind, row in found if not row]:
-        return f"Entity not found: {gone[0]}"
-    return {"entities": [picked(row, a["selectByType"][kind]) for kind, row in found]}
+    found = [(e["type"], ENTITIES[e["type"]](e["id"])) for e in a["entities"]]  # one that is not there is left out
+    return {"entities": [{**picked(row, a["selectByType"][kind], kind), "type": kind, "entityName": kind, **({"headings": []} if "body" in a["selectByType"][kind] else {})} for kind, row in found if row]}
 
 
 # ---------- group: teams, people, labels, files, the viewer ----------
-TOOLS["GetCurrentUser"] = lambda a: {"user": {"id": USERS[0]["id"], "name": USERS[0]["name"], "email": USERS[0]["email"], "organization": {"id": ORGANIZATION["id"], "name": "Acme", "slug": "acme", "url": "https://linear.app/acme"}, "displayName": USERS[0]["displayName"]}}
+TOOLS["GetCurrentUser"] = lambda a: {"user": picked({**USERS[0], "organization": {"id": ORGANIZATION["id"], "name": "Acme", "slug": "acme", "url": "https://linear.app/acme"}}, a.get("select") or {"name": True}, "User")}
 
 def _state_row(s):
     return {"id": s["id"], "name": s["name"], "stateType": "duplicate" if s["name"] == "Duplicate" else s["type"], "position": s["position"]}
 
 def _label_row(l):
     parent = _by(LABELS, l["parent"])
-    return {"id": l["id"], "name": l["name"], "isGroup": l["isGroup"], "groupType": l["groupType"], "parent": parent and {"id": parent["id"], "name": parent["name"]}}
+    return {"id": l["id"], "name": l["name"], "isGroup": l["isGroup"], "groupType": l["groupType"], "group": parent and {"id": parent["id"], "name": parent["name"]}}
 
 def _team_row(t):
     return {**t, "issueStates": [_state_row(s) for s in STATES]}
@@ -197,29 +231,30 @@ def _team_row(t):
 @tool("ListIssueLabels")
 def _list_labels(a):
     found = [_label_row(l) for l in LABELS if a.get("name", l["name"]).lower() == l["name"].lower()]
-    return _listed(found[::-1] if a.get("orderBy") == "createdAt" else sorted(found, key=lambda l: l["name"]), a)  # LABELS has the oldest first
+    return _listed("labels", "IssueLabel", found[::-1] if a.get("orderBy") == "createdAt" else sorted(found, key=lambda l: l["name"]), a)  # LABELS has the oldest first
 
 MADE = uid(4, 99)  # the id of a label either door makes
 ENTITIES["Team"] = lambda id: (found := _by(TEAMS, id)) and _team_row(found)
-tool("ListTeams")(lambda a: _listed([_team_row(t) for t in TEAMS], a))
-tool("ListUsers")(lambda a: _listed([u for u in USERS if a.get("query", "").lower() in u["email"]], a))
+tool("ListTeams")(lambda a: _listed("teams", "Team", [_team_row(t) for t in TEAMS], a))
+tool("ListUsers")(lambda a: _listed("users", "User", [u for u in USERS if a.get("query", "").lower() in u["email"]], a))
 TOOLS["CreateIssueLabel"] = lambda a: {"label": {"id": MADE, "name": a["name"]}}
 WRITES["issueLabelCreate"] = lambda a: {"success": True, "issueLabel": {"id": MADE, "name": a["input"]["name"]}}
 
 
 # ---------- group: reading tickets ----------
 def _comment_row(c):
-    return {**c, "author": _by(USERS, c["user"]), "replies": lambda: [_comment_row(r) for r in COMMENTS if r.get("parent") == c["id"]]}
+    return {"id": c["id"], "createdAt": c["createdAt"], "body": in_tags(c["body"]), "author": {**_by(USERS, c["user"]), "type": "User"}, "isResolved": False, "isResolvingComment": False,
+            "url": f"https://linear.app/acme/issue/{_by(ISSUES, c['issue'])['identifier']}/ticket#comment-1", "replies": lambda: [_comment_row(r) for r in COMMENTS if r.get("parent") == c["id"]]}
 
 def _issue_row(i):
-    state, label = _by(STATES, i["state"]), lambda id: {**_by(LABELS, id), "parent": _by(LABELS, _by(LABELS, id)["parent"])}
-    other = lambda type, x: {"type": type, "issue": lambda: _issue_row(x)}
-    seen = lambda type, mine: {"duplicate": "duplicateOf" if mine else "duplicatedBy"}.get(type, type)
-    return {**i, "status": state["name"], "statusType": _state_row(state)["stateType"], "labels": [label(l) for l in i["labels"]], "parentIssue": lambda: i["parent"] and _issue_row(_by(ISSUES, i["parent"])),
-            "subIssues": lambda: [_issue_row(k) for k in ISSUES if k["parent"] == i["id"]], "project": _by(PROJECTS, i["project"]), "projectMilestone": _by(MILESTONES, i["projectMilestone"]),
-            "team": _team_row(_by(TEAMS, i["team"])), "assignee": _by(USERS, i["assignee"]),
-            "relations": lambda: [other("isBlockedBy", _by(ISSUES, b)) for b in i["blockedBy"]] + [other("isBlocking", x) for x in ISSUES if i["id"] in x["blockedBy"]]
-                                 + [other(seen(type, a == i["id"]), _by(ISSUES, b if a == i["id"] else a)) for type, a, b in OTHERS if i["id"] in (a, b)],
+    state = _by(STATES, i["state"])
+    other = lambda type, way, x: {"relationType": type, "direction": way, "issue": lambda: _issue_row(x)}
+    return {**{name: i[name] for name in ("id", "identifier", "title", "url", "createdAt", "updatedAt", "archivedAt", "attachments")}, "trashed": False, "priority": ("No priority", "Urgent", "High", "Medium", "Low")[i["priority"]], "description": in_tags(i["description"]),
+            "status": state["name"], "statusType": _state_row(state)["stateType"], "labels": [_label_row(_by(LABELS, l)) for l in i["labels"]],
+            "parentIssue": lambda: i["parent"] and _issue_row(_by(ISSUES, i["parent"])), "subIssues": lambda: [_issue_row(k) for k in ISSUES if k["parent"] == i["id"]],
+            "project": i["project"] and _project_row(_by(PROJECTS, i["project"])), "projectMilestone": _by(MILESTONES, i["projectMilestone"]), "team": _team_row(_by(TEAMS, i["team"])), "assignee": _by(USERS, i["assignee"]),
+            "relations": lambda: [other("blockedBy", "inbound", _by(ISSUES, b)) for b in i["blockedBy"]] + [other("blocks", "outbound", x) for x in ISSUES if i["id"] in x["blockedBy"]]
+                                 + [other(type, "outbound" if a == i["id"] else "inbound", _by(ISSUES, b if a == i["id"] else a)) for type, a, b in OTHERS if i["id"] in (a, b)],
             "comments": lambda: [_comment_row(c) for c in COMMENTS if c["issue"] == i["id"] and not c.get("parent")]}
 
 ENTITIES["Issue"] = lambda id: (found := _by(ISSUES, id)) and _issue_row(found)
@@ -228,7 +263,7 @@ ENTITIES["Issue"] = lambda id: (found := _by(ISSUES, id)) and _issue_row(found)
 def _list_issues(a):
     view, mode = a["view"], a.get("archiveMode", "active")
     found = [i for i in ISSUES if (mode == "all" or not i["archivedAt"]) and {"All": True, "Project": i["project"] == view.get("projectId"), "User": i["assignee"] == view.get("userId")}[view["type"]]]
-    return _listed([_issue_row(i) for i in sorted(found, key=lambda i: i[a["orderBy"]], reverse=a.get("orderDirection", "DESC") == "DESC")], a)
+    return _listed("issues", "Issue", [_issue_row(i) for i in sorted(found, key=lambda i: i[a["orderBy"]], reverse=a.get("orderDirection", "DESC") == "DESC")], a)
 
 COMMENTS.append({"id": uid(10, 2), "issue": uid(9, 3), "parent": uid(10, 1), "body": "Seen", "createdAt": "2026-12-22T08:00:00.000Z", "user": uid(1, 1)})
 ISSUES[2]["attachments"].append({"id": uid(12, 1), "title": "A plan", "sourceType": "github", "url": "https://github.com/acme/shop/pull/1"})
@@ -269,7 +304,7 @@ def _update_ticket(a):
     for step in a.get("labels", ()):
         _put_fields(ticket, {"addedLabelIds" if step["type"] == "add" else "removedLabelIds": step["ids"]})
     if "description" in a:
-        ticket["description"] = a["description"][0]["value"]
+        ticket["description"] = in_links(a["description"][0]["value"])
     for step in a.get("issueRelations", ()):
         _relate(ticket, *next(iter(step.items())))
     return {"issue": {"id": ticket["id"], "identifier": ticket["identifier"]}}
@@ -328,30 +363,32 @@ _change(DOCUMENTS, "documentUpdate")
 CHANGES["documentCreate"] = _new_document
 
 def _project_row(p):
-    return {**p, "lead": _by(USERS, p["lead"]), "teams": TEAMS, "milestones": MILESTONES}
+    return {**{name: p[name] for name in ("id", "name", "url", "description", "targetDate")}, "identifier": "P-1", "content": in_tags(p["content"]), "status": {"id": uid(13, 1), "name": p["status"]},
+            "lead": _by(USERS, p["lead"]), "teams": TEAMS, "milestones": MILESTONES}
 
 def _document_row(d):
-    return {**{k: v for k, v in d.items() if k != "project"}, "parent": {"entityName": "Project", **{k: _by(PROJECTS, d["project"])[k] for k in ("id", "name")}}}
+    project = _by(PROJECTS, d["project"])
+    return {**{name: d[name] for name in ("id", "title", "url", "createdAt", "updatedAt")}, "body": in_tags(d["content"]), "headings": [], "parent": {"type": "Project", "id": project["id"], "name": project["name"], "identifier": "P-1"}}
 
 ENTITIES["Project"] = lambda id: (found := _by(PROJECTS, id)) and _project_row(found)
 ENTITIES["Document"] = lambda id: (found := _by(DOCUMENTS, id)) and _document_row(found)
 
 @tool("ListProjects")
 def _projects(a):
-    return _listed([_project_row(p) for p in PROJECTS], a)
+    return _listed("projects", "Project", [_project_row(p) for p in PROJECTS], a)
 
 @tool("ListDocuments")
 def _documents(a):
     if "parent" in a and not _by(PROJECTS, a["parent"]["id"]):
         return "Project not found"
-    return _listed([_document_row(d) for d in sorted(DOCUMENTS, key=lambda d: d["updatedAt"], reverse=True) if "parent" not in a or d["project"] == a["parent"]["id"]], a)
+    return _listed("documents", "Document", [_document_row(d) for d in sorted(DOCUMENTS, key=lambda d: d["updatedAt"], reverse=True) if "parent" not in a or d["project"] == a["parent"]["id"]], a)
 
 def _edited(kind, things, change):
     def answer(a):
         id = a[kind]["id"]
         if not _by(things, id):
             return f"{kind} not found"
-        CHANGES[change]({"id": id, "input": {**{k: v for k, v in a.items() if k != kind}, **({"content": a["content"][0]["value"]} if "content" in a else {})}})
+        CHANGES[change]({"id": id, "input": {**{k: v for k, v in a.items() if k != kind}, **({"content": in_links(a["content"][0]["value"])} if "content" in a else {})}})
         return {kind: {"id": id}}
     return answer
 

@@ -127,10 +127,11 @@ def _words(text):
 _THING = r"(?:tool|method|input|param(?:eter)?|argument|key|field|property|protocol version)s?"
 _NONE = r"(?:not (?:found|exist|allowed|available|supported|permitted|defined|recogni[sz]ed)|no longer|unknown|unsupported)"
 SUSPECT = re.compile(rf"\b(?:unknown|unrecogni[sz]ed|unexpected|unsupported|invalid|missing|additional|no such)[ _]{_THING}\b"
-                     rf"|\b{_THING}:? [\"'`]?[\w.-]*[\"'`]? ?(?:is |was |are |does |do |has been )?{_NONE}\b|\brequired\b|received undefined", re.I)
+                     rf"|\binvalid selection\b|\bhas no field\b|\bunsupported filter field\b|\b{_THING}:? [\"'`]?[\w.-]*[\"'`]? ?(?:is |was |are |does |do |has been )?{_NONE}\b|\brequired\b|received undefined", re.I)
 
 def _refusal(tool, text, code=None):
-    """Refused, and whether to suspect the tool itself. To confirm with the real server: Linear's words for that are a guess, so this is a suspicion."""
+    """Refused, and whether to suspect the tool itself. Known of Linear's words: "Invalid selection: 'Issue' has no field 'x'", "Unsupported filter field $.x",
+    and "Tool X not found" with the code -32602. The rest is a guess, so this is a suspicion."""
     return Refused(tool, _words(text), code in (-32601, -32602, -32022) or bool(SUSPECT.search(text)))
 
 def _asks_a_person():

@@ -1,0 +1,5056 @@
+{
+  "complete": false,
+  "failed": null,
+  "calls": [
+    {
+      "what": "types",
+      "tool": "DescribeEntityTypes",
+      "arguments": {
+        "types": [
+          "Issue",
+          "Project",
+          "Document",
+          "Comment",
+          "IssueLabel",
+          "Team",
+          "WorkflowState",
+          "User",
+          "ProjectMilestone"
+        ]
+      },
+      "milliseconds": 2021,
+      "bytes": 43451,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 20970,
+          "lines": 382,
+          "json": false
+        }
+      ],
+      "shape": {
+        "<key 1>": {
+          "<list>": 9,
+          "items": [
+            {
+              "name": "<text 5>",
+              "<key 1>": "<text 8903>",
+              "<keys>": 1
+            },
+            {
+              "name": "<text 7>",
+              "<key 1>": "<text 4628>",
+              "<keys>": 1
+            }
+          ]
+        },
+        "<keys>": 1
+      }
+    },
+    {
+      "what": "the types of relations and attachments",
+      "tool": "DescribeEntityTypes",
+      "arguments": {
+        "types": [
+          "Attachment",
+          "<text 17>"
+        ]
+      },
+      "milliseconds": 1478,
+      "bytes": 2453,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1081,
+          "lines": 42,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entityTypes": {
+          "<list>": 2,
+          "items": [
+            {
+              "name": "<text 10>",
+              "definition": "<text 493>"
+            },
+            {
+              "name": "<text 17>",
+              "definition": "<text 386>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "the guide to filters",
+      "tool": "ReadSkillGuide",
+      "arguments": {
+        "skill": "entity-filtering"
+      },
+      "milliseconds": 2009,
+      "bytes": 10748,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 5132,
+          "lines": 33,
+          "json": false
+        }
+      ],
+      "shape": {
+        "skill": "<text 16>",
+        "instructions": "<text 5061>"
+      }
+    },
+    {
+      "what": "teams",
+      "tool": "ListTeams",
+      "arguments": {
+        "limit": 50
+      },
+      "milliseconds": 1520,
+      "bytes": 1033,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 388,
+          "lines": 22,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "teams": {
+          "<list>": 2,
+          "items": [
+            {
+              "id": "<uuid>",
+              "name": "<text 12>",
+              "key": "<text 3>",
+              "description": "<text 17>",
+              "timezone": "<text 19>",
+              "private": false,
+              "retired": false
+            },
+            {
+              "id": "<uuid>",
+              "name": "<text 11>",
+              "key": "<text 3>",
+              "icon": "<text 4>",
+              "timezone": "<text 11>",
+              "private": false,
+              "retired": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "projects",
+      "tool": "ListProjects",
+      "arguments": {
+        "view": {
+          "type": "All"
+        },
+        "orderBy": "updatedAt",
+        "limit": 50
+      },
+      "milliseconds": 1490,
+      "bytes": 4270,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1966,
+          "lines": 86,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0
+        },
+        "projects": {
+          "<list>": 4,
+          "items": [
+            {
+              "id": "<uuid>",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "name": "<text 24>",
+              "identifier": "<identifier>",
+              "description": "<text 85>",
+              "icon": "<text 6>",
+              "color": "<text 7>",
+              "status": {
+                "id": "<uuid>",
+                "name": "<text 11>"
+              },
+              "priority": "No priority",
+              "initiatives": {
+                "<list>": 0,
+                "items": []
+              },
+              "labels": {
+                "<list>": 0,
+                "items": []
+              },
+              "leadTeam": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "startedAt": "9999-99-99T99:99:99.999Z",
+              "trashed": false,
+              "progressRatio": 0,
+              "startDate": "9999-99-99",
+              "targetDate": "9999-99-99"
+            },
+            {
+              "id": "<uuid>",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "name": "<text 14>",
+              "identifier": "<identifier>",
+              "description": "<text 0>",
+              "color": "<text 7>",
+              "status": {
+                "id": "<uuid>",
+                "name": "<text 7>"
+              },
+              "priority": "No priority",
+              "initiatives": {
+                "<list>": 0,
+                "items": []
+              },
+              "labels": {
+                "<list>": 0,
+                "items": []
+              },
+              "leadTeam": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "trashed": false,
+              "progressRatio": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "issues of a project, with nothing selected",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 10
+      },
+      "milliseconds": 2095,
+      "bytes": 13021,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 6262,
+          "lines": 244,
+          "json": false
+        }
+      ],
+      "shape": {
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 10,
+          "items": [
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 61>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 60>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "issues with what hangs on them",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 25,
+        "select": {
+          "identifier": true,
+          "comments": true,
+          "subIssues": true,
+          "relations": true,
+          "labels": true
+        }
+      },
+      "milliseconds": 4738,
+      "bytes": 1260599,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 590231,
+          "lines": 6717,
+          "json": false
+        }
+      ],
+      "shape": {
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 25,
+          "items": [
+            {
+              "id": "<uuid>",
+              "identifier": "<identifier>",
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              },
+              "subIssues": {
+                "page": {
+                  "offset": 0,
+                  "count": 0,
+                  "totalCount": 0,
+                  "hasMore": false
+                },
+                "items": {
+                  "<list>": 0,
+                  "items": []
+                }
+              },
+              "comments": {
+                "<list>": 3,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "createdAt": "9999-99-99T99:99:99.999Z",
+                    "author": {
+                      "id": "<uuid>",
+                      "type": "User",
+                      "name": "<email>"
+                    },
+                    "body": "<text 323>",
+                    "isResolved": false,
+                    "isResolvingComment": false,
+                    "replies": {
+                      "<list>": 0,
+                      "items": []
+                    },
+                    "url": "linear.app/*/issue/<identifier>/*#*"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "createdAt": "9999-99-99T99:99:99.999Z",
+                    "author": {
+                      "id": "<uuid>",
+                      "type": "User",
+                      "name": "<email>"
+                    },
+                    "body": "<text 501>",
+                    "isResolved": false,
+                    "isResolvingComment": false,
+                    "replies": {
+                      "<list>": 0,
+                      "items": []
+                    },
+                    "url": "linear.app/*/issue/<identifier>/*#*"
+                  }
+                ]
+              },
+              "relations": {
+                "<list>": 5,
+                "items": [
+                  {
+                    "relationType": "related",
+                    "direction": "<text 8>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 26>",
+                      "identifier": "<identifier>"
+                    }
+                  },
+                  {
+                    "relationType": "related",
+                    "direction": "<text 8>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 94>",
+                      "identifier": "<identifier>"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "identifier": "<identifier>",
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              },
+              "subIssues": {
+                "page": {
+                  "offset": 0,
+                  "count": 0,
+                  "totalCount": 0,
+                  "hasMore": false
+                },
+                "items": {
+                  "<list>": 0,
+                  "items": []
+                }
+              },
+              "comments": {
+                "<list>": 1,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "createdAt": "9999-99-99T99:99:99.999Z",
+                    "author": {
+                      "id": "<uuid>",
+                      "type": "User",
+                      "name": "<email>"
+                    },
+                    "body": "<text 670>",
+                    "isResolved": false,
+                    "isResolvingComment": false,
+                    "replies": {
+                      "<list>": 0,
+                      "items": []
+                    },
+                    "url": "linear.app/*/issue/<identifier>/*#*"
+                  }
+                ]
+              },
+              "relations": {
+                "<list>": 3,
+                "items": [
+                  {
+                    "relationType": "related",
+                    "direction": "<text 8>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 34>",
+                      "identifier": "<identifier>"
+                    }
+                  },
+                  {
+                    "relationType": "related",
+                    "direction": "<text 7>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 47>",
+                      "identifier": "<identifier>"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue by its identifier",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<identifier>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "id": true,
+            "identifier": true
+          }
+        }
+      },
+      "milliseconds": 1493,
+      "bytes": 460,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 112,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "identifier": "<identifier>",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: relations with the other issue",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "relations": {
+              "select": {
+                "type": true,
+                "issue": {
+                  "select": {
+                    "identifier": true,
+                    "status": true,
+                    "statusType": true,
+                    "labels": true,
+                    "parentIssue": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "milliseconds": 1561,
+      "bytes": 310,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 108,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'Issue.relations' has no field 'type'. Available fields: relationType, direction, issue"
+      ]
+    },
+    {
+      "what": "one issue: relations with the other issue, by another name",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "relations": {
+              "select": {
+                "type": true,
+                "relatedIssue": {
+                  "select": {
+                    "identifier": true,
+                    "status": true,
+                    "statusType": true,
+                    "labels": true,
+                    "parentIssue": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "milliseconds": 1495,
+      "bytes": 410,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 206,
+          "lines": 3,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'Issue.relations' has no field 'type'. Available fields: relationType, direction, issue\n- 'Issue.relations' has no field 'relatedIssue'. Available fields: relationType, direction, issue"
+      ]
+    },
+    {
+      "what": "one issue: two parents up",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "parentIssue": {
+              "select": {
+                "identifier": true,
+                "parentIssue": {
+                  "select": {
+                    "identifier": true,
+                    "status": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "milliseconds": 2016,
+      "bytes": 802,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 281,
+          "lines": 12,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "parentIssue": {
+                "id": "<uuid>",
+                "identifier": "<identifier>",
+                "parentIssue": {
+                  "id": "<uuid>",
+                  "identifier": "<identifier>",
+                  "status": "<text 11>"
+                }
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: its children with fields of their own",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "subIssues": {
+              "select": {
+                "identifier": true,
+                "description": true,
+                "relations": true
+              }
+            }
+          }
+        }
+      },
+      "milliseconds": 2165,
+      "bytes": 88711,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 45648,
+          "lines": 835,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "subIssues": {
+                "page": {
+                  "offset": 0,
+                  "count": 0,
+                  "totalCount": 0,
+                  "hasMore": false
+                },
+                "items": {
+                  "<list>": 6,
+                  "items": [
+                    {
+                      "id": "<uuid>",
+                      "identifier": "<identifier>",
+                      "description": "<text 7453>",
+                      "relations": {
+                        "<list>": 2,
+                        "items": [
+                          {
+                            "relationType": "blocks",
+                            "direction": "<text 8>",
+                            "issue": {
+                              "id": "<uuid>",
+                              "title": "<text 64>",
+                              "identifier": "<identifier>"
+                            }
+                          },
+                          {
+                            "relationType": "blocks",
+                            "direction": "<text 8>",
+                            "issue": {
+                              "id": "<uuid>",
+                              "title": "<text 64>",
+                              "identifier": "<identifier>"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "<uuid>",
+                      "identifier": "<identifier>",
+                      "description": "<text 4534>",
+                      "relations": {
+                        "<list>": 4,
+                        "items": [
+                          {
+                            "relationType": "blocks",
+                            "direction": "<text 8>",
+                            "issue": {
+                              "id": "<uuid>",
+                              "title": "<text 63>",
+                              "identifier": "<identifier>"
+                            }
+                          },
+                          {
+                            "relationType": "blocks",
+                            "direction": "<text 8>",
+                            "issue": {
+                              "id": "<uuid>",
+                              "title": "<text 67>",
+                              "identifier": "<identifier>"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: a window of its subIssues",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "subIssues": {
+              "offset": 0,
+              "limit": 1
+            }
+          }
+        }
+      },
+      "milliseconds": 1582,
+      "bytes": 897,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 336,
+          "lines": 16,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "subIssues": {
+                "page": {
+                  "offset": 0,
+                  "count": 0,
+                  "totalCount": 0,
+                  "hasMore": true
+                },
+                "items": {
+                  "<list>": 1,
+                  "items": [
+                    {
+                      "id": "<uuid>",
+                      "title": "<text 61>",
+                      "identifier": "<identifier>"
+                    }
+                  ]
+                }
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: a window of its comments",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "comments": {
+              "offset": 0,
+              "limit": 1
+            }
+          }
+        }
+      },
+      "milliseconds": 1536,
+      "bytes": 2797,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1314,
+          "lines": 33,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "comments": {
+                "page": {
+                  "offset": 0,
+                  "count": 0,
+                  "totalCount": 0,
+                  "hasMore": false
+                },
+                "items": {
+                  "<list>": 1,
+                  "items": [
+                    {
+                      "id": "<uuid>",
+                      "createdAt": "9999-99-99T99:99:99.999Z",
+                      "author": {
+                        "id": "<uuid>",
+                        "type": "User",
+                        "name": "<email>"
+                      },
+                      "body": "<text 638>",
+                      "isResolved": false,
+                      "isResolvingComment": false,
+                      "replies": {
+                        "<list>": 0,
+                        "items": []
+                      },
+                      "url": "linear.app/*/issue/<identifier>/*#*"
+                    }
+                  ]
+                }
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: a window of its relations",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "relations": {
+              "offset": 0,
+              "limit": 1
+            }
+          }
+        }
+      },
+      "milliseconds": 1553,
+      "bytes": 1069,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 425,
+          "lines": 19,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "relations": {
+                "page": {
+                  "offset": 0,
+                  "count": 0,
+                  "totalCount": 0,
+                  "hasMore": true
+                },
+                "items": {
+                  "<list>": 1,
+                  "items": [
+                    {
+                      "relationType": "duplicate",
+                      "direction": "<text 7>",
+                      "issue": {
+                        "id": "<uuid>",
+                        "title": "<text 83>",
+                        "identifier": "<identifier>"
+                      }
+                    }
+                  ]
+                }
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: id",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "id": true
+          }
+        }
+      },
+      "milliseconds": 1498,
+      "bytes": 413,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 89,
+          "lines": 5,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: identifier",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "identifier": true
+          }
+        }
+      },
+      "milliseconds": 1681,
+      "bytes": 461,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 112,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "identifier": "<identifier>",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: title",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "title": true
+          }
+        }
+      },
+      "milliseconds": 1511,
+      "bytes": 567,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 165,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "title": "<text 66>",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: description",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "description": true
+          }
+        }
+      },
+      "milliseconds": 1821,
+      "bytes": 38889,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 19322,
+          "lines": 97,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "description": "<text 18942>",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: status",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "status": true
+          }
+        }
+      },
+      "milliseconds": 1622,
+      "bytes": 445,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 104,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "status": "<text 4>",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: statusType",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "statusType": true
+          }
+        }
+      },
+      "milliseconds": 1487,
+      "bytes": 463,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 113,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "statusType": "completed",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: state",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "state": true
+          }
+        }
+      },
+      "milliseconds": 1492,
+      "bytes": 445,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 104,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "status": "<text 4>",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: team",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "team": true
+          }
+        }
+      },
+      "milliseconds": 1523,
+      "bytes": 588,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 174,
+          "lines": 9,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: project",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "project": true
+          }
+        }
+      },
+      "milliseconds": 2023,
+      "bytes": 642,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 201,
+          "lines": 9,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: milestone",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "milestone": true
+          }
+        }
+      },
+      "milliseconds": 1950,
+      "bytes": 1105,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 902,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'Issue' has no field 'milestone'. Available fields: id, createdAt, updatedAt, <word>, title, identifier, gitBranchName, stateHistory, <word><word><word>, status, statusType, priority, estimate, dueDate, team, project, projectMilestone, projectInitiatives, creator, externalUserCreator, integration<word><word>, asksRequester, asksExternalUserRequester, assignee, subscribers, sharedWith, delegate, startedAt, completedAt, startedTriageAt, triagedAt, snoozedUntilAt, <word>At, addedToProjectAt, slaBreachesAt, slaStatus, slaStartedAt, slaMediumRiskAt, slaHighRiskAt, slaType, archivedAt, trashed, cycle, cycleId, labels, lastAppliedTemplate, hasRecurringTemplate, parentIssue, subIssues, comments, reactions, customerRequests, customerImportantCount, documents, triageAutopilot, relations, suggestionsGeneratedAt, triage<word><word>, pullRequests, releases, attachments, syncedWith"
+      ]
+    },
+    {
+      "what": "one issue: labels",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "labels": true
+          }
+        }
+      },
+      "milliseconds": 2072,
+      "bytes": 703,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 235,
+          "lines": 12,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 9>"
+                  }
+                ]
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: parentIssue",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "parentIssue": true
+          }
+        }
+      },
+      "milliseconds": 2165,
+      "bytes": 670,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 215,
+          "lines": 9,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "parentIssue": {
+                "id": "<uuid>",
+                "title": "<text 33>",
+                "identifier": "<identifier>"
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: subIssues",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "subIssues": true
+          }
+        }
+      },
+      "milliseconds": 1646,
+      "bytes": 2403,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1104,
+          "lines": 36,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "subIssues": {
+                "page": {
+                  "offset": 0,
+                  "count": 0,
+                  "totalCount": 0,
+                  "hasMore": false
+                },
+                "items": {
+                  "<list>": 6,
+                  "items": [
+                    {
+                      "id": "<uuid>",
+                      "title": "<text 61>",
+                      "identifier": "<identifier>"
+                    },
+                    {
+                      "id": "<uuid>",
+                      "title": "<text 64>",
+                      "identifier": "<identifier>"
+                    }
+                  ]
+                }
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: relations",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "relations": true
+          }
+        }
+      },
+      "milliseconds": 3056,
+      "bytes": 2718,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1253,
+          "lines": 41,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "relations": {
+                "<list>": 5,
+                "items": [
+                  {
+                    "relationType": "duplicate",
+                    "direction": "<text 7>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 83>",
+                      "identifier": "<identifier>"
+                    }
+                  },
+                  {
+                    "relationType": "duplicate",
+                    "direction": "<text 7>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 88>",
+                      "identifier": "<identifier>"
+                    }
+                  }
+                ]
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: comments",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "comments": true
+          }
+        }
+      },
+      "milliseconds": 1564,
+      "bytes": 2616,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1210,
+          "lines": 27,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "comments": {
+                "<list>": 1,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "createdAt": "9999-99-99T99:99:99.999Z",
+                    "author": {
+                      "id": "<uuid>",
+                      "type": "User",
+                      "name": "<email>"
+                    },
+                    "body": "<text 638>",
+                    "isResolved": false,
+                    "isResolvingComment": false,
+                    "replies": {
+                      "<list>": 0,
+                      "items": []
+                    },
+                    "url": "linear.app/*/issue/<identifier>/*#*"
+                  }
+                ]
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: attachments",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "attachments": true
+          }
+        }
+      },
+      "milliseconds": 2125,
+      "bytes": 449,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 107,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "attachments": {
+                "<list>": 0,
+                "items": []
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: url",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "url": true
+          }
+        }
+      },
+      "milliseconds": 1723,
+      "bytes": 663,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 213,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "url": "linear.app/*/issue/<identifier>/*",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: priority",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "priority": true
+          }
+        }
+      },
+      "milliseconds": 1528,
+      "bytes": 463,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 113,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "priority": "No priority",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: assignee",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "assignee": true
+          }
+        }
+      },
+      "milliseconds": 1925,
+      "bytes": 447,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 106,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "assignee": null,
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: updatedAt",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "updatedAt": true
+          }
+        }
+      },
+      "milliseconds": 2091,
+      "bytes": 491,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 127,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: createdAt",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "createdAt": true
+          }
+        }
+      },
+      "milliseconds": 1483,
+      "bytes": 491,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 127,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: archivedAt",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "archivedAt": true
+          }
+        }
+      },
+      "milliseconds": 1846,
+      "bytes": 451,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 108,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "archivedAt": null,
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one issue: sortOrder",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "sortOrder": true
+          }
+        }
+      },
+      "milliseconds": 2028,
+      "bytes": 1105,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 902,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'Issue' has no field 'sortOrder'. Available fields: id, createdAt, updatedAt, <word>, title, identifier, gitBranchName, stateHistory, <word><word><word>, status, statusType, priority, estimate, dueDate, team, project, projectMilestone, projectInitiatives, creator, externalUserCreator, integration<word><word>, asksRequester, asksExternalUserRequester, assignee, subscribers, sharedWith, delegate, startedAt, completedAt, startedTriageAt, triagedAt, snoozedUntilAt, <word>At, addedToProjectAt, slaBreachesAt, slaStatus, slaStartedAt, slaMediumRiskAt, slaHighRiskAt, slaType, archivedAt, trashed, cycle, cycleId, labels, lastAppliedTemplate, hasRecurringTemplate, parentIssue, subIssues, comments, reactions, customerRequests, customerImportantCount, documents, triageAutopilot, relations, suggestionsGeneratedAt, triage<word><word>, pullRequests, releases, attachments, syncedWith"
+      ]
+    },
+    {
+      "what": "one issue: description, once more",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Issue": {
+            "description": true
+          }
+        }
+      },
+      "milliseconds": 2422,
+      "bytes": 38889,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 19322,
+          "lines": 97,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "description": "<text 18942>",
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "issues with fields selected",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 5,
+        "select": {
+          "identifier": true,
+          "description": true,
+          "labels": true,
+          "parentIssue": true,
+          "relations": true,
+          "updatedAt": true,
+          "url": true
+        }
+      },
+      "milliseconds": 2042,
+      "bytes": 72419,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 36121,
+          "lines": 424,
+          "json": false
+        }
+      ],
+      "shape": {
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 5,
+          "items": [
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "url": "linear.app/*/issue/<identifier>/*",
+              "identifier": "<identifier>",
+              "description": "<text 2664>",
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              },
+              "parentIssue": {
+                "id": "<uuid>",
+                "title": "<text 76>",
+                "identifier": "<identifier>"
+              },
+              "relations": {
+                "<list>": 5,
+                "items": [
+                  {
+                    "relationType": "related",
+                    "direction": "<text 8>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 26>",
+                      "identifier": "<identifier>"
+                    }
+                  },
+                  {
+                    "relationType": "related",
+                    "direction": "<text 8>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 94>",
+                      "identifier": "<identifier>"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "url": "linear.app/*/issue/<identifier>/*",
+              "identifier": "<identifier>",
+              "description": "<text 2163>",
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              },
+              "parentIssue": {
+                "id": "<uuid>",
+                "title": "<text 76>",
+                "identifier": "<identifier>"
+              },
+              "relations": {
+                "<list>": 3,
+                "items": [
+                  {
+                    "relationType": "related",
+                    "direction": "<text 8>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 34>",
+                      "identifier": "<identifier>"
+                    }
+                  },
+                  {
+                    "relationType": "related",
+                    "direction": "<text 7>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 47>",
+                      "identifier": "<identifier>"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "issues with fields selected, the next page",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 5,
+        "select": {
+          "identifier": true,
+          "description": true,
+          "labels": true,
+          "parentIssue": true,
+          "relations": true,
+          "updatedAt": true,
+          "url": true
+        },
+        "skip": 5
+      },
+      "milliseconds": 2097,
+      "bytes": 81507,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 40845,
+          "lines": 683,
+          "json": false
+        }
+      ],
+      "shape": {
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 5,
+          "items": [
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "url": "linear.app/*/issue/<identifier>/*",
+              "identifier": "<identifier>",
+              "description": "<text 8327>",
+              "labels": {
+                "<list>": 1,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 4>"
+                  }
+                ]
+              },
+              "parentIssue": {
+                "id": "<uuid>",
+                "title": "<text 72>",
+                "identifier": "<identifier>"
+              },
+              "relations": {
+                "<list>": 1,
+                "items": [
+                  {
+                    "relationType": "blockedBy",
+                    "direction": "<text 7>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 54>",
+                      "identifier": "<identifier>"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "url": "linear.app/*/issue/<identifier>/*",
+              "identifier": "<identifier>",
+              "description": "<text 5348>",
+              "labels": {
+                "<list>": 1,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 4>"
+                  }
+                ]
+              },
+              "parentIssue": {
+                "id": "<uuid>",
+                "title": "<text 72>",
+                "identifier": "<identifier>"
+              },
+              "relations": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "relationType": "blocks",
+                    "direction": "<text 8>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 65>",
+                      "identifier": "<identifier>"
+                    }
+                  },
+                  {
+                    "relationType": "blockedBy",
+                    "direction": "<text 7>",
+                    "issue": {
+                      "id": "<uuid>",
+                      "title": "<text 62>",
+                      "identifier": "<identifier>"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "issues with the archived ones, by their last change",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 5,
+        "select": {
+          "identifier": true,
+          "updatedAt": true,
+          "archivedAt": true
+        },
+        "archiveMode": "all",
+        "orderBy": "updatedAt"
+      },
+      "milliseconds": 1610,
+      "bytes": 1620,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 677,
+          "lines": 30,
+          "json": false
+        }
+      ],
+      "shape": {
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 5,
+          "items": [
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "identifier": "<identifier>",
+              "archivedAt": null
+            },
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "identifier": "<identifier>",
+              "archivedAt": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "ten issues at once",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          },
+          {
+            "type": "Issue",
+            "id": "<uuid>"
+          }
+        ]
+      },
+      "milliseconds": 1595,
+      "bytes": 13653,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 6561,
+          "lines": 260,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 10,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 61>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              },
+              "entityName": "Issue"
+            },
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 60>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              },
+              "entityName": "Issue"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "an issue that does not exist",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "ZZZ-999999"
+          }
+        ]
+      },
+      "milliseconds": 1550,
+      "bytes": 251,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 12,
+          "lines": 1,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "what": "an id that does not exist",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Issue",
+            "id": "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a"
+          }
+        ]
+      },
+      "milliseconds": 1529,
+      "bytes": 251,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 12,
+          "lines": 1,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "what": "a field that does not exist",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "All"
+        },
+        "limit": 1,
+        "select": {
+          "noSuchField": true
+        }
+      },
+      "milliseconds": 1594,
+      "bytes": 1107,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 904,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'Issue' has no field 'noSuchField'. Available fields: id, createdAt, updatedAt, <word>, title, identifier, gitBranchName, stateHistory, <word><word><word>, status, statusType, priority, estimate, dueDate, team, project, projectMilestone, projectInitiatives, creator, externalUserCreator, integration<word><word>, asksRequester, asksExternalUserRequester, assignee, subscribers, sharedWith, delegate, startedAt, completedAt, startedTriageAt, triagedAt, snoozedUntilAt, <word>At, addedToProjectAt, slaBreachesAt, slaStatus, slaStartedAt, slaMediumRiskAt, slaHighRiskAt, slaType, archivedAt, trashed, cycle, cycleId, labels, lastAppliedTemplate, hasRecurringTemplate, parentIssue, subIssues, comments, reactions, customerRequests, customerImportantCount, documents, triageAutopilot, relations, suggestionsGeneratedAt, triage<word><word>, pullRequests, releases, attachments, syncedWith"
+      ]
+    },
+    {
+      "what": "a tool that does not exist",
+      "tool": "NoSuchTool",
+      "arguments": {},
+      "milliseconds": 1601,
+      "bytes": 87,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "refused",
+        "code": -32602
+      },
+      "answered": "none",
+      "content": [],
+      "refusal": [
+        "Tool NoSuchTool not found"
+      ]
+    },
+    {
+      "what": "issues by the type of status",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "statusType": {
+            "$is": "started"
+          }
+        }
+      },
+      "milliseconds": 1559,
+      "bytes": 2908,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1298,
+          "lines": 52,
+          "json": false
+        }
+      ],
+      "shape": {
+        "<key 1>": "<text 47>",
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 2,
+          "items": [
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 64>",
+              "identifier": "<identifier>",
+              "status": "<text 11>",
+              "priority": "No priority",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 1,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 36>",
+              "identifier": "<identifier>",
+              "status": "<text 11>",
+              "priority": "Urgent",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 1,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 7>"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "<keys>": 1
+      }
+    },
+    {
+      "what": "issues not completed or canceled, $not",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "statusType": {
+            "$not": {
+              "$any": [
+                "completed",
+                "canceled"
+              ]
+            }
+          }
+        }
+      },
+      "milliseconds": 2011,
+      "bytes": 627,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 394,
+          "lines": 4,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "$.statusType: <word> <word>: <word><word> one of \"triage\"|\"<word>\"|\"unstarted\"|\"started\"|\"completed\"|\"<word>\"|\"<word>\". <word><word> <word>:\ntype <word><T> = T | [T, ...T[]];\ntype <word><T> = { $is?: T; $not?: T };\ntype <word> = <word><<word><\"triage\" | \"<word>\" | \"unstarted\" | \"started\" | \"completed\" | \"<word>\" | \"<word>\">>;"
+      ]
+    },
+    {
+      "what": "issues by the name of a status",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "status": {
+            "$is": "<text 4>"
+          }
+        }
+      },
+      "milliseconds": 2100,
+      "bytes": 3156,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1424,
+          "lines": 58,
+          "json": false
+        }
+      ],
+      "shape": {
+        "<key 1>": "<text 44>",
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 2,
+          "items": [
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 61>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 60>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "<keys>": 1
+      }
+    },
+    {
+      "what": "issues by the name of a label",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "labels": {
+            "$any": [
+              "<text 5>"
+            ]
+          }
+        }
+      },
+      "milliseconds": 1582,
+      "bytes": 3286,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1477,
+          "lines": 58,
+          "json": false
+        }
+      ],
+      "shape": {
+        "<key 1>": "<text 97>",
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 2,
+          "items": [
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 61>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 60>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "<keys>": 1
+      }
+    },
+    {
+      "what": "issues by a word in the description, $contains",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "description": {
+            "$contains": "<text 8>"
+          }
+        }
+      },
+      "milliseconds": 4589,
+      "bytes": 3182,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1439,
+          "lines": 58,
+          "json": false
+        }
+      ],
+      "shape": {
+        "<key 1>": "<text 59>",
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "issues": {
+          "<list>": 2,
+          "items": [
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 61>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 60>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "<keys>": 1
+      }
+    },
+    {
+      "what": "issues by a word in the description, $includes",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "description": {
+            "$includes": "<text 8>"
+          }
+        }
+      },
+      "milliseconds": 1501,
+      "bytes": 453,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 249,
+          "lines": 3,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "$.<word><word><word>: <word> <word> $includes for <word>. <word><word> <word>:\ntype <word><T> = { $contains?: T; $<word>?: T };\ntype <word> = <word><<word>>;"
+      ]
+    },
+    {
+      "what": "issues by parent issue",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "parentIssue": {
+            "$is": "<uuid>"
+          }
+        }
+      },
+      "milliseconds": 1500,
+      "bytes": 395,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 191,
+          "lines": 3,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "$.parentIssue: <word> input: <word><word> <word>. <word><word> <word>:\ntype <word><T> = { $is?: T; $not?: T };\ntype <word> = <word><<word>>;"
+      ]
+    },
+    {
+      "what": "issues by the id of the parent issue",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "parentIssue": {
+            "id": {
+              "$is": "<uuid>"
+            }
+          }
+        }
+      },
+      "milliseconds": 1498,
+      "bytes": 395,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 191,
+          "lines": 3,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "$.parentIssue: <word> input: <word><word> <word>. <word><word> <word>:\ntype <word><T> = { $is?: T; $not?: T };\ntype <word> = <word><<word>>;"
+      ]
+    },
+    {
+      "what": "issues by last change, a span",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "updatedAt": {
+            "$after": "-P30D"
+          }
+        }
+      },
+      "milliseconds": 1533,
+      "bytes": 474,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 110,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "<key 1>": "<text 39>",
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "issues": {
+          "<list>": 0,
+          "items": []
+        },
+        "<keys>": 1
+      }
+    },
+    {
+      "what": "issues by last change, a day",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "updatedAt": {
+            "$after": "2026-12-01"
+          }
+        }
+      },
+      "milliseconds": 1525,
+      "bytes": 484,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 115,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "<key 1>": "<text 44>",
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "issues": {
+          "<list>": 0,
+          "items": []
+        },
+        "<keys>": 1
+      }
+    },
+    {
+      "what": "issues by last change, a moment",
+      "tool": "ListIssues",
+      "arguments": {
+        "view": {
+          "type": "Project",
+          "projectId": "<uuid>"
+        },
+        "limit": 2,
+        "filter": {
+          "updatedAt": {
+            "$after": "2026-12-01T12:30:00Z"
+          }
+        }
+      },
+      "milliseconds": 2241,
+      "bytes": 646,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 419,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "$.updatedAt: <word> string: must match pattern /^[+-]?P(?=\\d|T\\d)(?:\\d+<word>)?(?:\\d+M)?(?:\\d+<word>)?(?:\\d+<word>)?(?:T(?=\\d)(?:\\d+<word>)?(?:\\d+M)?(?:\\d+(?:\\.\\d+)?S)?)?$/. <word><word> <word>:\ntype <word> = { [<word> in \"$before\" | \"$after\"]?: <word> | <word><<word>, \"<word>\"> | [<word>, <word>] } & { $on?: <word>; $within?: [<word>, <word>] } & { [<word> in \"$is\" | \"$not\"]?: \"<word>\" };"
+      ]
+    },
+    {
+      "what": "one project",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Project",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Project": {
+            "content": true,
+            "milestones": true,
+            "teams": true,
+            "url": true,
+            "slugId": true,
+            "description": true,
+            "status": true,
+            "lead": true,
+            "targetDate": true
+          }
+        }
+      },
+      "milliseconds": 1519,
+      "bytes": 725,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 522,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'Project' has no field 'slugId'. Available fields: id, createdAt, updatedAt, <word>, name, identifier, <word><word><word>, icon, color, content, status, priority, statusType, health, initiatives, labels, lead, leadTeam, creator, lastAppliedTemplate, members, teams, completedAt, startedAt, <word>At, archivedAt, trashed, progressRatio, startDate, <word>Date, milestones, updates, latestUpdate, comments, customerRequests, documents, memories, relations, links, attachments, slackChannel, microsoftTeamsChannel"
+      ]
+    },
+    {
+      "what": "one project, those that are described",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Project",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Project": {
+            "content": true,
+            "milestones": true,
+            "teams": true,
+            "url": true,
+            "description": true,
+            "status": true,
+            "lead": true,
+            "targetDate": true
+          }
+        }
+      },
+      "milliseconds": 1519,
+      "bytes": 2601,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1182,
+          "lines": 28,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Project",
+              "url": "linear.app/*/project/*",
+              "description": "<text 85>",
+              "content": "<text 559>",
+              "status": {
+                "id": "<uuid>",
+                "name": "<text 11>"
+              },
+              "lead": null,
+              "teams": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 12>",
+                    "key": "<text 3>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 11>",
+                    "key": "<text 3>"
+                  }
+                ]
+              },
+              "targetDate": "9999-99-99",
+              "milestones": {
+                "<list>": 0,
+                "items": []
+              },
+              "entityName": "Project"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one project by its address",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Project",
+            "id": "linear.app/*/project/*"
+          }
+        ],
+        "selectByType": {
+          "Project": {
+            "url": true
+          }
+        }
+      },
+      "milliseconds": 1578,
+      "bytes": 603,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 183,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Project",
+              "url": "linear.app/*/project/*",
+              "entityName": "Project"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one project by its slug",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Project",
+            "id": "<text 37>"
+          }
+        ],
+        "selectByType": {
+          "Project": {
+            "url": true
+          }
+        }
+      },
+      "milliseconds": 1524,
+      "bytes": 603,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 183,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Project",
+              "url": "linear.app/*/project/*",
+              "entityName": "Project"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "projects by name",
+      "tool": "ListProjects",
+      "arguments": {
+        "view": {
+          "type": "All"
+        },
+        "limit": 2,
+        "filter": {
+          "name": {
+            "$is": "<text 24>"
+          }
+        }
+      },
+      "milliseconds": 1504,
+      "bytes": 363,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 153,
+          "lines": 1,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Unsupported filter field $.name. To find a project by name, use SearchEntities with entityType \"Project\", <word> filter by {\"id\":{\"$is\":\"<project UUID>\"}}."
+      ]
+    },
+    {
+      "what": "projects by name, searched",
+      "tool": "SearchEntities",
+      "arguments": {
+        "queries": [
+          "<text 24>"
+        ],
+        "entityType": "Project"
+      },
+      "milliseconds": 2483,
+      "bytes": 2515,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1113,
+          "lines": 46,
+          "json": false
+        }
+      ],
+      "shape": {
+        "results": {
+          "<list>": 2,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Project",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "name": "<text 24>",
+              "identifier": "<identifier>",
+              "description": "<text 85>",
+              "icon": "<text 6>",
+              "color": "<text 7>",
+              "status": {
+                "id": "<uuid>",
+                "name": "<text 11>"
+              },
+              "priority": "No priority",
+              "initiatives": {
+                "<list>": 0,
+                "items": []
+              },
+              "labels": {
+                "<list>": 0,
+                "items": []
+              },
+              "leadTeam": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "startedAt": "9999-99-99T99:99:99.999Z",
+              "trashed": false,
+              "progressRatio": 0,
+              "startDate": "9999-99-99",
+              "targetDate": "9999-99-99"
+            },
+            {
+              "id": "<uuid>",
+              "type": "Project",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "name": "<text 7>",
+              "identifier": "<identifier>",
+              "description": "<text 0>",
+              "icon": "<text 9>",
+              "color": "<text 7>",
+              "status": {
+                "id": "<uuid>",
+                "name": "<text 7>"
+              },
+              "priority": "No priority",
+              "initiatives": {
+                "<list>": 0,
+                "items": []
+              },
+              "labels": {
+                "<list>": 0,
+                "items": []
+              },
+              "leadTeam": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "trashed": false,
+              "progressRatio": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "projects by slug",
+      "tool": "ListProjects",
+      "arguments": {
+        "view": {
+          "type": "All"
+        },
+        "limit": 2,
+        "filter": {
+          "slugId": {
+            "$is": "<text 37>"
+          }
+        }
+      },
+      "milliseconds": 2063,
+      "bytes": 390,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 188,
+          "lines": 1,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Unsupported filter field $.slugId. <word> fields: id, createdAt, updatedAt, status, priority, statusType, initiatives, labels, lead, members, teams, completedAt, startDate, <word>Date."
+      ]
+    },
+    {
+      "what": "projects by slug, searched",
+      "tool": "SearchEntities",
+      "arguments": {
+        "queries": [
+          "<text 37>"
+        ],
+        "entityType": "Project"
+      },
+      "milliseconds": 1705,
+      "bytes": 2515,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 1113,
+          "lines": 46,
+          "json": false
+        }
+      ],
+      "shape": {
+        "results": {
+          "<list>": 2,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Project",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "name": "<text 24>",
+              "identifier": "<identifier>",
+              "description": "<text 85>",
+              "icon": "<text 6>",
+              "color": "<text 7>",
+              "status": {
+                "id": "<uuid>",
+                "name": "<text 11>"
+              },
+              "priority": "No priority",
+              "initiatives": {
+                "<list>": 0,
+                "items": []
+              },
+              "labels": {
+                "<list>": 0,
+                "items": []
+              },
+              "leadTeam": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "startedAt": "9999-99-99T99:99:99.999Z",
+              "trashed": false,
+              "progressRatio": 0,
+              "startDate": "9999-99-99",
+              "targetDate": "9999-99-99"
+            },
+            {
+              "id": "<uuid>",
+              "type": "Project",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "name": "<text 7>",
+              "identifier": "<identifier>",
+              "description": "<text 0>",
+              "icon": "<text 9>",
+              "color": "<text 7>",
+              "status": {
+                "id": "<uuid>",
+                "name": "<text 7>"
+              },
+              "priority": "No priority",
+              "initiatives": {
+                "<list>": 0,
+                "items": []
+              },
+              "labels": {
+                "<list>": 0,
+                "items": []
+              },
+              "leadTeam": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "trashed": false,
+              "progressRatio": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "documents of a project, with their text",
+      "tool": "ListDocuments",
+      "arguments": {
+        "parent": {
+          "type": "Project",
+          "id": "<uuid>"
+        },
+        "limit": 5,
+        "select": {
+          "content": true
+        }
+      },
+      "milliseconds": 3733,
+      "bytes": 200858,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 99067,
+          "lines": 818,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": true
+        },
+        "documents": {
+          "<list>": 5,
+          "items": [
+            {
+              "id": "<uuid>",
+              "body": "<text 20623>"
+            },
+            {
+              "id": "<uuid>",
+              "body": "<text 16154>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one document",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Document",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Document": {
+            "content": true,
+            "url": true,
+            "slugId": true
+          }
+        }
+      },
+      "milliseconds": 2929,
+      "bytes": 500,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 297,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'Document' has no field 'slugId'. Available fields: id, createdAt, updatedAt, <word>, title, icon, color, updatedBy, parent, workspaceLevel, body, revisionBody, headings, parentDocument, subDocuments, creator, sharedBy, editors, commenters, viewers, comments, archivedAt, trashed"
+      ]
+    },
+    {
+      "what": "one document, those that are described",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Document",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Document": {
+            "content": true,
+            "url": true
+          }
+        }
+      },
+      "milliseconds": 1666,
+      "bytes": 47269,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 23501,
+          "lines": 223,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Document",
+              "url": "linear.app/*/document/*",
+              "body": "<text 20623>",
+              "headings": {
+                "<list>": 14,
+                "items": [
+                  "linear.app/*/document/*#*",
+                  "linear.app/*/document/*#*"
+                ]
+              },
+              "entityName": "Document"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one document by its address",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Document",
+            "id": "linear.app/*/document/*"
+          }
+        ],
+        "selectByType": {
+          "Document": {
+            "url": true
+          }
+        }
+      },
+      "milliseconds": 3418,
+      "bytes": 651,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 207,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Document",
+              "url": "linear.app/*/document/*",
+              "entityName": "Document"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one document by its slug",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Document",
+            "id": "<text 58>"
+          }
+        ],
+        "selectByType": {
+          "Document": {
+            "url": true
+          }
+        }
+      },
+      "milliseconds": 2468,
+      "bytes": 651,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 207,
+          "lines": 6,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Document",
+              "url": "linear.app/*/document/*",
+              "entityName": "Document"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "labels of a team, with groups",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "view": {
+          "type": "Team",
+          "team": {
+            "id": "<uuid>"
+          }
+        },
+        "includeGroups": true,
+        "limit": 50
+      },
+      "milliseconds": 1561,
+      "bytes": 2109,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 912,
+          "lines": 41,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "labels": {
+          "<list>": 5,
+          "items": [
+            {
+              "id": "<uuid>",
+              "name": "<text 3>",
+              "lastAppliedAt": "9999-99-99T99:99:99.999Z",
+              "color": "<text 7>",
+              "isGroup": false
+            },
+            {
+              "id": "<uuid>",
+              "name": "<text 7>",
+              "lastAppliedAt": "9999-99-99T99:99:99.999Z",
+              "color": "<text 7>",
+              "isGroup": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "labels of the workspace",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "includeGroups": true,
+        "limit": 50
+      },
+      "milliseconds": 1493,
+      "bytes": 1624,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 676,
+          "lines": 31,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "labels": {
+          "<list>": 4,
+          "items": [
+            {
+              "id": "<uuid>",
+              "name": "<text 3>",
+              "lastAppliedAt": "9999-99-99T99:99:99.999Z",
+              "color": "<text 7>",
+              "isGroup": false
+            },
+            {
+              "id": "<uuid>",
+              "name": "<text 7>",
+              "lastAppliedAt": "9999-99-99T99:99:99.999Z",
+              "color": "<text 7>",
+              "isGroup": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "labels with their parent and kind of group",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "includeGroups": true,
+        "limit": 50,
+        "select": {
+          "name": true,
+          "parent": true,
+          "isGroup": true,
+          "groupType": true,
+          "type": true,
+          "group": true
+        }
+      },
+      "milliseconds": 1432,
+      "bytes": 636,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 432,
+          "lines": 3,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'IssueLabel' has no field 'parent'. Available fields: id, createdAt, updatedAt, <word>, name, <word><word><word>, lastAppliedAt, retiredAt, archivedAt, color, team, inheritedFrom, isGroup, groupType, group, children\n- 'IssueLabel' has no field 'type'. Available fields: id, createdAt, updatedAt, <word>, name, <word><word><word>, lastAppliedAt, retiredAt, archivedAt, color, team, inheritedFrom, isGroup, groupType, group, children"
+      ]
+    },
+    {
+      "what": "labels with their parent and kind of group: name alone",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "includeGroups": true,
+        "limit": 50,
+        "select": {
+          "name": true
+        }
+      },
+      "milliseconds": 1513,
+      "bytes": 886,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 316,
+          "lines": 18,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "labels": {
+          "<list>": 4,
+          "items": [
+            {
+              "id": "<uuid>",
+              "name": "<text 3>"
+            },
+            {
+              "id": "<uuid>",
+              "name": "<text 7>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "labels with their parent and kind of group: parent alone",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "includeGroups": true,
+        "limit": 50,
+        "select": {
+          "parent": true
+        }
+      },
+      "milliseconds": 1585,
+      "bytes": 429,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 226,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'IssueLabel' has no field 'parent'. Available fields: id, createdAt, updatedAt, <word>, name, <word><word><word>, lastAppliedAt, retiredAt, archivedAt, color, team, inheritedFrom, isGroup, groupType, group, children"
+      ]
+    },
+    {
+      "what": "labels with their parent and kind of group: isGroup alone",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "includeGroups": true,
+        "limit": 50,
+        "select": {
+          "isGroup": true
+        }
+      },
+      "milliseconds": 2573,
+      "bytes": 878,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 316,
+          "lines": 18,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "labels": {
+          "<list>": 4,
+          "items": [
+            {
+              "id": "<uuid>",
+              "isGroup": false
+            },
+            {
+              "id": "<uuid>",
+              "isGroup": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "labels with their parent and kind of group: groupType alone",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "includeGroups": true,
+        "limit": 50,
+        "select": {
+          "groupType": true
+        }
+      },
+      "milliseconds": 1491,
+      "bytes": 886,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 320,
+          "lines": 18,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "labels": {
+          "<list>": 4,
+          "items": [
+            {
+              "id": "<uuid>",
+              "groupType": null
+            },
+            {
+              "id": "<uuid>",
+              "groupType": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "labels with their parent and kind of group: type alone",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "includeGroups": true,
+        "limit": 50,
+        "select": {
+          "type": true
+        }
+      },
+      "milliseconds": 1605,
+      "bytes": 427,
+      "status": 200,
+      "limits": {},
+      "failed": {
+        "reason": "the tool failed",
+        "code": null
+      },
+      "answered": "text",
+      "content": [
+        {
+          "type": "text",
+          "length": 224,
+          "lines": 2,
+          "json": false
+        }
+      ],
+      "refusal": [
+        "Invalid selection:\n- 'IssueLabel' has no field 'type'. Available fields: id, createdAt, updatedAt, <word>, name, <word><word><word>, lastAppliedAt, retiredAt, archivedAt, color, team, inheritedFrom, isGroup, groupType, group, children"
+      ]
+    },
+    {
+      "what": "labels with their parent and kind of group: group alone",
+      "tool": "ListIssueLabels",
+      "arguments": {
+        "includeGroups": true,
+        "limit": 50,
+        "select": {
+          "group": true
+        }
+      },
+      "milliseconds": 1720,
+      "bytes": 854,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 304,
+          "lines": 18,
+          "json": false
+        }
+      ],
+      "shape": {
+        "totalCount": 0,
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false
+        },
+        "labels": {
+          "<list>": 4,
+          "items": [
+            {
+              "id": "<uuid>",
+              "group": null
+            },
+            {
+              "id": "<uuid>",
+              "group": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "one team with its states",
+      "tool": "RetrieveEntities",
+      "arguments": {
+        "entities": [
+          {
+            "type": "Team",
+            "id": "<uuid>"
+          }
+        ],
+        "selectByType": {
+          "Team": {
+            "issueStates": true
+          }
+        }
+      },
+      "milliseconds": 1508,
+      "bytes": 2033,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 912,
+          "lines": 42,
+          "json": false
+        }
+      ],
+      "shape": {
+        "entities": {
+          "<list>": 1,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Team",
+              "issueStates": {
+                "<list>": 7,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 7>",
+                    "stateType": "backlog",
+                    "position": 0
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 4>",
+                    "stateType": "unstarted",
+                    "position": 0
+                  }
+                ]
+              },
+              "entityName": "Team"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "comments of an issue",
+      "tool": "QueryIssueActivity",
+      "arguments": {
+        "issues": [
+          {
+            "id": "<uuid>"
+          }
+        ],
+        "include": [
+          "comments"
+        ],
+        "limit": 10
+      },
+      "milliseconds": 1532,
+      "bytes": 1211,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 480,
+          "lines": 19,
+          "json": false
+        }
+      ],
+      "shape": {
+        "issue": {
+          "identifier": "<identifier>"
+        },
+        "<key 1>": {
+          "<key 1>": 0,
+          "skip": 0,
+          "limit": 0,
+          "hasMore": false,
+          "<keys>": 1
+        },
+        "<key 2>": {
+          "<list>": 1,
+          "items": [
+            {
+              "<key 1>": "9999-99-99T99:99:99.999Z",
+              "type": "comment",
+              "<key 2>": "<text 85>",
+              "description": "<text 203>",
+              "<keys>": 2
+            }
+          ]
+        },
+        "<keys>": 2
+      }
+    },
+    {
+      "what": "all activity of an issue",
+      "tool": "QueryIssueActivity",
+      "arguments": {
+        "issues": [
+          {
+            "id": "<uuid>"
+          }
+        ],
+        "limit": 10
+      },
+      "milliseconds": 1537,
+      "bytes": 5014,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 2281,
+          "lines": 58,
+          "json": false
+        }
+      ],
+      "shape": {
+        "issue": {
+          "identifier": "<identifier>"
+        },
+        "<key 1>": {
+          "<key 1>": 0,
+          "skip": 0,
+          "limit": 0,
+          "hasMore": true,
+          "<keys>": 1
+        },
+        "<key 2>": {
+          "<list>": 10,
+          "items": [
+            {
+              "<key 1>": "9999-99-99T99:99:99.999Z",
+              "type": "<text 13>",
+              "<key 2>": "<text 85>",
+              "description": "<text 41>",
+              "<keys>": 2
+            },
+            {
+              "<key 1>": "9999-99-99T99:99:99.999Z",
+              "type": "<text 18>",
+              "<key 2>": "<text 85>",
+              "description": "<text 19>",
+              "<keys>": 2
+            }
+          ]
+        },
+        "<keys>": 2
+      }
+    },
+    {
+      "what": "a search: Document",
+      "tool": "SearchEntities",
+      "arguments": {
+        "queries": [
+          "plan"
+        ],
+        "entityType": "Document"
+      },
+      "milliseconds": 2505,
+      "bytes": 8601,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 4085,
+          "lines": 152,
+          "json": false
+        }
+      ],
+      "shape": {
+        "results": {
+          "<list>": 10,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Document",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 21>",
+              "parent": {
+                "id": "<uuid>",
+                "type": "Project",
+                "name": "<text 14>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false
+            },
+            {
+              "id": "<uuid>",
+              "type": "Document",
+              "createdAt": "9999-99-99T99:99:99.999Z",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 46>",
+              "parent": {
+                "id": "<uuid>",
+                "type": "Project",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "a search: Issue",
+      "tool": "SearchEntities",
+      "arguments": {
+        "queries": [
+          "<text 27>"
+        ],
+        "entityType": "Issue"
+      },
+      "milliseconds": 3199,
+      "bytes": 12753,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 6121,
+          "lines": 247,
+          "json": false
+        }
+      ],
+      "shape": {
+        "results": {
+          "<list>": 10,
+          "items": [
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 61>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "High",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 2,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 5>"
+                  },
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 6>"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "<uuid>",
+              "type": "Issue",
+              "updatedAt": "9999-99-99T99:99:99.999Z",
+              "title": "<text 60>",
+              "identifier": "<identifier>",
+              "status": "<text 4>",
+              "priority": "No priority",
+              "team": {
+                "id": "<uuid>",
+                "name": "<text 11>",
+                "key": "<text 3>"
+              },
+              "project": {
+                "id": "<uuid>",
+                "name": "<text 24>",
+                "identifier": "<identifier>"
+              },
+              "creator": {
+                "id": "<uuid>",
+                "name": "<email>"
+              },
+              "trashed": false,
+              "labels": {
+                "<list>": 1,
+                "items": [
+                  {
+                    "id": "<uuid>",
+                    "name": "<text 4>"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "what": "who signed in, with the workspace",
+      "tool": "GetCurrentUser",
+      "arguments": {
+        "select": {
+          "name": true,
+          "email": true,
+          "organization": true
+        }
+      },
+      "milliseconds": 1831,
+      "bytes": 789,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 270,
+          "lines": 9,
+          "json": false
+        }
+      ],
+      "shape": {
+        "user": {
+          "id": "<uuid>",
+          "name": "<email>",
+          "email": "<email>",
+          "organization": {
+            "id": "<uuid>",
+            "name": "<text 17>",
+            "<key 1>": "<text 17>",
+            "url": "linear.app/*",
+            "<keys>": 1
+          }
+        }
+      }
+    },
+    {
+      "what": "who signed in",
+      "tool": "GetCurrentUser",
+      "arguments": {},
+      "milliseconds": 1651,
+      "bytes": 487,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 123,
+          "lines": 5,
+          "json": false
+        }
+      ],
+      "shape": {
+        "user": {
+          "id": "<uuid>",
+          "name": "<email>",
+          "timezone": "<text 14>",
+          "status": "<text 6>"
+        }
+      }
+    },
+    {
+      "what": "people",
+      "tool": "ListUsers",
+      "arguments": {
+        "limit": 250
+      },
+      "milliseconds": 1480,
+      "bytes": 785,
+      "status": 200,
+      "limits": {},
+      "answered": "structuredContent",
+      "content": [
+        {
+          "type": "text",
+          "length": 267,
+          "lines": 15,
+          "json": false
+        }
+      ],
+      "shape": {
+        "page": {
+          "offset": 0,
+          "count": 0,
+          "hasMore": false,
+          "nextOffset": 0
+        },
+        "users": {
+          "<list>": 2,
+          "items": [
+            {
+              "id": "<uuid>",
+              "name": "<email>",
+              "timezone": "<text 14>",
+              "status": "<text 6>"
+            },
+            {
+              "id": "<uuid>",
+              "name": "<text 6>",
+              "status": "<text 6>"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "not_asked": 0,
+  "lacking": [
+    "a milestone",
+    "a label group"
+  ],
+  "descriptions": {
+    "list_and_alone_are_the_same": true,
+    "alone_twice_is_the_same": true,
+    "ends_in_a_newline": false,
+    "tags": [
+      "document",
+      "issue",
+      "linear-image",
+      "user"
+    ]
+  },
+  "server": {
+    "scope": "read write",
+    "revocation": {
+      "refresh": 200,
+      "access": 200
+    },
+    "limit_headers": {}
+  }
+}
