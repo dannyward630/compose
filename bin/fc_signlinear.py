@@ -61,6 +61,12 @@ def forget(path, workspace):
             import fc_linearstore
             fc_linearstore.drop(Path(path), workspace)
 
+def set_key(path, workspace, kind, value):
+    """fc_auth.set_key, and what a Linear sign-in left that a pasted Linear key takes the place of is deleted."""
+    fc_auth.set_key(path, workspace, kind, value)
+    if kind == "linear":
+        forget(path, workspace)
+
 
 # ---------- calls ----------
 def post(authorization, query, variables, seconds=20):

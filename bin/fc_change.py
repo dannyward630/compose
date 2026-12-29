@@ -426,8 +426,7 @@ def undo_edits(rec):
     return edits
 
 def linear_restore(ident, fields, was=None):
-    """Put an issue's title, description, state, and blockers back as `fields` names them. `was` is the description the caller checked, as last
-    synced: signed in in the browser, one that changed since is not replaced (fc_linearedits.check); with a key nothing looks at it."""
+    """Put an issue's title, description, state, and blockers back as `fields` names them; signed in in the browser, only over the description `was`, as last synced (fc_linearedits.check)."""
     issue = fc_linear.linear_issue(ident)
     if "description" in fields and was is not None and (door := sys.modules.get("fc_linearedits")) and not fc_plan.same_markdown(was, issue["description"]):
         door.gave("Issue", issue["id"], was)
