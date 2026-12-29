@@ -153,8 +153,9 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.ask("import sys\nprint('noise\\n[1]', flush=True)\nprint(sys.stdin.readline(), flush=True)\nsys.stdin.read()"), ({"id": 1}, False))
 
     def test_a_silent_and_an_endless_program_are_ended_when_the_time_is_up(self):
+        wait = f"import select; select.select([open({self.end!r}, 'rb', 0)], [], [], 20)"  # leaves in the end, so a kill that never comes fails here and does not hang
         for code in ("", "import os\ntry:\n  while 1: os.write(1, b'x' * 9999)\nexcept OSError: pass\n"):
-            self.assertEqual(self.ask(f"{code}open({self.end!r}, 'rb', 0).read(1)", 1.5), (None, True))
+            self.assertEqual(self.ask(code + wait, 1.5), (None, True))
 
     def test_the_login_shells_path_is_read_from_its_marked_line(self):
         said = [b"Welcome back", b"\x1b[0m" + fc_limits.MARK.encode() + b"/a:/b"]
