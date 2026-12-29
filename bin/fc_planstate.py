@@ -19,10 +19,11 @@ def planning_state(issue):
     nodes.append(made)
     return made
 
-def linear_planning(ident):
+def linear_planning(ident, tell=None):
     """A planner starts on `ident`: move it from Todo or Backlog to Planning (planning_state), so the board shows its plan is being written.
     An issue anywhere else stays where it is; it leaves Planning by the state table, In Progress once a task of it is dispatched. Says what
-    it did on stderr, for the planner's brief owns stdout, and never raises: a brief is not held up by a status. True when it moved."""
+    it did on stderr, for the planner's brief owns stdout, and never raises: a brief is not held up by a status. True when it moved.
+    `tell(title, text)` shows a person what only they can do, since an agent reads stderr, and says whether it could."""
     try:
         issue = fc_linear.linear_issue(ident)
         if fc_tasks.state_name(issue["state"]).lower() not in ("todo", "backlog"):
@@ -31,10 +32,10 @@ def linear_planning(ident):
         state = planning_state(issue)
         fc_linear.linear_gql("mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }", {"id": issue["id"], "s": state["id"]})
     except Exception as e:  # noqa: BLE001
-        told = getattr(e, "told", None)  # an error that names a file is said once, not at every start of a planner
+        told = getattr(e, "told", None)  # an error that names a file is for a person: said until they were shown it, not at every start of a planner
         if not (told and told.exists()):
-            print(f"linear {ident} not moved to {fc_tasks.PLANNING}: {str(e)[:200]}", file=sys.stderr)
-            if told:
+            print(f"linear {ident} not moved to {fc_tasks.PLANNING}: {str(e) if told else str(e)[:200]}", file=sys.stderr)
+            if told and tell and tell("compose: Linear", str(e)):
                 with contextlib.suppress(OSError):
                     told.touch()
         return False

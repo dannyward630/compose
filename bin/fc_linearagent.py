@@ -5,7 +5,7 @@ holds a sign-in).
 
 A *thing* is a dict under GraphQL's names. A value may be a function of the field's arguments, called only when it is asked for.
 ROOTS holds the resolver of each root field, FIELDS how each field of a kind is selected from a tool and read from its row."""
-import functools, time
+import functools, re, time
 import fc_linearmcp, fc_linearwait, fc_lineargql
 
 Unknown, Refused = fc_lineargql.Unknown, fc_linearmcp.Refused
@@ -29,16 +29,16 @@ class Door:
     def __init__(self, path, holder, deadline):
         self.path, self.holder, self.deadline = path, holder, deadline
 
-    def read(self, tool, arguments):
-        return self._call(tool, arguments, False)
+    def read(self, tool, arguments, **how):
+        return self._call(tool, arguments, False, **how)
 
     def write(self, tool, arguments):
         """As `read`, for a tool that changes something: an OSError when it may have gone through."""
         return self._call(tool, arguments, True)
 
-    def _call(self, tool, arguments, write):
+    def _call(self, tool, arguments, write, **how):
         try:
-            return fc_linearmcp.call(self.path, self.holder, tool, arguments, write, self.deadline)
+            return fc_linearmcp.call(self.path, self.holder, tool, arguments, write, self.deadline, **how)
         except Refused as e:
             if e.suspect and altered(fc_linearmcp.tools(self.path, self.holder), [tool]):
                 raise Changed from None
@@ -151,11 +151,12 @@ EXPECTED["GetCurrentUser"] = ["select"]
 EXPECTED["RetrieveEntities"] = ["entities.type", "entities.id", "selectByType"]
 EXPECTED["ListTeams"] = ["limit", "skip", "select"]
 EXPECTED["ListUsers"] = ["team.id", "query", "orderBy", "limit", "skip", "select"]
-EXPECTED["ListIssueLabels"] = ["view.type", "view.team.id", "view.includeWorkspaceLabels", "name", "includeGroups", "limit", "skip", "select"]
+EXPECTED["ListIssueLabels"] = ["view.type", "view.team.id", "view.includeWorkspaceLabels", "view.includeInheritedLabels", "name", "includeGroups", "orderBy", "limit", "skip", "select"]
 EXPECTED["CreateIssueLabel"] = ["name", "team.id", "parent.id"]
 EXPECTED["ReadFile"] = ["assetUrl"]
 
 USERS_PAGE = 250
+STATES = 250  # the most states of a team, far more than one has: more is Changed
 LABEL = {"id": True, "name": True, "isGroup": True, "groupType": True, "parent": {"select": {"id": True, "name": True}}}
 
 
@@ -172,7 +173,7 @@ def _nodes(connection):
 
 def _whole(value):
     """The things of a list inside a row, when the row holds all of them."""
-    if isinstance(value, dict) and (value.get("page") or {}).get("hasMore"):
+    if isinstance(value, dict) and (value.get("page") or {}).get("hasMore") is not False:
         raise Changed
     return items(value)
 
@@ -186,23 +187,24 @@ def _state_type(value, row, door):
     # to confirm with the real server: a state's type is `stateType`, since `type` names the kind of an entity
     if value not in ("triage", "backlog", "unstarted", "started", "completed", "canceled", "duplicate"):
         raise Changed
-    return value
+    return "canceled" if value == "duplicate" else value  # as the ordinary API gives it, and fc_tasks.state_name reads it
 
 def _label(row):
-    # to confirm with the real server: the fields of a label, and that `name` is without its group's
+    # to confirm with the real server: the fields of a label, that `name` is without its group's, and that a group always says its type
     try:
         parent = row["parent"] and {"id": row["parent"]["id"], "name": row["parent"]["name"]}
         label = {**{k: row[k] for k in ("id", "name", "isGroup", "groupType")}, "parent": parent}
-        if type(label["isGroup"]) is not bool or label["groupType"] not in (None, "singleSelect", "multiSelect") \
-                or parent and label["name"].lower().startswith((parent["name"] + "/").lower()):
+        if type(label["isGroup"]) is not bool or label["groupType"] not in (("singleSelect", "multiSelect") if label["isGroup"] else (None, "singleSelect", "multiSelect")) \
+                or parent and re.match(re.escape(parent["name"]) + r"(\s*[/\\>:|\u2192\u203a\u00bb\u00b7\u2022]|\s+[-\u2013\u2014]\s)", label["name"], re.I):
             raise Changed
     except (KeyError, TypeError, AttributeError):
         raise Changed from None
     return label
 
 def _labels_of(door, team, **more):
-    view = {"type": "Team", "team": {"id": team}, **({"includeWorkspaceLabels": False} if "name" in more else {})}
-    return [_label(row) for row in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "select": LABEL, **more})]
+    """The labels a team's issues can carry, the newest first as the ordinary API gives them: of two with one name compose takes the first."""
+    view = {"type": "Team", "team": {"id": team}, **({"includeWorkspaceLabels": False, "includeInheritedLabels": False} if "name" in more else {})}
+    return [_label(row) for row in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "orderBy": "createdAt", "select": LABEL, **more})]
 
 def _team_labels(value, row, door):
     def of(arguments):
@@ -217,7 +219,7 @@ FIELDS["WorkflowState"] = {"id": ("id", True, plain), "name": ("name", True, pla
 FIELDS["User"] = {name: (name, True, plain) for name in ("id", "name", "displayName", "email")}
 FIELDS["Team"] = {
     **{name: (name, True, plain) for name in ("id", "key", "name")},
-    "states": ("issueStates", lambda f: {"select": select("WorkflowState", _nodes(f))}, lambda value, row, door: functools.partial(
+    "states": ("issueStates", lambda f: {"offset": 0, "limit": STATES, "select": select("WorkflowState", _nodes(f))}, lambda value, row, door: functools.partial(
         _unfiltered, [thing("WorkflowState", s, door) for s in _whole(value)])),
     "labels": (None, True, _team_labels)}
 
@@ -235,9 +237,24 @@ def _all_teams(door, tree):
 def _teams(door, field):
     return _all_teams(door, _nodes(_unfiltered(field, field.arguments)))
 
+def _people(door, arguments):
+    """Every person ListUsers has. Its next page begins where the page says, not after the rows that came."""
+    out, skip = [], 0
+    while True:
+        answer = door.read("ListUsers", {**arguments, "limit": USERS_PAGE, "skip": skip})
+        out += rows(answer)
+        page = answer.get("page")
+        if not isinstance(page, dict) or type(page.get("hasMore")) is not bool:
+            raise Changed
+        if not page["hasMore"]:
+            return out
+        if type(page.get("nextOffset")) is not int or page["nextOffset"] <= skip:
+            raise Changed
+        skip = page["nextOffset"]
+
 @root("users")
 def _users(door, field):
-    found = door.pages("ListUsers", {"orderBy": "createdAt", "select": {name: True for name in FIELDS["User"]}}, USERS_PAGE)
+    found = _people(door, {"orderBy": "createdAt", "select": {name: True for name in FIELDS["User"]}})
     if any(name not in row for row in found for name in FIELDS["User"]):
         raise Changed
     return [u for u in ({name: row[name] for name in FIELDS["User"]} for row in found) if fc_lineargql.passes(u, field.arguments.get("filter"))]
@@ -245,7 +262,7 @@ def _users(door, field):
 def _teams_of(door, me, tree):
     """The teams `me` is a member of: ListTeams gives all they can see, so each team is asked whether they are in it."""
     return [team for team in _all_teams(door, tree)
-            if any(u.get("id") == me["id"] for u in door.pages("ListUsers", {"team": {"id": team["id"]({})}, "query": me["email"], "select": {"id": True}}, USERS_PAGE))]
+            if any(u.get("id") == me["id"] for u in _people(door, {"team": {"id": team["id"]({})}, "query": me["email"], "select": {"id": True}}))]
 
 @root("viewer")
 def _viewer(door, field):
@@ -254,8 +271,10 @@ def _viewer(door, field):
     me = door.read("GetCurrentUser", {"select": {"id": True, "name": True, "organization": True, **extra}}).get("user")
     if not isinstance(me, dict) or not isinstance(me.get("organization"), dict) or any(name not in me for name in extra):
         raise Changed
-    org = me["organization"]
-    return {"id": me["id"], "name": me["name"], **{name: me[name] for name in extra}, "organization": {"name": org["name"], "urlKey": org.get("slug") or org.get("urlKey")},
+    org = {"name": me["organization"].get("name"), "urlKey": me["organization"].get("slug")}
+    if not all((me.get("id"), me.get("name"), *org.values())):
+        raise Changed
+    return {"id": me["id"], "name": me["name"], **{name: me[name] for name in extra}, "organization": org,
             "teams": lambda arguments: _unfiltered(_teams_of(door, me, _nodes(asked["teams"])), arguments)}
 
 def _made(door, answer, given):
@@ -288,15 +307,25 @@ def _state_create(door, field):
     raise NoState(f"Add a state named \"{given['name']}\" to the team {team['name']} in Linear's settings, and Compose will use it.",
                   door.path.parent / f"told-no-state-{given['teamId']}")
 
+def _shown(content):
+    """Whether an answer without an object is a picture, or the text of a file. A short text with a signed address in it is neither: it
+    tells of another file, in words compose does not follow, since a file's own text may look the same."""
+    parts = [p for p in content if isinstance(p, dict)] if isinstance(content, list) else []
+    texts = [str(p.get("text")) for p in parts if p.get("type") == "text"]
+    return any(p.get("type") == "image" for p in parts) or bool(texts) and not any(
+        len(t.splitlines()) < 6 and re.search(r"https://\S+[?&][\w-]*signature=", t, re.I) for t in texts)
+
 def signed_address(path, holder, url):
     """The signed address of a file uploaded to Linear, which is fetched without the sign-in. A picture or a text has none: Linear gives
     it only as something for a model to look at or read, resized or cut, so there is no exact copy to save."""
     door = Door(path, holder, time.monotonic() + fc_linearwait.CALL_SECONDS)
     try:
-        signed = door.read("ReadFile", {"assetUrl": url}).get("downloadUrl")  # to confirm with the real server: the field's name
+        signed = door.read("ReadFile", {"assetUrl": url}, structured=True).get("downloadUrl")  # to confirm with the real server: the field's name
     except RuntimeError as e:
-        if not getattr(e, "no_data", False):
+        if not hasattr(e, "content"):
             raise
+        if not _shown(e.content):
+            raise Changed from None
         raise RuntimeError("Linear gives this file only inside an answer for an agent, so Compose cannot save it as it is. "
                            f"Open it in Linear: {url.split('?')[0]}") from None
     if not isinstance(signed, str) or not signed.startswith("https://"):

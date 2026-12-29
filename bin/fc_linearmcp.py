@@ -269,11 +269,12 @@ def _asked(path, holder, method, params, tool, write, deadline, limit=fc_linearw
 
 
 # ---------- what the door above uses ----------
-def call(path, holder, tool, arguments, write, deadline):
+def call(path, holder, tool, arguments, write, deadline, structured=False):
     """The object `tool` of Linear's server for agents answered, asked with the sign-in the workspace `holder` holds in the auth.json at
     `path`. `write` says that it changes something, and nothing is sent after `deadline` (time.monotonic()). It raises:
     fc_signlinear.SignInNeeded; fc_linearwait's LinearBusy, and LinearNoAnswer for a read; an OSError for a write that may have gone through,
-    and never for one that did not; Refused; a RuntimeError with one sentence for the rest."""
+    and never for one that did not; Refused; a RuntimeError with one sentence for the rest. `structured`: a text is never read as the object,
+    since it may be what a person's file holds; the error for an answer with no object carries its parts as `content`."""
     result = _asked(path, holder, "tools/call", {"name": tool, "arguments": arguments}, tool, write, deadline)
     if isinstance(result, dict):
         if result.get("resultType") == "input_required":
@@ -282,12 +283,14 @@ def call(path, holder, tool, arguments, write, deadline):
         if result.get("isError"):
             message = (out or {}).get("message")
             raise _refusal(tool, message if isinstance(message, str) else " ".join(_texts(result)))
+        if structured and not isinstance(result.get("structuredContent"), dict):
+            out = None
         if out is not None:
             return out
     if write:
         raise _unanswered("it holds nothing Compose can read", True)
     failed = RuntimeError("Linear gave an answer Compose cannot use.")
-    failed.no_data = isinstance(result, dict)  # Linear did answer: a picture or a text for an agent, say
+    failed.content = result.get("content") if isinstance(result, dict) else None
     raise failed
 
 def tools(path, holder):
