@@ -222,6 +222,9 @@ for _tool, _inputs in {
         "RetrieveEntities": ["entities.type", "entities.id", "selectByType"],
         "ListIssueLabels": ["view.type", "view.team.id", "includeGroups", "limit", "skip", "select"],
         "UpdateIssue": ["issue.id", "title", "priority", "state.id", "assignee.id", "milestone.id", "parent.id", "project.id", "labels.type", "labels.ids", "description.type", "description.value"],
+        "CreateIssue": ["title", "description", "team.id", "project.id", "state.id", "labels.id", "priority", "milestone.id", "assignee.id", "parent.id"],
+        "PostComment": ["body", "target.type", "target.id"],
+        "DeleteComment": ["comment.id"],
         }.items():
     EXPECTED[_tool] = sorted({*EXPECTED.get(_tool, ()), *_inputs})  # another group may use the same tool
 
@@ -326,6 +329,38 @@ def _issue_update(door, field):
         _change(door, "UpdateIssue", {"issue": {"id": id}, **sent}, [id])
     if "labelIds" in given:
         _memory()["labels", id.lower()] = list(given["labelIds"])  # a later write counts from this one
+    return {"success": True}
+
+@root("issueCreate", "mutation")
+def _issue_create(door, field):
+    _asks(field, success=(), issue=("id", "identifier"))
+    given = field.arguments["input"]
+    sent = {name: value for name, value in _plain_inputs(given, ("teamId", "description", "labelIds")).items() if value is not None}  # a new ticket has nothing to clear
+    if not given.get("teamId"):
+        raise Unknown("teamId")
+    sent["team"] = {"id": given["teamId"]}
+    sent.update({"description": given["description"]} if given.get("description") else {})
+    sent.update({"labels": [{"id": label} for label in given["labelIds"]]} if given.get("labelIds") else {})
+    answer = _change(door, "CreateIssue", sent, [])
+    for made in (answer.get("issue"), answer):  # to confirm with the real server: where the answer holds the new ticket
+        if isinstance(made, dict) and all(isinstance(made.get(name), str) and made[name] for name in ("id", "identifier")):
+            return {"success": True, "issue": {"id": made["id"], "identifier": made["identifier"]}}
+    raise ConnectionError("Linear took the new ticket, but its answer does not name it, so look for it in Linear before creating it again")
+
+@root("commentCreate", "mutation")
+def _comment_create(door, field):
+    _asks(field, success=())
+    given = field.arguments["input"]
+    if extra := set(given) ^ {"issueId", "body"}:
+        raise Unknown(min(extra))
+    id = _uuid(door, given["issueId"])
+    _change(door, "PostComment", {"body": given["body"], "target": {"type": "Issue", "id": id}}, [id])
+    return {"success": True}
+
+@root("commentDelete", "mutation")
+def _comment_delete(door, field):
+    _asks(field, success=())
+    _change(door, "DeleteComment", {"comment": {"id": field.arguments["id"]}}, [])
     return {"success": True}
 
 

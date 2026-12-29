@@ -110,6 +110,31 @@ class Doors(unittest.TestCase):
             fc_change.linear_restore("ENG-2", {"description": "Before"}, now.replace("- [ ]", "* [ ]"))
         self.assertEqual(linear_world.ISSUES[1]["description"], "Before")
 
+    CREATE = "mutation($in: IssueCreateInput!) { issueCreate(input: $in) { issue { id identifier } } }"
+    NEW = {"teamId": uid(5, 1), "projectId": uid(7, 1), "title": "Refunds", "description": "Why\n", "stateId": uid(3, 2), "labelIds": [uid(4, 3), uid(4, 5)], "priority": 1,
+           "projectMilestoneId": uid(6, 1), "assigneeId": uid(1, 2), "parentId": uid(9, 1)}
+
+    def test_a_ticket_is_made_with_every_field_and_null_leaves_one_out(self):
+        self.assertEqual(self.ask(self.CREATE, {"in": self.NEW})["issueCreate"]["issue"], {"id": uid(9, 8), "identifier": "ENG-8"})
+        linear_world.ISSUES.pop()
+        self.ask(self.CREATE, {"in": {**self.NEW, "assigneeId": None, "projectMilestoneId": None}})
+        for given in ({"title": "x"}, {**self.NEW, "estimate": None}):
+            with self.assertRaises(fc_lineargql.Unknown):
+                self.ask(self.CREATE, {"in": given})
+        self.assertEqual(len(self.sent("CreateIssue")), 2)
+
+    def test_a_new_ticket_whose_answer_is_lost_or_names_none_may_exist_and_is_not_made_twice(self):
+        for fault, answer in (("cut", linear_world.TOOLS["CreateIssue"]), (None, {"done": True})):
+            self.ask.kit.faults, self.ask.kit.answers["CreateIssue"] = [fault], answer
+            with self.assertRaises(OSError):  # what `linear create` takes for "it may have been created"
+                self.ask(self.CREATE, {"in": self.NEW})
+        self.assertEqual(len(self.sent("CreateIssue")), 2)
+
+    def test_a_comment_is_posted_and_deleted(self):
+        self.ask("mutation($id: String!, $b: String!) { commentCreate(input: {issueId: $id, body: $b}) { success } }", {"id": uid(9, 3), "b": "Done"})
+        self.ask("mutation($id: String!) { commentDelete(id: $id) { success } }", {"id": uid(10, 1)})
+        self.assertEqual([c["body"] for c in linear_world.COMMENTS], ["Done"])
+
     # ---------- group: comments, projects, milestones, documents ----------
 
 

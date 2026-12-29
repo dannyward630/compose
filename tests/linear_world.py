@@ -180,5 +180,23 @@ def _update_by_key(a):
 TOOLS.update({"RetrieveEntities": _tickets, "ListIssueLabels": _labels_listed, "UpdateIssue": _update_ticket})
 CHANGES["issueUpdate"] = _update_by_key
 
+def _new_ticket(given):
+    ISSUES.append(_issue(8, "", 1, []))
+    _put_fields(ISSUES[-1], {"projectId": None, "priority": 0, **given})
+    return {"id": ISSUES[-1]["id"], "identifier": "ENG-8"}
+
+def _comment(issue, body):
+    COMMENTS.append({"id": uid(10, 9), "issue": issue, "body": body, "createdAt": "2026-12-22T08:00:00.000Z", "user": USERS[0]["id"]})
+    return {"success": True}
+
+def _uncomment(id):
+    COMMENTS[:] = [c for c in COMMENTS if c["id"] != id]
+    return {"success": True}
+
+TOOLS.update({"CreateIssue": lambda a: {"issue": _new_ticket({**_as_key(a), "teamId": a["team"]["id"], "description": a.get("description", ""), "labelIds": [l["id"] for l in a.get("labels", ())]})},
+              "PostComment": lambda a: {"comment": _comment(a["target"]["id"], a["body"]) and {"id": uid(10, 9)}}, "DeleteComment": lambda a: _uncomment(a["comment"]["id"])})
+CHANGES.update({"issueCreate": lambda a: {"success": True, "issue": _new_ticket(a["input"])}, "commentCreate": lambda a: _comment(a["input"]["issueId"], a["input"]["body"]),
+                "commentDelete": lambda a: _uncomment(a["id"])})
+
 
 # ---------- group: comments, projects, milestones, documents ----------
