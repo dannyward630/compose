@@ -90,8 +90,15 @@ def read_config(path):
     """The settings in the config.json at `path`, {} when there is none. One that holds no JSON object is a ValueError, as one that does not parse is."""
     cfg = json.loads(Path(path).read_text()) if Path(path).exists() else {}
     if not isinstance(cfg, dict):
-        raise ValueError(f"{path} holds no JSON object: fix it")
+        raise ValueError("it holds no JSON object")
     return cfg
+
+def refuse_damaged(path):
+    """Exit with one line naming the config.json at `path` when it does not parse or holds no JSON object. It stays as it is: it may be mended by hand."""
+    try:
+        read_config(path)
+    except ValueError as e:
+        sys.exit(f"{path} cannot be read: {e}. Fix the file, or move it away to start with no settings")
 
 def old_keys(config_path, env_path):
     """[(name, path)] for every key still in config.json or .env: name is where it sits in that file, never its value."""

@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, sys, tempfile, unittest
+import importlib.machinery, importlib.util, json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 # tests/test_modules.py fails a test file without the next line
@@ -89,6 +89,18 @@ class AccessConfig(unittest.TestCase):
                 with mock.patch.object(fc_config, "read_config", return_value={"env": env}): fc_config.apply_config(move=False, report=True)  # doctor --json still answers
                 self.assertEqual({k: os.environ.get(k) for k in env}, before)
         with mock.patch.dict(os.environ): self.apply({"env": {"HOME": os.environ["HOME"]}})  # the home it has already
+
+
+class DamagedConfig(unittest.TestCase):
+    def test_every_command_that_loads_a_damaged_config_exits_1_naming_it_and_leaves_it_as_it_is(self):
+        path = Path(tempfile.mkdtemp()) / "config.json"
+        for text, why in (("[]", "it holds no JSON object"), ("{", "Expecting property name")):
+            path.write_text(text)
+            for args in (["doctor", "--json"], ["doctor"], ["workspace"]):
+                p = subprocess.run([sys.executable, str(Path(fc.__file__)), *args], capture_output=True, text=True, env={**os.environ, "COMPOSE_CONFIG": str(path)})
+                with self.subTest(text, args=args):
+                    self.assertEqual((p.returncode, p.stdout, p.stderr.count("\n"), path.read_text()), (1, "", 1, text), p.stderr)
+                    self.assertTrue(p.stderr.startswith(f"{path} cannot be read: {why}"), p.stderr)
 
 
 class FactoryConfig(unittest.TestCase):

@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fc_cost, fc_mcp  # noqa: E402
-import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_access, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_ready, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_taskbase, fc_briefs, fc_handtest, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview, fc_autoland, fc_wake, fc_hostrun, fc_usage  # noqa: E402
+import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_auth, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_access, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_ready, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_taskbase, fc_briefs, fc_handtest, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview, fc_autoland, fc_wake, fc_hostrun, fc_usage  # noqa: E402
 
 DETACHED = fc_detach.DETACHED
 
@@ -579,6 +579,8 @@ def main():
         sys.stdout, sys.stderr = fc_core.Scrubbed(sys.stdout), fc_core.Scrubbed(sys.stderr)
         if a.cmd in ("run", "verify", "review", "bench", "resume"):  # the commands that spend; `watch` output stays one line
             fc_core.say(f"workspace {ws}")
+    elif a.fn is fc_config.cmd_workspace:
+        fc_auth.refuse_damaged(fc_config.CONFIG_PATH)
     report_only = a.cmd == "doctor" and a.json  # no crew env to restore, and finding it asks git with no time limit
     if not report_only and fc_core.session_id() and not os.environ.get("COMPOSE_ROLE") and hasattr(a, "repo"):  # a restored teammate pane has lost its env: no role looks like an engineering manager
         try:

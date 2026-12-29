@@ -261,6 +261,7 @@ def apply_config(move=True, harness=None, report=False):
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it.
     `report` (doctor --json) reads a damaged access record as none, and leaves out what `env` may not set, instead of exiting: the app's setup screen is where it gets repaired. It goes on with an empty OpenRouter key too."""
     global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, REVIEW_EFFORT, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS, ACCESS
+    fc_auth.refuse_damaged(CONFIG_PATH)  # before the old keys are looked for in it
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
