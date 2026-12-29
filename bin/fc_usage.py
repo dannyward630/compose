@@ -30,14 +30,18 @@ def _piece(slug, proj, lines, day):
     return title or slug, _printed(spent["today"]), _printed(spent["total"]), _used(spent["used"])
 
 
-def _left_out(what):
-    """Say that money is missing from the figures. The error's text is not quoted."""
-    print(f"compose usage: {what} could not be read and is not counted", file=sys.stderr)
+def _left_out(left, what, asked=None, project=None, repo=None):
+    """Say that money is missing from the figures, on stderr and in `left`, the contract's `left_out`: `fleet`'s entry with the repo's name
+    beside it. The error's text is not quoted."""
+    why = "could not be read and is not counted"
+    print(f"compose usage: {what} {why}", file=sys.stderr)
+    left.append({"asked": asked, "project": project, "repo": repo, "why": why})
 
 
-def work(repo, name, day):
+def work(repo, name, day, left, asked=None):
     """The contract's `work` entries of one repo, unsorted: every project with a cost or an uncounted teammate, or with something used
-    or uncounted today, one whose folder is gone included. `name` stands for the repo when it cannot say its own. A project that cannot be read is left out."""
+    or uncounted today, one whose folder is gone included. `name` stands for the repo when it cannot say its own. A project that cannot be read is
+    noted in `left`, under `asked`, the folder that led here."""
     repo, lines, projects, damaged = Path(repo), {}, {}, {}
     for e in fc_history.read(repo, None, 0):
         if isinstance(e.get("project"), str):
@@ -49,14 +53,14 @@ def work(repo, name, day):
         except (OSError, ValueError):
             pass
     for slug in damaged:  # and not listed from its history, as a project whose folder is gone would be
-        _left_out(slug)
+        _left_out(left, slug, asked, slug, name)
     out = []
     for slug in sorted({*projects, *lines} - {*damaged}):
         worktree, proj = projects.get(slug, (None, None))
         try:
             title, today, total, used = _piece(slug, proj, lines.get(slug, []), day)
         except Exception:  # whatever one damaged project raises, the rest are printed
-            _left_out(slug)
+            _left_out(left, slug, asked, slug, name)
             continue
         if total["kinds"] or total["uncounted"] or used["today"] or used["uncounted"]:
             out.append({"project": slug, "worktree": worktree and str(worktree), "repo": name, "title": title, "today": today, "total": total, "used": used})
@@ -69,17 +73,17 @@ def _checkout_of(folder):
     return c and str(c.main)
 
 
-def _workspace_work(day, folders=()):
-    """The work of every repo of the active workspace and of the folders' repositories, today's largest first, then the largest in all. A repo that cannot be read is left out."""
+def _workspace_work(day, left, folders=()):
+    """The work of every repo of the active workspace and of the folders' repositories, today's largest first, then the largest in all. A repo that cannot be read is noted in `left`."""
     out, seen = [], set()
     for name, path in [*sorted(fc_repos.paths().items()), *((None, f) for f in folders)]:  # a folder has no recorded name
         try:
             main = fc_history.main_repo(path) if name else _checkout_of(path)
             if main and main not in seen:
                 seen.add(main)
-                out += work(main, name or Path(main).name, day)
+                out += work(main, name or Path(main).name, day, left, path)
         except Exception:
-            _left_out(name or Path(path).name)
+            _left_out(left, name or Path(path).name, path, None, name or Path(path).name)
     size = lambda spend: spend["real"] + spend["list"]  # an order, as the app's bars measure a piece; never printed
     return sorted(out, key=lambda w: (-size(w["today"]), -size(w["total"]), w["repo"], w["project"]))
 
@@ -123,23 +127,23 @@ def _manager_used(agent, session, day):
 def cmd_usage(a):
     """Print the subscriptions and the work. The limits are asked while the spend is added up, as one after the other could pass
     the 20 seconds the app waits; when either fails, the other is still printed."""
-    day, answered = time.strftime("%Y-%m-%d"), []
+    day, answered, left = time.strftime("%Y-%m-%d"), [], []
     def ask():
         with contextlib.suppress(Exception):  # no error is quoted: it could name the account
             answered.append(fc_limits.read())
     asking = threading.Thread(target=ask, daemon=True)  # daemon: a Ctrl-C is not held up, and compose then ends the programs
     asking.start()
     try:
-        found = _workspace_work(day, a.repos or ())
+        found = _workspace_work(day, left, a.repos or ())
     except Exception:
         found = None
-        _left_out("the spend")
+        _left_out(left, "the spend")
     managers = [{"key": key, "used": _manager_used(agent, session, day)} for key, agent, session in (a.manager or ()) if a.json]
     asking.join()
     limits = answered[0] if answered else {"subscriptions": [], "openrouter": None}
     if a.json:
         print(json.dumps({"day": day, "subscriptions": limits["subscriptions"], **({"managers": managers} if managers else {}),
-                          "account": {"workspace": fc_config.WORKSPACE, "openrouter": limits["openrouter"]}, "work": found or []}))
+                          "account": {"workspace": fc_config.WORKSPACE, "openrouter": limits["openrouter"]}, "work": found or [], "left_out": left}))
         return
     for sub in limits["subscriptions"]:
         print(_line(sub))

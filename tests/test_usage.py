@@ -64,7 +64,7 @@ class Usage(unittest.TestCase):
         self.projects[name] = (self.repo, proj)
 
     def work(self):
-        return {w["project"]: w for w in fc_usage.work(self.repo, "key", DAY)}
+        return {w["project"]: w for w in fc_usage.work(self.repo, "key", DAY, [])}
 
     def test_history_lines_and_result_files_are_each_counted_once(self):
         self.project("a", ["001", "002"], {"001": {"cost": 2, "model": PAID}, "002": {"cost": 4, "reference_cost": 0, "model": PAID}})
@@ -220,8 +220,20 @@ class Usage(unittest.TestCase):
         with mock.patch.object(fc_core, "checkout", lambda f: f in where and SimpleNamespace(main=where[f]) or None), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             got = self.run_usage(True, None, repos=[*where, "/in/no/repository"])
-        self.assertEqual((len(got["work"]), err.getvalue()), (2, ""))
+        self.assertEqual((len(got["work"]), got["left_out"], err.getvalue()), (2, [], ""))
         self.assertNotIn("managers", got)
+
+    def test_the_json_lists_what_was_left_out_without_the_errors_text(self):
+        self.project("damaged", cache="{")
+        self.lines = [line("fine", "task", cost=1)]
+        def checkout(folder):
+            raise ValueError("a secret")
+        with mock.patch.object(fc_core, "checkout", checkout), contextlib.redirect_stderr(io.StringIO()):
+            got = self.run_usage(True, None, repos=["/in/broken"])
+        why = "could not be read and is not counted"
+        self.assertEqual([w["project"] for w in got["work"]], ["fine"])
+        self.assertEqual(got["left_out"], [{"asked": str(self.repo), "project": "damaged", "repo": "acme/app", "why": why},
+                                           {"asked": "/in/broken", "project": None, "repo": "broken", "why": why}])
 
     def run_usage(self, as_json, limits, repos=None, managers=None):
         with mock.patch.object(fc_limits, "read", limits or (lambda: {"subscriptions": [], "openrouter": None})), contextlib.redirect_stdout(io.StringIO()) as out:
@@ -241,7 +253,7 @@ class Usage(unittest.TestCase):
         with mock.patch.object(fc_repos, "paths", side_effect=OSError), contextlib.redirect_stderr(io.StringIO()) as err:
             got = self.run_usage(True, limits)
         self.assertIn("the spend could not be read", err.getvalue())
-        self.assertEqual((got["subscriptions"], got["work"]), ([said], []))
+        self.assertEqual((got["subscriptions"], got["work"], [x["asked"] for x in got["left_out"]]), ([said], [], [None]))
 
 
 if __name__ == "__main__":
