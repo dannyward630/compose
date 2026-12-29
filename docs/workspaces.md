@@ -206,16 +206,18 @@ The commands are the same either way, but a sign-in cannot do all of what a key 
 #### When Linear changes its tools
 
 Linear can change the tools of its server for agents at any time, and compose has to match them.
-For a workspace that is signed in, compose looks at Linear's list of tools after the sign-in, once a day, and when Linear refuses a request in a way that points to such a change.
+For a workspace that is signed in, compose looks at Linear's list of tools with the first command that uses Linear after the sign-in, with the first one of each day, and when Linear refuses a request in a way that points to such a change.
 When something compose uses is no longer there, it says:
 
 ```text
 Linear changed how its tools work, and this compose is older than that change. Update compose, or use a key meanwhile.
 ```
 
-Only the commands that need what was changed stop, before they send anything, and everything else goes on.
+Only the commands that need what was changed stop, before they send what was changed, and everything else goes on.
 Run `compose update`, or store a key until there is an update.
-The message goes away by itself when a later look finds nothing wrong, or when an update brings compose in line with the change.
+While the message stands, the list is looked at again after 10 minutes, with the next command that uses Linear, and the message goes away by itself when nothing is wrong any more.
+A look takes 5 seconds at most, and one that fails changes nothing and is tried again after 10 minutes.
+An update of compose starts without the message.
 `compose doctor` prints it as a `WARNING` line, and `compose doctor --json` gives it as `accounts.linear.problem`, which is null otherwise.
 What the last look found is kept in `~/.compose/linear-tools-<name>.json`.
 A workspace with a key never looks and never has this message.

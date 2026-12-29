@@ -184,10 +184,10 @@ def linear_problem(look=True):
     link = linear_sign_in()
     if not link or not link[1].get("access"):
         return None
-    import fc_linearagent  # here, so that a workspace with a key never loads it
+    import fc_linearagent, fc_lineartools  # noqa: F401  here, so that a workspace with a key never loads them; the first says what compose sends
     if look and not os.environ.get("COMPOSE_NO_PREFLIGHT"):
-        fc_linearagent.daily(fc_config.AUTH_PATH, link[0])
-    return fc_linearagent.problem(fc_config.AUTH_PATH, link[0])
+        fc_lineartools.daily(fc_config.AUTH_PATH, link[0])
+    return fc_lineartools.problem(fc_config.AUTH_PATH, link[0])
 
 def key_states():
     """{"openrouter": (state, what was answered in words or None), "linear": ...} for the workspace's connections (check_key)."""

@@ -286,12 +286,18 @@ def call(path, holder, tool, arguments, write, deadline):
             return out
     raise _unanswered("it holds nothing Compose can read", True) if write else RuntimeError("Linear gave an answer Compose cannot use.")
 
-def tools(path, holder):
+def tools(path, holder, seconds=None):
     """Every tool the server lists for `holder`'s sign-in, as it gave them, from every page, until there is no next one or it was seen before.
-    It raises what `call` does for a read."""
-    deadline, found, seen, params = time.monotonic() + LIST_SECONDS, [], set(), {}
+    It raises what `call` does for a read. With `seconds`, all of it takes no longer, each page is asked for once, and nothing is said on stderr."""
+    deadline, found, seen, params = time.monotonic() + (seconds or LIST_SECONDS), [], set(), {}
+    def once():
+        try:
+            return fc_linearwait.within(deadline - time.monotonic(), lambda: _try(path, holder, "tools/list", params, None, False, deadline, 0, []), seconds)
+        except fc_linearwait.LinearRateLimited as e:
+            fc_pace.hold(PACE, e.wait)
+            raise
     while True:
-        page = _asked(path, holder, "tools/list", params, None, False, deadline, LIST_SECONDS)
+        page = once() if seconds else _asked(path, holder, "tools/list", params, None, False, deadline, LIST_SECONDS)
         listed = page.get("tools") if isinstance(page, dict) else None
         if not isinstance(listed, list) or not all(isinstance(t, dict) for t in listed):
             raise RuntimeError("Linear gave a list of tools Compose cannot use.")

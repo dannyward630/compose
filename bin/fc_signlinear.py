@@ -1,14 +1,13 @@
 """Linear by a browser sign-in: signing in and out, the Authorization value every Linear call sends, and the one place that sends a
 GraphQL request to Linear. compose registers itself with Linear's own server (MCP), once for each workspace."""
 import http.client, json, os, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
+from pathlib import Path
 import fc_auth, fc_core, fc_signin
 
 MCP = "https://mcp.linear.app/mcp"  # what the sign-in is for; its published metadata names every other address
 LINEAR_URL = "https://api.linear.app/graphql"
 RENEW_SECONDS = 60  # a token with less time left is renewed first
 TOKENS = {}  # every access token this process has read -> the workspace that holds it: what tells one from a pasted key in fc_config.LINEAR_KEY
-
-signed_in = None  # signed_in(path, workspace), called after a sign-in was stored: fc_linearapi puts it here, since this module is below the one that looks
 
 
 class SignInNeeded(RuntimeError):
@@ -43,6 +42,17 @@ def listed(auth, workspace):
     if not held or held[1] != workspace:
         return "linear key " + ("inherits default" if held else "not set")
     return "linear key set" if held[0] == "key" else "linear signed in" if held[2].get("access") else "linear sign-in needed"
+
+def tools_file(path, workspace):
+    """Where fc_lineartools keeps what it found out about Linear's tools with `workspace`'s sign-in."""
+    return Path(path).with_name(f"linear-tools-{workspace}.json")
+
+def _forget_tools(path, workspace):
+    """What an earlier sign-in, perhaps to another Linear workspace, found is not true of the next one."""
+    try:
+        tools_file(path, workspace).unlink(missing_ok=True)
+    except OSError:  # never a reason to undo a finished sign-in
+        pass
 
 
 # ---------- calls ----------
@@ -249,12 +259,11 @@ def connect(path, workspace):
         with fc_auth.change(path) as auth:
             auth.get("workspaces", {}).get(workspace, {}).pop("linear", None)
             auth.setdefault("oauth", {}).setdefault(workspace, {})["linear"] = record
+        _forget_tools(path, workspace)
         return who
 
     name, org = sign_in(workspace, store, registered)
     print(f"Connected Linear workspace {org} as {name}")
-    if signed_in:
-        signed_in(path, workspace)
 
 def revoke(record):
     """Tell Linear that a sign-in deleted here has ended, as far as it answers: the refresh token first, 5 seconds each."""
@@ -271,6 +280,7 @@ def disconnect(path, workspace):
         left = fc_auth.held(auth, workspace, "linear")
     if not record:
         return fc_signin.remove_key(path, workspace, "linear", "Linear")
+    _forget_tools(path, workspace)
     print(f"Signed workspace {workspace} out of Linear." + (" It uses the default workspace's Linear connection from now on." if left else ""))
     revoke(record)
 

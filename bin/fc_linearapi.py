@@ -154,13 +154,6 @@ def linear_gql(query, variables):
     return fc_states.read(fc_linearwait.answered(lambda limited: _linear_post(query, variables, limited), write, deadline, "linear",
                                                  lambda: fc_pace.wait("linear", linear_pace, deadline - time.monotonic(), "Linear"), LINEAR_CALL_SECONDS))
 
-def _look_at_tools(path, workspace):
-    """After a sign-in: whether the tools of Linear's server for agents are as compose knows them. The module is imported here, so a key never loads it."""
-    import fc_linearagent
-    fc_linearagent.signed_in(path, workspace)
-
-fc_signlinear.signed_in = _look_at_tools
-
 def user_filter(ref):
     """The Linear filter for the user `ref` names: a name, a display name or an email, whatever its case (`users`, `list --assignee`)."""
     return {"or": [{k: {"eqIgnoreCase": ref}} for k in ("displayName", "name", "email")]}

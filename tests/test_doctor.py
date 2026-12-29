@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 sys.modules.pop("compose", None)  # another test file may have imported it against the fc_ modules just dropped
 import compose as fc
-import fc_steps, fc_auth, fc_checks, fc_linearagent, fc_textmodel
+import fc_steps, fc_auth, fc_checks, fc_lineartools, fc_textmodel
 
 CLI = str(Path(__file__).resolve().parents[1] / "bin" / "compose.py")
 TOOLS = {"herdr": "0.9.3", "treehouse": "v3.1.2", "trail": "0.23.0", "gh": "gh version 2.94.0", "pi": "1.0.3", "claude": "2.1.301 (Claude Code)", "npx": "11.19.0", "bp": ""}
@@ -574,7 +574,7 @@ class Json(unittest.TestCase):
             with self.subTest(what), mock.patch.object(fc.fc_config, "AUTH_PATH", path), mock.patch.object(fc.fc_config, "LINEAR_KEY", own if own == "lin-key" else None), \
                     mock.patch.object(fc_steps, "STEPS", ()), mock.patch.object(fc.fc_ready, "LIMIT", 0.5 if what == "stuck" else 30), \
                     mock.patch.object(fc.fc_ready, "GRACE", 0.1), self.serve(openrouter=Answer({})), \
-                    mock.patch.object(fc_linearagent, "daily"), mock.patch.object(signlinear, "header", side_effect=headers) as header, mock.patch.object(signlinear, "post", side_effect=replies) as post:
+                    mock.patch.object(fc_lineartools, "daily"), mock.patch.object(signlinear, "header", side_effect=headers) as header, mock.patch.object(signlinear, "post", side_effect=replies) as post:
                 out = fc.fc_ready.report()
                 self.assertEqual((out["keys"]["linear"], out["accounts"]["linear"], post.call_count), (state, {**expected, "problem": None}, len(replies)))
                 if what == "renewed":
@@ -593,8 +593,8 @@ class Json(unittest.TestCase):
                 self.assertEqual(fc.fc_ready.account("openrouter", "ok", {"data": {}}), shown(kind, ws))
 
     def test_tools_linear_changed_are_a_problem_of_a_sign_in_and_a_warning_and_never_of_a_key(self):
-        path, look = self.home / "auth.json", mock.Mock(side_effect=lambda p, holder: fc_linearagent._keep(p, holder, at=time.time(), altered=["X"]))
-        with mock.patch.object(fc.fc_config, "AUTH_PATH", path), mock.patch.object(fc_steps, "STEPS", ()), mock.patch.object(fc_linearagent, "look", look), \
+        path, look = self.home / "auth.json", mock.Mock(side_effect=lambda p, holder: fc_lineartools.keep(p, holder, at=time.time(), altered=["X"]))
+        with mock.patch.object(fc.fc_config, "AUTH_PATH", path), mock.patch.object(fc_steps, "STEPS", ()), mock.patch.object(fc_lineartools, "_look", look), \
                 mock.patch.object(fc.fc_init, "check_key", return_value=("ok", None, {})):
             fc_auth.write_auth(path, {"workspaces": {"work": {"linear": "lin-key"}}})
             out = fc.fc_ready.report()
@@ -604,8 +604,8 @@ class Json(unittest.TestCase):
                 self.assertIsNone(fc.fc_ready.report()["accounts"]["linear"]["problem"])
             self.assertEqual(look.call_count, 0)
             out = fc.fc_ready.report()
-            self.assertEqual((out["keys"]["linear"], out["accounts"]["linear"]["problem"], "problem" in out["accounts"]["openrouter"]), ("ok", fc_linearagent.CHANGED, False))
-            self.assertEqual((fc.fc_init.key_problems(), look.call_count), (([], ["WARNING: " + fc_linearagent.CHANGED]), 1))
+            self.assertEqual((out["keys"]["linear"], out["accounts"]["linear"]["problem"], "problem" in out["accounts"]["openrouter"]), ("ok", fc_lineartools.CHANGED, False))
+            self.assertEqual((fc.fc_init.key_problems(), look.call_count), (([], ["WARNING: " + fc_lineartools.CHANGED]), 1))
 
     def test_a_reply_cut_off_or_of_another_shape_is_unchecked(self):
         for reply in (http.client.IncompleteRead(b"{"), Answer({"data": [1]}), Answer({"data": {"limit_remaining": "0"}})):

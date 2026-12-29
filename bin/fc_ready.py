@@ -166,7 +166,7 @@ def report():
         other = begin(None, fc_steps.other_harness, checkout)()
         rows = [r for r in fc_init.step_rows() if not r[0].startswith("local provider ")]  # pinging one is not this screen's business
         steps = [begin(entry(r, other, False, "did not answer"), step, r, checkout, other) for r in rows]
-        problem = begin(fc_init.linear_problem(look=False), fc_init.linear_problem)  # late: what was known before
+        look = begin(None, fc_init.linear_problem)
         checks = {k: begin(("unchecked", None, {}), fc_init.check_key, k) for k in ("openrouter", "linear")}
         programs = [(key, row["name"], sign_ins(key) if shutil.which(key) else []) for key, row in fc_accounts.ROWS.items()]
         pi_there = bool(shutil.which("pi"))
@@ -177,7 +177,8 @@ def report():
         drawing = begin("unchecked", figma)
         checked = {k: get() for k, get in checks.items()}
         accounts = {k: account(k, state, reply) for k, (state, _, reply) in checked.items()}
-        accounts["linear"]["problem"] = problem()
+        look()  # what it found is read from the file, since the check above may have been the one that looked
+        accounts["linear"]["problem"] = fc_init.linear_problem(look=False)
         return {"workspace": fc_config.WORKSPACE,
                 "access": access(),
                 "key_forms": True,  # this compose has `compose key` and `compose setup --no-keys`
