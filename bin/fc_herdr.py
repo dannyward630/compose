@@ -1,4 +1,4 @@
-import json, os, re, shutil, subprocess, sys, time
+import contextlib, fcntl, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 import fc_core, fc_harness, fc_host, fc_proc
 
@@ -292,6 +292,52 @@ def herdr_manager_write(proj, rec, backfill=False):
     if rec != disk:
         (Path(proj) / "results").mkdir(parents=True, exist_ok=True)
         fc_core.atomic_write(Path(proj) / "results" / "manager.json", json.dumps(rec))
+
+@contextlib.contextmanager
+def herdr_manager_lock(proj):
+    """Held from a read of the project's manager record to the write after it: of two sessions that claim at once the second finds the first."""
+    (Path(proj) / "results").mkdir(parents=True, exist_ok=True)
+    with open(Path(proj) / "results" / "manager.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+def herdr_elsewhere(rec):
+    """The herdr session a manager record's pane is in when that is not this one; None when it is, or when the record names none (an
+    older one, or a pane of another host): then the pane id alone says whose it is."""
+    name = rec.get("herdr")
+    return name if name and isinstance(name, str) and name != (herdr_name() if herdr_env() else None) else None
+
+def herdr_in(name, *args):
+    """One herdr CLI call to the herdr session `name`, from wherever this runs (`--session` outranks this pane's own socket). The JSON
+    `result`, or None when that session did not answer. herdr_live_in says first whether it runs."""
+    return _asked("--session", name, *args)
+
+def _asked(*args):
+    try:
+        out = json.loads(subprocess.run([fc_host.herdr_bin(), *args], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout)
+        return None if "error" in out else out.get("result", out)
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        return None
+
+def herdr_live_in(name, pane):
+    """Whether a live agent sits in pane `pane` of the herdr session `name`; None when nobody can say. It only reads: `session list` tells
+    which sessions run, and one that does not is never called, so nothing starts it."""
+    try:
+        if not any(s["name"] == name and s["running"] for s in _asked("session", "list", "--json")["sessions"]):
+            return False
+        return any(a.get("pane_id") == pane for a in herdr_in(name, "agent", "list")["agents"])
+    except (KeyError, TypeError, AttributeError):  # no answer, or one of another shape
+        return None
+
+def herdr_move_crew(proj, old, new):
+    """Give the teammates that pane `old` started in the project to pane `new`."""
+    for f in sorted((Path(proj) / "results" / "crew").glob("*.json")):
+        try:
+            c = json.loads(f.read_text())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(c, dict) and c.get("started_by") == old:
+            fc_core.atomic_write(f, json.dumps({**c, "started_by": new}, indent=2))
 
 def herdr_manager_live(pane):
     """Whether a live agent still sits in herdr pane `pane`. herdr unable to say counts as gone: it must not lock a project."""

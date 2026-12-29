@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, io, json, os, sys, tempfile, unittest
+import contextlib, fcntl, io, json, os, sys, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -174,8 +174,10 @@ class TheManagersHerdrSession(unittest.TestCase):
         (self.proj / "results").mkdir(parents=True)
         self.file = self.proj / "results" / "manager.json"
 
-    def claim(self, env, takeover=False, live=False):
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc_fleet, "manager_live", return_value=live):
+    def claim(self, env, takeover=False, live=False, elsewhere=False):
+        """`live` is what this herdr session says of the owner's pane, `elsewhere` what the owner's own says when it is another."""
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc_fleet, "manager_live", return_value=live), \
+                mock.patch.object(fc_herdr, "herdr_live_in", return_value=elsewhere):
             return fc_fleet.manager_claim(self.proj, takeover)
 
     def record(self):
@@ -212,11 +214,51 @@ class TheManagersHerdrSession(unittest.TestCase):
 
     def test_the_owner_claiming_again_fills_in_a_missing_or_different_name_and_keeps_the_rest(self):
         old = {"session": "w1:p1", "since": "10:00", "from": {"session": "w1:p2", "since": "09:00"}}
-        for had in ({}, {"herdr": "work"}):
-            with self.subTest(had):
-                self.file.write_text(json.dumps({**old, **had}))
-                self.assertIsNone(self.claim(self.HERDR))
-                self.assertEqual(self.record(), {**old, "herdr": "personal"})
+        self.file.write_text(json.dumps(old))
+        self.assertIsNone(self.claim(self.HERDR))
+        self.assertEqual(self.record(), {**old, "herdr": "personal"})
+
+    def test_an_owner_in_another_herdr_session_is_asked_about_there_and_never_taken_for_this_pane(self):
+        for pane in ("w1:p1", "w1:p2"):  # the claimer's own number, and one that is live in this session too
+            rec = {"session": pane, "since": "10:00", "herdr": "work"}
+            for alive, says in ((True, ""), (None, "could not ask")):
+                with self.subTest(pane=pane, alive=alive):
+                    self.file.write_text(json.dumps(rec))
+                    with self.assertRaises(SystemExit) as e:
+                        self.claim(self.HERDR, live=False, elsewhere=alive)
+                    self.assertIn(f"herdr pane {pane} in the herdr session work", str(e.exception))
+                    self.assertIn(says, str(e.exception))
+                    self.assertEqual(self.record(), rec)
+                    self.assertEqual(self.claim(self.HERDR, takeover=True, elsewhere=alive), {"from": pane})
+                    self.assertEqual((self.record()["session"], self.record()["herdr"], self.record()["from"]), ("w1:p1", "personal", rec))
+            self.file.write_text(json.dumps(rec))
+            self.assertEqual(self.claim(self.HERDR, live=True, elsewhere=False), {"from": None})  # gone there: replaced as any other
+
+    def test_a_pane_is_looked_for_in_the_other_herdr_session_only_while_that_one_runs(self):
+        agents = {"result": {"agents": [{"pane_id": "w1:p1"}]}}
+        sessions = lambda running: {"sessions": [{"name": "work", "running": running}]}
+        for listed, answer, want in ((sessions(True), agents, True), (sessions(True), {"result": {"agents": []}}, False), (sessions(False), agents, False), ({"sessions": []}, agents, False),
+                                     (sessions(True), {"error": {"code": "protocol"}}, None), ({"error": {}}, agents, None), ([], agents, None)):
+            asked = []
+            def run(argv, **kw):
+                asked.append(argv[1:])
+                return SimpleNamespace(stdout=json.dumps(listed if argv[1:3] == ["session", "list"] else answer), returncode=0)
+            with self.subTest(listed=listed, answer=answer), mock.patch.object(fc_herdr.subprocess, "run", run):
+                self.assertIs(fc_herdr.herdr_live_in("work", "w1:p1"), want)
+                self.assertEqual(asked[1:], [["--session", "work", "agent", "list"]] if listed == sessions(True) else [])
+
+    def test_a_claim_reads_the_record_again_under_the_lock_it_writes_under(self):
+        lock, first = fc_herdr.herdr_manager_lock, {"session": "w1:p2", "since": "10:00", "herdr": "personal"}
+        @contextlib.contextmanager
+        def waits(proj):
+            with lock(proj):
+                self.file.write_text(json.dumps(first))  # what the claim it waited for wrote
+                with open(self.file.with_name("manager.lock"), "a") as f, self.assertRaises(BlockingIOError):
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                yield
+        with mock.patch.object(fc_herdr, "herdr_manager_lock", waits), self.assertRaises(SystemExit):
+            self.claim(self.HERDR, live=True)
+        self.assertEqual(self.record(), first)
 
     def test_the_owner_claiming_again_writes_nothing_when_nothing_would_change(self):
         for rec, env in (({"herdr": "personal"}, self.HERDR), ({"herdr": "default"}, {**self.HERDR, "HERDR_SESSION": ""})):
@@ -227,8 +269,8 @@ class TheManagersHerdrSession(unittest.TestCase):
 
     def test_a_takeover_in_herdr_keeps_from_and_records_the_herdr_session(self):
         self.file.write_text(json.dumps({"session": "w1:p2", "since": "10:00", "herdr": "work"}))
-        self.assertEqual(self.claim(self.HERDR, takeover=True, live=True), {"from": "w1:p2"})
-        self.assertEqual((self.record()["from"], self.record()["herdr"]), ({"session": "w1:p2", "since": "10:00"}, "personal"))
+        self.assertEqual(self.claim(self.HERDR, takeover=True, elsewhere=True), {"from": "w1:p2"})
+        self.assertEqual((self.record()["from"], self.record()["herdr"]), ({"session": "w1:p2", "since": "10:00", "herdr": "work"}, "personal"))
 
     def test_a_claim_names_the_conversation_herdr_gives_only_when_it_is_the_callers_own(self):
         claude, pi = {"agent": "claude", "value": "a-1"}, {"agent": "pi", "value": "/x/1.jsonl"}

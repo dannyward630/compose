@@ -247,6 +247,59 @@ class ParkedWatch(Seat):
         self.assertEqual((self.owner("chat-ui"), self.herdr.prompts[0][0]), (NEW, OLD))
 
 
+class AnotherHerdrSession(Seat):
+    """The manager sits in pane OLD of the herdr session `work`; this one, `default`, has a pane of that number too."""
+    def setUp(self):
+        super().setUp()
+        self.told, self.alive = [], True
+        for name, new in (("herdr_live_in", lambda name, pane: self.alive), ("herdr_in", lambda name, *args: self.told.append((name, *args)) or {})):
+            pa = mock.patch.object(fc.fc_herdr, name, new); pa.start(); self.addCleanup(pa.stop)
+        for name in ("chat-ui", "billing"):
+            (self.proj(name) / "results" / "manager.json").write_text(json.dumps({"session": OLD, "since": "10:00", "herdr": "work"}))
+        with self.as_session(OLD, HERDR_SESSION="work"):
+            fc.fc_manager.factory_claim(self.repo)
+
+    def test_a_pane_of_the_same_number_is_not_the_manager(self):
+        with self.as_session(OLD):
+            self.assertFalse(fc.fc_manager.is_manager(self.repo, OLD))
+            (line,) = fc.fc_manager.owner_lines(self.proj("chat-ui"))
+            self.assertTrue(line.startswith(f"event owner=other pane={OLD} herdr=work "), line)
+            seats = fc.fc_manager.seat_lines(self.repo, [self.proj("chat-ui")])
+            self.assertEqual(seats[0], f"engineering manager  herdr pane {OLD} in the herdr session work runs chat-ui, the factory")
+            self.assertIn("runs nothing here", seats[1])
+            self.assertEqual(fc.fc_manager.project_line(self.proj("chat-ui"), {OLD: {}}), f"  manager  herdr pane {OLD} in the herdr session work")
+            with self.assertRaises(SystemExit):
+                fc.fc_manager.factory_claim(self.repo)
+        with self.as_session(OLD, HERDR_SESSION="work"):
+            self.assertTrue(fc.fc_manager.is_manager(self.repo, OLD))
+
+    def test_a_takeover_carries_all_it_held_and_tells_it_in_its_own_session(self):
+        said = self.claim(OLD, "chat-ui", takeover=True)
+        state = fc.fc_factorystate.load_state(self.repo)
+        self.assertEqual((state["manager_pane"], state["manager_herdr"]), (OLD, "default"))
+        self.assertEqual(self.herdr.prompts, [])
+        ((name, *args),) = self.told
+        self.assertEqual((name, args[:3]), ("work", ["agent", "prompt", OLD]))
+        self.assertIn(f"herdr pane {OLD} of the herdr session default took over chat-ui, billing and the factory", args[3])
+        self.assertIn(f"herdr pane {OLD} in the herdr session work; it was told to stop", said)
+        with self.as_session(OLD, HERDR_SESSION="work"):
+            self.assertFalse(fc.fc_manager.is_manager(self.repo, OLD))
+            (line,) = fc.fc_manager.owner_lines(self.proj("chat-ui"))
+            self.assertTrue(line.startswith("event owner=taken"), line)
+
+    def test_a_factory_seat_taken_while_this_claim_judged_the_old_one_is_judged_again(self):
+        self.alive, edit = False, fc.fc_factorystate.edit
+        def first(repo):
+            with edit(repo) as state:
+                state.update(manager_pane="w1:p3", manager_herdr="default")
+            fc.fc_factorystate.edit = edit
+            return edit(repo)
+        self.herdr.live.append("w1:p3")
+        with mock.patch.object(fc.fc_factorystate, "edit", first), self.as_session(NEW), self.assertRaises(SystemExit):
+            fc.fc_manager.factory_claim(self.repo)
+        self.assertEqual(fc.fc_factorystate.load_state(self.repo)["manager_pane"], "w1:p3")
+
+
 class FactorySeat(Seat):
     def claim(self, pane, takeover=False):
         err = io.StringIO()

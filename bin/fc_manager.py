@@ -2,7 +2,7 @@
 `compose status` leads with so a session that is not the manager finds the one that is.
 fc_herdr keeps the record of one project (results/manager.json); a session is one manager, so a takeover moves everything the
 old session held in the repo, and tells it, instead of leaving two half managers."""
-import json, os, sys
+import contextlib, json, os, sys
 from pathlib import Path
 import fc_core, fc_harness, fc_herdr, fc_fleet, fc_factorystate, fc_compactlog, fc_hooks
 
@@ -12,13 +12,24 @@ TOLD = ("compose: the engineering manager session in {where} {new} took over {wh
         "statement. Its teammates now report to {new}. Anything else you manage stays yours. If the product owner wants {them} back they "
         "will say so; then run the same command with --takeover.")
 
-def tell(pane, text):
-    """Prompt the session in pane `pane`; whether herdr took it (a pane at a question dialog refuses, and the session's watch says it too)."""
-    return fc_fleet.prompt(pane, text)[1] is None
+def tell(pane, text, other=None):
+    """Prompt the session in pane `pane`, of the herdr session `other` when it is not in this one; whether herdr took it (a pane at a
+    question dialog refuses, and the session's watch says it too)."""
+    if not other:
+        return fc_fleet.prompt(pane, text)[1] is None
+    told = fc_herdr.herdr_in(other, "agent", "prompt", pane, text) is not None
+    if told:
+        with contextlib.suppress(OSError):
+            fc_compactlog.typed(pane, text)  # as fc_herdr logs its own: the compactor must not take it for the product owner's
+    return told
 
-def held_by(repo, pane):
-    """The project directories of this repository whose manager record names pane `pane`."""
-    return [proj for _, (_, proj) in sorted(fc_core.all_projects(Path(repo)).items()) if fc_fleet.manager_record(proj).get("session") == pane]
+def names(rec, pane, other=None):
+    """Whether a manager record names pane `pane` of this herdr session, or of the herdr session `other`: each numbers its panes from w1:p1."""
+    return rec.get("session") == pane and fc_herdr.herdr_elsewhere(rec) == other
+
+def held_by(repo, pane, other=None):
+    """The project directories of this repository whose manager record `names` pane `pane`."""
+    return [proj for _, (_, proj) in sorted(fc_core.all_projects(Path(repo)).items()) if names(fc_fleet.manager_record(proj), pane, other)]
 
 def started_in(proj, pane):
     """The names of the teammates in project directory `proj` whose crew record says pane `pane` started them."""
@@ -37,15 +48,23 @@ def manager_projects(repo, pane):
     where a teammate it started is still live (a manager that has not run `compose manage` yet still owns the teammates it started)."""
     held = set(held_by(repo, pane))
     started = {proj: started_in(proj, pane) for _, (_, proj) in fc_core.all_projects(Path(repo)).items() if proj not in held}
-    started = {proj: names for proj, names in started.items() if names}
+    started = {proj: crew for proj, crew in started.items() if crew and fc_fleet.manager_record(proj).get("session") != pane}  # one it does name is of another herdr session
     if started:
         live = {a.get("name") for a in fc_fleet.live_agents()}
-        held.update(proj for proj, names in started.items() if live.intersection(names))
+        held.update(proj for proj, crew in started.items() if live.intersection(crew))
     return sorted(held, key=lambda proj: Path(proj).name)
+
+def factory_seat(state):
+    """The factory's manager seat in the shape of a project's record."""
+    return {"session": state["manager_pane"], "herdr": state["manager_herdr"]}
+
+def sit(state):
+    """Give the factory's seat in `state` to this session."""
+    state.update(manager_pane=fc_core.session_id(), manager_herdr=fc_herdr.herdr_name() if fc_herdr.herdr_env() else None)
 
 def holds_factory(repo, pane):
     """Whether pane `pane` holds the factory's manager seat."""
-    return fc_factorystate.load_state(repo)["manager_pane"] == pane
+    return names(factory_seat(fc_factorystate.load_state(repo)), pane)
 
 def is_manager(repo, pane):
     """Whether pane `pane` (None when the session is in no pane) is an engineering manager session."""
@@ -55,12 +74,12 @@ def manager_handoff(repo, pane):
     """Where the manager session in pane `pane` writes the handoff its next window starts from, beside the repository's link file."""
     return fc_core.repo_link(repo).with_name(f"manager-{fc_compactlog.safe(pane)}-handoff.md")
 
-def take_factory(repo, old):
-    """Move the factory's manager seat from pane `old` to this session; whether `old` held it."""
-    if fc_factorystate.load_state(repo)["manager_pane"] != old:
+def take_factory(repo, old, other=None):
+    """Move the factory's manager seat from pane `old` (of the herdr session `other`) to this session; whether `old` held it."""
+    if not names(factory_seat(fc_factorystate.load_state(repo)), old, other):
         return False
     with fc_factorystate.edit(repo) as state:
-        state["manager_pane"] = fc_core.session_id()
+        sit(state)
     return True
 
 HOOKS = ("guard", "skillcheck", "reenter", "rewake", "compactor")  # what hooks run, and what those start: they run in any agent's session, asked for or not
@@ -81,9 +100,15 @@ def note_conversation(cmd, repo):
                and rec.get("herdr") == fc_herdr.herdr_name() and rec.get("conversation") not in mine}
         if old and (said := fc_herdr.herdr_conversation()) and said["conversation"] in mine:
             for p, rec in old.items():
-                fc_herdr.herdr_manager_write(p, {**rec, **said}, backfill=True)
+                with fc_herdr.herdr_manager_lock(p):
+                    if fc_fleet.manager_record(p) == rec:  # else a claim moved it meanwhile
+                        fc_herdr.herdr_manager_write(p, {**rec, **said}, backfill=True)
     except (Exception, SystemExit):
         pass
+
+def here(other):
+    """This session's pane as a message to the herdr session `other` names it; None for one to this same herdr session."""
+    return fc_core.session_id() + (f" of the herdr session {fc_herdr.herdr_name()}" if other and fc_herdr.herdr_env() else "")
 
 def claim(proj, takeover=False, repo=None, hook=False):
     """Claim the project for this session (fc_herdr.herdr_manager_claim) and label its pane `manager: <slug>`. A takeover from a live session
@@ -98,36 +123,40 @@ def claim(proj, takeover=False, repo=None, hook=False):
         fc_fleet.name_manager(proj)
         return
     repo = Path(repo) if repo else proj.parent.parent
-    moved = [proj, *[p for p in held_by(repo, old) if p != proj]]
+    was = fc_fleet.manager_record(proj).get("from") or {"session": old}
+    other = fc_herdr.herdr_elsewhere(was)
+    moved = [proj, *[p for p in held_by(repo, old, other) if p != proj]]
     for p in moved[1:]:
         fc_fleet.manager_claim(p, True)
     for p in moved:
         fc_fleet.unname_manager(p.name)  # off the old pane's label (and off ours, for the name below to put it back once)
         fc_fleet.name_manager(p)
-    names = [p.name for p in moved]
-    factory = take_factory(repo, old)
-    what = ", ".join(names) + (" and the factory" if factory else "")
-    told = tell(old, TOLD.format(where=fc_fleet.pane_word(), new=fc_core.session_id(), what=what, at=fc_fleet.manager_record(proj).get("since", "?"), them="them" if len(names) > 1 or factory else "it"))
-    print(f"took over {what} from the engineering manager session in {fc_fleet.pane_word()} {old}; "
-          + ("it was told to stop." if told else "it could not be prompted (its pane is busy); its watch and its next compose command tell it."), file=sys.stderr)
+    factory = take_factory(repo, old, other)
+    what = ", ".join(p.name for p in moved) + (" and the factory" if factory else "")
+    told = tell(old, TOLD.format(where=fc_fleet.pane_word(), new=here(other), what=what, at=fc_fleet.manager_record(proj).get("since", "?"), them="them" if len(moved) > 1 or factory else "it"), other)
+    print(f"took over {what} from the engineering manager session in {fc_fleet.owner_pane(was)}; "
+          + ("it was told to stop." if told else f"it could not be prompted ({'that herdr session did not take it' if other else 'its pane is busy'}); its watch and its next compose command tell it."), file=sys.stderr)
 
 def factory_claim(repo, takeover=False):
     """The factory's manager seat (`factory.json` manager_pane) goes to the session that watches it, as one session per project does. Another
     session's live pane refuses unless `takeover`, which prompts that session to stop; a session outside herdr only records its pane."""
     mine = fc_core.session_id()
-    state = fc_factorystate.load_state(repo)
-    old = state["manager_pane"]
-    if not mine or old == mine:
+    seat = factory_seat(fc_factorystate.load_state(repo))
+    old, other = seat["session"], fc_herdr.herdr_elsewhere(seat)
+    if not mine or names(seat, mine):
         return
-    live = bool(old) and fc_fleet.inside() and not os.environ.get("COMPOSE_ROLE") and fc_fleet.manager_live(old)
+    live = bool(old) and fc_fleet.inside() and not os.environ.get("COMPOSE_ROLE") and fc_fleet.owner_live(seat) is not False
     if live and not takeover:
-        sys.exit(f"the factory is watched by another engineering manager session ({fc_fleet.pane_word()} {old}): two sessions both acting on its events would answer "
+        sys.exit(f"the factory is watched by another engineering manager session ({fc_fleet.owner_pane(seat)}): two sessions both acting on its events would answer "
                  "the same offers twice. From here you may look (`compose factory status`). To watch it from this session instead, run the same command with --takeover.")
     with fc_factorystate.edit(repo) as disk:
-        disk["manager_pane"] = mine
+        if judged := factory_seat(disk) == seat:
+            sit(disk)
+    if not judged:  # another session took the seat meanwhile
+        return factory_claim(repo, takeover)
     if live:
-        told = tell(old, TOLD.format(where=fc_fleet.pane_word(), new=mine, what="the factory", at=fc_core.now(), them="it"))
-        print(f"took over the factory from the engineering manager session in {fc_fleet.pane_word()} {old}; " + ("it was told to stop." if told else "it could not be prompted."), file=sys.stderr)
+        told = tell(old, TOLD.format(where=fc_fleet.pane_word(), new=here(other), what="the factory", at=fc_core.now(), them="it"), other)
+        print(f"took over the factory from the engineering manager session in {fc_fleet.owner_pane(seat)}; " + ("it was told to stop." if told else "it could not be prompted."), file=sys.stderr)
 
 def owner_lines(proj, watching=False):
     """The line a session gets about a project it does not hold. A parked `watch` (`watching`) of a session that lost the project gets
@@ -135,14 +164,15 @@ def owner_lines(proj, watching=False):
     while the holder's pane lives. [] for a crew teammate, the holder itself, and a project nobody holds."""
     mine, rec = fc_core.session_id(), fc_fleet.manager_record(proj)
     holder = rec.get("session")
-    if os.environ.get("COMPOSE_ROLE") or not mine or not holder or holder == mine:
+    if os.environ.get("COMPOSE_ROLE") or not mine or not holder or names(rec, mine):
         return []
-    if watching or (rec.get("from") or {}).get("session") == mine:
-        return [f"event owner=taken project={Path(proj).name} pane={holder} since={rec.get('since')!r}  (another engineering manager session took this project over "
+    at = f"pane={holder}" + (f" herdr={other}" if (other := fc_herdr.herdr_elsewhere(rec)) else "")
+    if watching or names(rec.get("from") or {}, mine):
+        return [f"event owner=taken project={Path(proj).name} {at} since={rec.get('since')!r}  (another engineering manager session took this project over "
                 f"from this one: the hook parks no watch for it any more; start no teammate there, drop any open question about it, and ask the product owner "
                 f"nothing more about it; `compose status` shows where the manager is)"]
-    if fc_fleet.manager_live(holder):
-        return [f"event owner=other pane={holder} since={rec.get('since')!r}  (another engineering manager session drives this project: look "
+    if fc_fleet.owner_live(rec) is not False:
+        return [f"event owner=other {at} since={rec.get('since')!r}  (another engineering manager session drives this project: look "
                 f"here, do not start teammates or a watch; --takeover on `crew start` or `watch` moves it to this session)"]
     return []
 
@@ -167,25 +197,31 @@ def seat_lines(repo, projects):
     one of them, the line saying so and how to reach or replace the manager. Nothing outside herdr unless a record exists."""
     held, mine = {}, fc_core.session_id() if not os.environ.get("COMPOSE_ROLE") else None
     for proj in projects:
-        held.setdefault(fc_fleet.manager_record(proj).get("session"), []).append(Path(proj).name)
-    if pane := fc_factorystate.load_state(repo)["manager_pane"]:
-        held.setdefault(pane, []).append("the factory")
-    free = held.pop(None, [])
+        rec = fc_fleet.manager_record(proj)
+        held.setdefault((rec.get("session"), fc_herdr.herdr_elsewhere(rec)), []).append(Path(proj).name)
+    seat = factory_seat(fc_factorystate.load_state(repo))
+    if seat["session"]:
+        held.setdefault((seat["session"], fc_herdr.herdr_elsewhere(seat)), []).append("the factory")
+    free = held.pop((None, None), [])
     if not held and not (free and fc_fleet.inside()):
         return []
     agents, labels = panes()
-    out = [f"engineering manager  {where(p, agents, labels)} runs {', '.join(names)}" + ("  <- this session" if p == mine else "") for p, names in held.items()]
+    out = [f"engineering manager  {fc_fleet.owner_pane({'session': p, 'herdr': other}) if other else where(p, agents, labels)} runs {', '.join(what)}"
+           + ("  <- this session" if p == mine and not other else "") for (p, other), what in held.items()]
     if free:
         out.append(f"engineering manager  none yet for {', '.join(free)}: the first crew start or continuous watch from a manager session claims it")
-    if mine and mine not in held and held:
+    if mine and (mine, None) not in held and held:
         out.append(f"this session is {fc_fleet.pane_word()} {mine} and runs nothing here: ask the manager's pane above, or take over with --takeover on `crew start` or `watch` "
                    "(it moves everything that session runs, the factory too)")
     return out
 
 def project_line(proj, agents):
     """The one status line under a project that says which session manages it; "" when none does and herdr is not in use."""
-    pane = fc_fleet.manager_record(proj).get("session")
+    rec = fc_fleet.manager_record(proj)
+    pane = rec.get("session")
     if not pane:
         return "  manager  none yet" if fc_fleet.inside() else ""
+    if fc_herdr.herdr_elsewhere(rec):
+        return f"  manager  {fc_fleet.owner_pane(rec)}"
     state = " (this session)" if pane == fc_core.session_id() else "" if agents is None else " (live)" if pane in agents else " (gone)"
     return f"  manager  {fc_fleet.pane_word()} {pane}{state}"

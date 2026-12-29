@@ -135,8 +135,12 @@ A pi or Grok manager's is brought up to date only by its next `crew start`, `cre
 No hook writes it, since a hook runs in whichever agent sits in the pane.
 A manager with projects in several repositories is renewed in the one its command reads, and in the others by its next command there.
 The same from another session while that pane still holds a live agent refuses, naming the pane; `watch --now` and `status --digest` stay read-only and `--takeover` moves the claim and the owner's teammates to the new session.
+Every herdr session numbers its panes from `w1:p1`, so the record also names the herdr session (`herdr`), and a pane of the same number in another one is not the owner.
+An owner in another herdr session is looked for there, read only: `herdr session list` says whether that session runs, and only then is it asked for its agents.
+When it cannot say, the claim is refused as for a live owner, and `--takeover` still works; a takeover prompts the old owner in its own session.
+Two sessions that claim at once take turns (`results/manager.lock`), so the second finds the first.
 An owner whose pane is gone is replaced silently, and outside herdr nothing is claimed.
-A session is one engineering manager, so `--takeover` from a live session moves everything that session ran in the repository: every other project it held and the factory's seat (`manager_pane` in `factory.json`) come with it.
+A session is one engineering manager, so `--takeover` from a live session moves everything that session ran in the repository: every other project it held and the factory's seat (`manager_pane` and `manager_herdr` in `factory.json`) come with it.
 Splitting them would leave two half managers, each answering part of the same product owner's questions.
 Projects of other repositories are not visible from here and stay where they are.
 The old session is told at once: compose prompts its pane (`herdr agent prompt`) naming the new pane and what moved, and says the hook parks no watch for it any more, to start nothing there, and to ask the product owner nothing more about it.
