@@ -135,6 +135,38 @@ class Doors(unittest.TestCase):
         self.ask("mutation($id: String!) { commentDelete(id: $id) { success } }", {"id": uid(10, 1)})
         self.assertEqual([c["body"] for c in linear_world.COMMENTS], ["Done"])
 
+    def unblock(self, by, blocked):
+        return self.ask("mutation($id: String!) { issueRelationDelete(id: $id) { success } }", {"id": fc_linearagent.relation_id("blocks", uid(9, by), uid(9, blocked))})
+
+    def test_a_relation_is_made_in_its_direction(self):
+        for type in ("blocks", "duplicate"):
+            self.ask("mutation($a: String!, $b: String!) { issueRelationCreate(input: {issueId: $a, relatedIssueId: $b, type: %s}) { success } }" % type, {"a": uid(9, 6), "b": uid(9, 5)})
+        self.assertEqual([a["issueRelations"] for a in self.sent()], [[{"isBlocking": uid(9, 5)}], [{"isDuplicateOf": uid(9, 5)}]])
+
+    def test_only_the_relation_named_is_gone_after_a_removal(self):
+        self.unblock(3, 4)
+        self.assertEqual(len(self.sent()), 1)
+        linear_world.OTHERS.append(("related", uid(9, 2), uid(9, 5)))
+        self.unblock(2, 5)  # through both doors, so the other relation has to be there after
+        with self.assertRaisesRegex(RuntimeError, "^Entity not found: IssueRelation$"):
+            self.unblock(2, 5)
+        self.assertEqual(len(self.sent()), 3)
+
+    def test_a_removal_that_would_cost_another_relation_is_refused(self):
+        linear_world.OTHERS.append(("duplicate", uid(9, 2), uid(9, 5)))
+        with self.assertRaisesRegex(RuntimeError, "ENG-2 and ENG-5 have another relation too.*nothing was changed"):
+            self.unblock(2, 5)
+        self.assertEqual(self.sent(), [])
+
+    def test_a_removal_that_stops_half_way_names_what_may_be_missing(self):
+        linear_world.OTHERS.append(("related", uid(9, 5), uid(9, 2)))
+        blocked, before = linear_world.ISSUES[4], list(linear_world.OTHERS)
+        for faults, error in (([None, "cut"], ConnectionError), ([None, None, "cut"], ConnectionError), ([None, None, 400], RuntimeError)):
+            with self.subTest(faults):
+                blocked["blockedBy"], linear_world.OTHERS[:], self.ask.kit.faults = [uid(9, 2)], before, list(faults)
+                with self.assertRaisesRegex(error, "add it if .*: ENG-2 is related to ENG-5"):
+                    self.unblock(2, 5)
+
     # ---------- group: comments, projects, milestones, documents ----------
 
 

@@ -221,7 +221,8 @@ def _viewer(door, field):
 for _tool, _inputs in {
         "RetrieveEntities": ["entities.type", "entities.id", "selectByType"],
         "ListIssueLabels": ["view.type", "view.team.id", "includeGroups", "limit", "skip", "select"],
-        "UpdateIssue": ["issue.id", "title", "priority", "state.id", "assignee.id", "milestone.id", "parent.id", "project.id", "labels.type", "labels.ids", "description.type", "description.value"],
+        "UpdateIssue": ["issue.id", "title", "priority", "state.id", "assignee.id", "milestone.id", "parent.id", "project.id", "labels.type", "labels.ids", "description.type", "description.value",
+                        "issueRelations.isBlocking", "issueRelations.isBlockedBy", "issueRelations.isRelatedTo", "issueRelations.isDuplicateOf", "issueRelations.unrelatedTo"],
         "CreateIssue": ["title", "description", "team.id", "project.id", "state.id", "labels.id", "priority", "milestone.id", "assignee.id", "parent.id"],
         "PostComment": ["body", "target.type", "target.id"],
         "DeleteComment": ["comment.id"],
@@ -361,6 +362,68 @@ def _comment_create(door, field):
 def _comment_delete(door, field):
     _asks(field, success=())
     _change(door, "DeleteComment", {"comment": {"id": field.arguments["id"]}}, [])
+    return {"success": True}
+
+RELATIONS = {  # a relation as a ticket shows it, in small letters alone -> (GraphQL's type, whether the ticket is its `issue`). To confirm with the real server
+    "blocks": ("blocks", True), "blocking": ("blocks", True), "blockedby": ("blocks", False), "related": ("related", True), "relatedto": ("related", True),
+    "duplicate": ("duplicate", True), "duplicateof": ("duplicate", True), "duplicatedby": ("duplicate", False), "similar": ("similar", True)}
+PUT_BACK = {("blocks", True): ("isBlocking", "blocks"), ("blocks", False): ("isBlockedBy", "is blocked by"), ("related", True): ("isRelatedTo", "is related to")}
+
+def relation(shown):
+    """What RELATIONS says of a relation's type as a ticket shows it ("blockedBy", "Blocked by", "is_blocked_by"). Changed for another word."""
+    word = re.sub(r"[^a-z]", "", str(shown).lower())
+    if (known := RELATIONS.get(word) or RELATIONS.get(word[2:] if word.startswith("is") else "")) is None:
+        raise Changed
+    return known
+
+def relation_id(type, issue, related):
+    """The id the door gives out for a relation, since the tools have none: GraphQL's type and the UUIDs of its `issue` and its `relatedIssue`.
+    Whoever reads relations gives this one, and issueRelationDelete takes it apart."""
+    return f"{type}:{issue}:{related}"
+
+@root("issueRelationCreate", "mutation")
+def _relation_create(door, field):
+    _asks(field, success=())
+    given = field.arguments["input"]
+    if extra := set(given) ^ {"issueId", "relatedIssueId", "type"}:
+        raise Unknown(min(extra))
+    how = {"blocks": "isBlocking", "duplicate": "isDuplicateOf"}.get(given["type"])
+    if not how:
+        raise Unknown(given["type"])
+    a, b = _uuid(door, given["issueId"]), _uuid(door, given["relatedIssueId"])
+    _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{how: b}]}, [a, b])  # both: a duplicate may move to another state
+    return {"success": True}
+
+@root("issueRelationDelete", "mutation")
+def _relation_delete(door, field):
+    """Linear only takes off every relation between two tickets at once, so what else is between them is put back after. What cannot be put back
+    as it was (a duplicate moves its ticket to another state) keeps the whole change from being sent."""
+    _asks(field, success=())
+    type, a, b = (*str(field.arguments["id"]).split(":"), "", "")[:3]
+    if not (_UUID.fullmatch(a) and _UUID.fullmatch(b)):
+        raise Unknown(field.arguments["id"])
+    row, shown = _every(door, a, "relations", {"type": True, "issue": {"select": {"id": True, "identifier": True}}}, {"identifier": True})
+    if any(r["issue"] is not None and not (isinstance(r["issue"], dict) and r["issue"].get("id")) for r in shown):
+        raise Changed
+    between = [r for r in shown if r["issue"] and r["issue"]["id"].lower() == b.lower()]
+    others = [relation(r["type"]) for r in between]
+    if (type, True) not in others:
+        raise RuntimeError("Entity not found: IssueRelation")
+    others.remove((type, True))
+    one, other = row["identifier"], between[0]["issue"].get("identifier") or "the other ticket"
+    if any(o not in PUT_BACK for o in others):
+        raise RuntimeError(f"{one} and {other} have another relation too, which Compose could not put back after this one is taken off, so nothing was changed. Take it off in Linear.")
+    rest = " and ".join(f"{one} {PUT_BACK[o][1]} {other}" for o in others)
+    try:
+        _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{"unrelatedTo": b}]}, [a, b])
+    except OSError as e:
+        raise ConnectionError(f"{e}. Look in Linear whether this is still there, and add it if not: {rest}") from e if rest else e
+    if others:
+        try:
+            _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{PUT_BACK[o][0]: b} for o in others]}, [a, b])
+        except (OSError, RuntimeError) as e:
+            raise (ConnectionError if isinstance(e, OSError) else RuntimeError)(
+                f"The relation was taken off, but another one between the two tickets went with it and may be missing now. Look in Linear, and add it if it is: {rest} ({e})") from e
     return {"success": True}
 
 

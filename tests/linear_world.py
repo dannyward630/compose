@@ -136,10 +136,19 @@ def _window(rows, how):
     at, most = (how.get("offset", 0), how.get("limit", 50)) if isinstance(how, dict) else (0, 50)
     return {"page": {"offset": at, "count": len(rows[at:at + most]), "totalCount": len(rows), "hasMore": at + most < len(rows)}, "items": rows[at:at + most]}
 
+OTHERS = []  # (type, issue, relatedIssue) of every relation that does not block
+DATA.append(OTHERS)
+
+def _relations(i):
+    out = [("blockedBy", b) for b in i["blockedBy"]] + [("blocks", x["id"]) for x in ISSUES if i["id"] in x["blockedBy"]]
+    out += [(type, b if a == i["id"] else a) for type, a, b in OTHERS if i["id"] in (a, b)]
+    return [{"type": type, "issue": {"id": id, "identifier": _by(ISSUES, id)["identifier"]}} for type, id in out]
+
 def _ticket_row(i, asked):
     """A ticket as the tool shows it. The merge keeps the reading group's when that one has these fields too."""
     whole = {"id": i["id"], "identifier": i["identifier"], "description": i["description"], "team": {"id": i["team"]},
-             "labels": _window([{"id": l["id"], "name": l["name"], "parent": l["parent"] and {"id": l["parent"]}} for l in (_by(LABELS, x) for x in i["labels"])], asked.get("labels"))}
+             "labels": _window([{"id": l["id"], "name": l["name"], "parent": l["parent"] and {"id": l["parent"]}} for l in (_by(LABELS, x) for x in i["labels"])], asked.get("labels")),
+             "relations": _window(_relations(i), asked.get("relations"))}
     return {name: whole[name] for name in asked}
 
 def _tickets(a):
@@ -164,6 +173,17 @@ def _put_fields(ticket, given):
         else:
             ticket[FIELD.get(name, name)] = value
 
+def _relate(ticket, how, other):
+    if how == "unrelatedTo":
+        for one, two in ((ticket, other), (_by(ISSUES, other), ticket["id"])):
+            one["blockedBy"] = [b for b in one["blockedBy"] if b != two]
+        OTHERS[:] = [o for o in OTHERS if {*o[1:]} != {ticket["id"], other}]
+    elif how in ("isBlocking", "isBlockedBy"):
+        blocked, by = (_by(ISSUES, other), ticket["id"]) if how == "isBlocking" else (ticket, other)
+        blocked["blockedBy"].append(by)
+    else:
+        OTHERS.append(({"isRelatedTo": "related", "isDuplicateOf": "duplicate"}[how], ticket["id"], other))
+
 def _update_ticket(a):
     ticket = _by(ISSUES, a["issue"]["id"])
     _put_fields(ticket, _as_key(a))
@@ -171,6 +191,8 @@ def _update_ticket(a):
         _put_fields(ticket, {"addedLabelIds" if step["type"] == "add" else "removedLabelIds": step["ids"]})
     if "description" in a:
         ticket["description"] = a["description"][0]["value"]
+    for step in a.get("issueRelations", ()):
+        _relate(ticket, *next(iter(step.items())))
     return {"issue": {"id": ticket["id"], "identifier": ticket["identifier"]}}
 
 def _update_by_key(a):
@@ -197,6 +219,18 @@ TOOLS.update({"CreateIssue": lambda a: {"issue": _new_ticket({**_as_key(a), "tea
               "PostComment": lambda a: {"comment": _comment(a["target"]["id"], a["body"]) and {"id": uid(10, 9)}}, "DeleteComment": lambda a: _uncomment(a["comment"]["id"])})
 CHANGES.update({"issueCreate": lambda a: {"success": True, "issue": _new_ticket(a["input"])}, "commentCreate": lambda a: _comment(a["input"]["issueId"], a["input"]["body"]),
                 "commentDelete": lambda a: _uncomment(a["id"])})
+
+def _relate_by_key(a):
+    a = a["input"]
+    _relate(_by(ISSUES, a["issueId"]), {"blocks": "isBlocking", "duplicate": "isDuplicateOf"}[a["type"]], a["relatedIssueId"])
+    return {"success": True}
+
+def _unblock_by_key(a):
+    _, by, blocked = a["id"].split(":")  # the door's own id, since the two doors do not share one
+    _by(ISSUES, blocked)["blockedBy"].remove(by)
+    return {"success": True}
+
+CHANGES.update({"issueRelationCreate": _relate_by_key, "issueRelationDelete": _unblock_by_key})
 
 
 # ---------- group: comments, projects, milestones, documents ----------
