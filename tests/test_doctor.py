@@ -593,7 +593,7 @@ class Json(unittest.TestCase):
                 self.assertEqual(fc.fc_ready.account("openrouter", "ok", {"data": {}}), shown(kind, ws))
 
     def test_tools_linear_changed_are_a_problem_of_a_sign_in_and_a_warning_and_never_of_a_key(self):
-        path, look = self.home / "auth.json", mock.Mock(side_effect=lambda p, holder: fc_lineartools.keep(p, holder, at=time.time(), altered=["X"]))
+        path, look = self.home / "auth.json", mock.Mock(side_effect=lambda p, holder, seconds: fc_lineartools.keep(p, holder, at=time.time(), altered=["X"]))
         with mock.patch.object(fc.fc_config, "AUTH_PATH", path), mock.patch.object(fc_steps, "STEPS", ()), mock.patch.object(fc_lineartools, "_look", look), \
                 mock.patch.object(fc.fc_init, "check_key", return_value=("ok", None, {})):
             fc_auth.write_auth(path, {"workspaces": {"work": {"linear": "lin-key"}}})
@@ -606,6 +606,10 @@ class Json(unittest.TestCase):
             out = fc.fc_ready.report()
             self.assertEqual((out["keys"]["linear"], out["accounts"]["linear"]["problem"], "problem" in out["accounts"]["openrouter"]), ("ok", fc_lineartools.CHANGED, False))
             self.assertEqual((fc.fc_init.key_problems(), look.call_count), (([], ["WARNING: " + fc_lineartools.CHANGED]), 1))
+            self.assertGreater(look.call_args[0][2], 15)  # the seconds a doctor's look gets, and those of a start of run or verify
+            fc_lineartools.keep(path, "default", at=0, altered=[], failed=0)
+            fc.fc_init.key_problems()
+            self.assertLessEqual(look.call_args[0][2], fc_lineartools.LOOK_SECONDS)
 
     def test_a_reply_cut_off_or_of_another_shape_is_unchecked(self):
         for reply in (http.client.IncompleteRead(b"{"), Answer({"data": [1]}), Answer({"data": {"limit_remaining": "0"}})):

@@ -5,14 +5,15 @@ from pathlib import Path
 import fc_auth, fc_linearmcp, fc_pace, fc_signlinear
 
 CHANGED = "Linear changed how its tools work, and this compose is older than that change. Update compose, or use a key meanwhile."
-LOOK_SECONDS = 5  # all the time a look may take
+LOOK_SECONDS = 5  # all the time a look may take in a command
+DOCTOR_SECONDS = 20  # and in the doctor, whose report has 30
 AGAIN = 600       # seconds until a look that failed, or one that found something, is made again
 WEEK = 7 * 86400  # seconds the entry of another version of compose is kept
 # the version of the whole second door: its files decide what is sent and what is altered
 VERSION = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(Path(__file__).parent.glob("fc_linear*.py")))).hexdigest()[:12]
 
 EXPECTED = {}  # tool -> examples of the arguments compose calls it with, as it sends them: see expect()
-ID, TEXT = "00000000-0000-4000-8000-000000000001", "text"  # stand-ins in an example, for an id and for any other text that varies
+ID, TEXT = "00000000-0000-4000-8000-000000000001", "A sentence as a person would write it."  # stand-ins in an example, for an id and for any other text that varies
 
 
 class Changed(RuntimeError):
@@ -94,13 +95,12 @@ def keep(path, holder, **new):
     others = {version: e for version, e in _entries(path, holder).items() if abs(time.time() - max(e["at"], e["failed"])) < WEEK}
     fc_auth.write_auth(fc_signlinear.tools_file(path, holder), {**others, VERSION: {**kept(path, holder), **new}})
 
-def _look(path, holder):
+def _look(path, holder, seconds):
     """Ask for the list, compare it and keep what was found, or that it failed, which leaves what was found before as it is."""
     try:
-        listed = fc_linearmcp.tools(path, holder, LOOK_SECONDS)
-        names = {t.get("name") for t in listed}
-        if not EXPECTED or 2 * len(names & set(EXPECTED)) < len(EXPECTED):
-            raise RuntimeError("this is no list to judge by")
+        listed = fc_linearmcp.tools(path, holder, seconds)
+        if not EXPECTED or not listed:
+            raise RuntimeError("there is nothing to compare")
         new = {"at": time.time(), "altered": altered(listed), "failed": 0}
     except Exception:  # noqa: BLE001  no look stops a command
         new = {"failed": time.time()}
@@ -109,16 +109,18 @@ def _look(path, holder):
 def _recent(when):
     return 0 <= time.time() - when < AGAIN  # a time to come is no recent one: the clock went back
 
-def _due(path, holder):
-    """Whether this day, by the Mac's clock, has had no look yet, or the last one found something and is AGAIN seconds old."""
+def _due(path, holder, anew=False):
+    """Whether this day, by the Mac's clock, has had no look yet, or the last one found something and is AGAIN seconds old. One that failed is waited out, but not when `anew`."""
     last = kept(path, holder)
-    if _recent(last["failed"]):
+    if _recent(last["failed"]) and not anew:
         return False
     return not _recent(last["at"]) if last["altered"] else time.localtime(last["at"])[:3] != time.localtime()[:3]
 
-def daily(path, holder):
-    """The look that is due, by one process while the others go on without waiting. Nothing it runs into reaches the caller."""
-    if not _due(path, holder):
+def daily(path, holder, seconds=None, anew=False):
+    """The look that is due, by one process while the others go on without waiting. Nothing it runs into reaches the caller. The doctor looks `anew`:
+    also when one just failed, and after the one that is under way. All of it takes `seconds` at most, LOOK_SECONDS unless given."""
+    until = time.monotonic() + (LOOK_SECONDS if seconds is None else seconds)
+    if not _due(path, holder, anew):
         return
     try:
         held = fc_auth.held(fc_auth.read_auth(path), holder, "linear")
@@ -126,9 +128,16 @@ def daily(path, holder):
             return  # a key, or a sign-in that is still being made
         fc_pace.pace_dir().mkdir(parents=True, exist_ok=True)
         with open(fc_pace.pace_dir() / f"linear-tools-{holder}.lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if _due(path, holder):
-                _look(path, holder)
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if not anew or time.monotonic() >= until:
+                        raise
+                    time.sleep(0.05)
+            if _due(path, holder, anew):
+                _look(path, holder, until - time.monotonic())
     except Exception:  # noqa: BLE001  another process is at it, or a file cannot be read or written
         pass
 
@@ -137,7 +146,7 @@ def again(path, holder):
     last = kept(path, holder)
     if not _recent(last["at"]) and not _recent(last["failed"]):
         try:
-            _look(path, holder)
+            _look(path, holder, LOOK_SECONDS)
         except OSError:  # the file cannot be written: the refusal is told as it is
             pass
 

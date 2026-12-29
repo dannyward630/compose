@@ -217,6 +217,7 @@ Only the commands that need what was changed stop, before they send what was cha
 Run `compose update`, or store a key until there is an update.
 While the message stands, the list is looked at again after 10 minutes, with the next command that uses Linear, and the message goes away by itself when nothing is wrong any more.
 A look takes 5 seconds at most, and one that fails changes nothing and is tried again after 10 minutes.
+`compose doctor` gives it up to 20 seconds, and looks even when a command's look has just failed.
 An update of compose starts without the message.
 `compose doctor` prints it as a `WARNING` line, and `compose doctor --json` gives it as `accounts.linear.problem`, which is null otherwise.
 What the last look found is kept in `~/.compose/linear-tools-<name>.json`.

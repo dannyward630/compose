@@ -166,7 +166,7 @@ def report():
         other = begin(None, fc_steps.other_harness, checkout)()
         rows = [r for r in fc_init.step_rows() if not r[0].startswith("local provider ")]  # pinging one is not this screen's business
         steps = [begin(entry(r, other, False, "did not answer"), step, r, checkout, other) for r in rows]
-        look = begin(None, fc_init.linear_problem)
+        look = begin(None, lambda: fc_init.linear_problem(doctor=True))
         checks = {k: begin(("unchecked", None, {}), fc_init.check_key, k) for k in ("openrouter", "linear")}
         programs = [(key, row["name"], sign_ins(key) if shutil.which(key) else []) for key, row in fc_accounts.ROWS.items()]
         pi_there = bool(shutil.which("pi"))

@@ -1,4 +1,4 @@
-import http.client, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
+import http.client, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 import fc_auth, fc_browser, fc_checks, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_signlinear, fc_where
 
@@ -178,22 +178,24 @@ def check_key(kind, key=None):
              else "no_credit" if left is not None and left <= 0 else "ok")
     return state, said, out if state == "ok" else {}
 
-def linear_problem(look=True):
+def linear_problem(look=True, doctor=False):
     """The sentence for a person when Linear changed tools compose uses, else None: only for a workspace that is signed in. It takes the day's look
-    at them when there was none (`look`), which writes a file beside auth.json; COMPOSE_NO_PREFLIGHT=1 makes no call."""
+    at them when there was none (`look`), which writes a file beside auth.json; COMPOSE_NO_PREFLIGHT=1 makes no call.
+    The `doctor` gives a slow network more time, as far as its report has it, and looks although a command's look just failed."""
     link = linear_sign_in()
     if not link or not link[1].get("access"):
         return None
     import fc_linearagent, fc_lineartools  # noqa: F401  here, so that a workspace with a key never loads them; the first says what compose sends
     if look and not os.environ.get("COMPOSE_NO_PREFLIGHT"):
-        fc_lineartools.daily(fc_config.AUTH_PATH, link[0])
+        left = fc_core.DEADLINE - time.monotonic() - 1 if fc_core.DEADLINE else fc_lineartools.DOCTOR_SECONDS
+        fc_lineartools.daily(fc_config.AUTH_PATH, link[0], min(left, fc_lineartools.DOCTOR_SECONDS) if doctor else None, doctor)
     return fc_lineartools.problem(fc_config.AUTH_PATH, link[0])
 
 def key_states():
     """{"openrouter": (state, what was answered in words or None), "linear": ...} for the workspace's connections (check_key)."""
     return {kind: check_key(kind)[:2] for kind in ("openrouter", "linear")}
 
-def key_problems():
+def key_problems(doctor=False):
     """(problems, warnings) for the workspace's OpenRouter and Linear keys (key_states). A key its service turns away (or an
     OpenRouter key whose credit is used up), or a Linear sign-in that has ended, is a problem with its fix; a key that is
     not set is the setup row's business, and a service that does not answer is a warning, never a verdict, and so are tools Linear changed (linear_problem). COMPOSE_NO_PREFLIGHT=1 makes no call (offline work)."""
@@ -213,7 +215,7 @@ def key_problems():
             problems.append(f"the {name} key has no credit left: raise its limit or add credit at openrouter.ai/settings/credits")
         elif state == "unchecked":
             warnings.append(f"WARNING: could not check the {name} {'sign-in' if link else 'key'} ({said}): the work may stop later if it is bad")
-    if changed := linear_problem():
+    if changed := linear_problem(doctor=doctor):
         warnings.append(f"WARNING: {changed}")
     return problems, warnings
 
@@ -226,7 +228,7 @@ def text_model_problems():
         return [str(e)]
     return []
 
-def start_problems(repo, tree=True, hint="commit or discard them", proj=None):
+def start_problems(repo, tree=True, hint="commit or discard them", proj=None, doctor=False):
     """(problems, warnings) to settle before long work starts, all at once so they are fixed in one pass: a work tree with changes
     of the user's (fc_worktree.dirty_paths ignores compose's and the tools' own files), a key its service rejects (key_problems),
     a fast text model its provider no longer serves (text_model_problems),
@@ -234,7 +236,7 @@ def start_problems(repo, tree=True, hint="commit or discard them", proj=None):
     the one recorded in `proj`'s verify.json (fc_checks.database_problems), and the machine warnings (fc_checks.machine_warnings).
     `tree=False` skips the tree, for verify, which tolerates it. A problem is a line with its fix; a warning starts with WARNING.
     COMPOSE_NO_PREFLIGHT=1 drops everything but the tree."""
-    problems, warnings = key_problems()
+    problems, warnings = key_problems(doctor)
     problems += text_model_problems()
     if not os.environ.get("COMPOSE_NO_PREFLIGHT"):
         warnings += fc_checks.machine_warnings()
@@ -304,7 +306,7 @@ def cmd_doctor(a):
         pick = fc_core.all_projects(Path(a.repo).resolve()).get(a.project)
         wt = pick[0] if pick else None
         missing = [] if pick else [f"no project {a.project!r} in {Path(a.repo).resolve()}: check the name with `compose projects`"]
-    problems, warnings = start_problems(wt or Path.cwd(), tree=wt is not None, proj=wt / ".compose" / a.project if wt else None)
+    problems, warnings = start_problems(wt or Path.cwd(), tree=wt is not None, proj=wt / ".compose" / a.project if wt else None, doctor=True)
     problems += missing
     for line in warnings:
         print(line)

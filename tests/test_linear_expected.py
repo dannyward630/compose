@@ -124,14 +124,37 @@ class Looks(unittest.TestCase):
         self.ago(601); self.use()
         self.assertEqual(self.looks(), 3 if time.localtime(time.time() - 601)[:3] == time.localtime()[:3] else 4)  # nothing found: the next day
 
-    def test_a_list_that_cannot_be_whole_is_a_failed_look_and_no_finding(self):
-        with mock.patch.dict(tools.EXPECTED, {"ListIssues": [{}]}):
-            for listed in ([], self.good[1][:1]):
-                self.kit.tools = [[], listed]
-                self.use(); self.use()
-                self.assertEqual((tools.problem(self.path, "acme"), tools.kept(self.path, "acme")["at"]), (None, 0))
-                self.file().unlink()
-        self.assertEqual(self.looks(), 2)
+    def test_an_empty_list_is_a_failed_look_and_one_with_every_tool_renamed_is_a_finding(self):
+        self.kit.tools = [[], []]
+        self.use(); self.use()
+        self.assertEqual((tools.problem(self.path, "acme"), tools.kept(self.path, "acme")["at"], self.looks()), (None, 0, 1))
+        self.kit.tools = [[], [{**t, "name": "new_" + t["name"]} for t in self.good[1]]]
+        self.ago(failed=601)
+        self.use()
+        with self.assertRaises(agent.Changed) as stopped:
+            self.use()
+        self.assertEqual({str(stopped.exception), tools.problem(self.path, "acme")},
+                         {"Linear changed how its tools work, and this compose is older than that change. Update compose, or use a key meanwhile."})
+
+    def test_the_doctor_waits_longer_for_a_slow_list_and_looks_after_one_that_failed_or_is_under_way(self):
+        def slow(path, holder, seconds):
+            time.sleep(min(seconds, 0.6))
+            if seconds < 0.6:
+                raise TimeoutError
+            return self.bad[1]
+        with mock.patch.object(fc_linearmcp, "tools", side_effect=slow) as listed, mock.patch.object(tools, "LOOK_SECONDS", 0.3):
+            self.use()
+            self.assertIsNone(tools.problem(self.path, "acme"))
+            tools.daily(self.path, "acme", 5, anew=True)
+            self.assertEqual((tools.problem(self.path, "acme"), listed.call_count), (tools.CHANGED, 2))
+            self.file().unlink()
+            command = threading.Thread(target=self.use)
+            command.start()
+            while listed.call_count < 3:
+                time.sleep(0.01)
+            tools.daily(self.path, "acme", 5, anew=True)
+            command.join()
+            self.assertEqual((tools.problem(self.path, "acme"), listed.call_count), (tools.CHANGED, 4))
 
     def test_an_updated_compose_starts_without_the_finding_and_an_older_one_keeps_it_for_a_week(self):
         self.kit.tools = self.bad
