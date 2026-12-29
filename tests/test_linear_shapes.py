@@ -17,17 +17,17 @@ WORK = "https://linear.app/zimco/"
 TEXT = "Kestrel turbines overheat\n\nAsk <user id=\"x\">annz</user> about the Kestrel turbine contract with Borealis Shipping GmbH.\n<linear-image src=\"q\"/>\n"
 STATES = [{"id": ID(20 + i), "name": n, "type": t, "position": 1.5} for i, (n, t) in enumerate((("Simmering", "started"), ("Shelved", "canceled")))]
 TEAM = {"id": ID(2), "entityName": "Team", "key": "KZQ", "name": "Kestrel Crew", "issueStates": STATES, "timezone": "Europe/Zagreb"}
-LABEL = {"id": ID(3), "name": "Hush-hush", "color": "#aa00cc", "isGroup": False}
-DOC = {"id": ID(5), "entityName": "Document", "title": "Borealis pricing memo", "content": "We pay 4711 euros.\nNobody may know.", "url": WORK + "document/borealis-pricing-memo-77aa"}
+LABEL = {"id": ID(3), "name": "Hush-hush", "color": "#aa00cc", "isGroup": False, "parent": {"id": ID(7), "name": "Mirela's group"}}
+DOC = {"id": ID(5), "entityName": "Document", "title": "Borealis pricing memo", "content": "We pay 4711 euros.\nNobody may know.", "url": WORK + "document/borealis-pricing-memo-77aa", "slugId": "77aa99bb"}
 PROJECT = {"id": ID(4), "entityName": "Project", "name": "Project Nightjar", "content": TEXT, "teams": [TEAM], "url": WORK + "project/nightjar-0b1c", "milestones": [{"id": ID(6), "name": "Handover to Mirela"}],
-           "status": "Simmering", "lead": ANN}
+           "status": "Simmering", "lead": ANN, "slugId": "0b1cnightjar", "description": "For Mirela", "targetDate": "2027-01-31"}
 
 
 def issue(n):
     return {"id": ID(100 + n), "entityName": "Issue", "identifier": f"KZQ-{n}", "title": f"Kestrel blade {n} cracks", "description": TEXT, "status": "Simmering", "statusType": "started",
             "team": TEAM, "project": {"id": ID(4), "name": "Project Nightjar"}, "labels": [LABEL], "parentIssue": None, "priority": {"value": 2, "label": "High"}, "assignee": ANN,
             "subIssues": {"page": {"offset": 0, "count": 1, "hasMore": False}, "items": [{"id": ID(200 + n), "title": "Call Mirela", "description": "Tell her."}]},
-            "relations": [{"type": "blocks", "issue": {"identifier": "KZQ-99", "title": "Fire Borealis"}}, {"type": "Mirela's own", "issue": None}, {"type": "related", "issue": None}],
+            "relations": [{"type": "Blocked by", "issue": {"identifier": "KZQ-99", "title": "Fire Borealis"}}, {"type": "Mirela's own", "issue": None}, {"type": "related", "issue": None}],
             "comments": [{"id": ID(300 + n), "body": "Ann Zimmerle said no.", "author": ANN, "reactions": {ID(1): "+1", "annz": 3, "Mirela": 1}}] if n == 2 else [],
             "attachments": [{"url": "https://files.borealis.example/secret.pdf", "title": "secret.pdf"}], "url": f"{WORK}issue/KZQ-{n}/kestrel-blade-cracks",
             "updatedAt": "2026-12-20T10:11:12.345Z", "createdAt": "2026-12-19", "archivedAt": None}
@@ -46,14 +46,14 @@ def leaves(value):
 
 SECRETS = {t.lower() for v in (ANN, TEAM, LABEL, DOC, PROJECT, issue(1), issue(2)) for s in leaves(v) for t in (s, *s.splitlines()) if len(t) >= 3} \
     | {"zimmerle", "kestrel", "mirela", "borealis", "nightjar", "zimco", "kzq", "simmering", "4711", "hush"}
-SECRETS -= {"user", "team", "document", "project", "issue", "started", "canceled", "blocks", "related", "high"}  # Linear's own words
+SECRETS -= {"user", "team", "document", "project", "issue", "started", "canceled", "blocked by", "related", "high"}  # Linear's own words
 
 
 class Shapes(unittest.TestCase):
     """The whole script in this process, against a stand-in with a workspace full of names."""
     def setUp(self):
         self.kit, self.browser = oauth_kit.use(self, fc_signin)
-        self.kit.newest, self.kit.tool, self.asked, self.text = True, self.answer, [], False
+        self.kit.newest, self.kit.tool, self.asked, self.text, self.over = True, self.answer, [], False, {}
         self.file = Path(tempfile.mkdtemp()) / "shapes.json"
         for p in (mock.patch.object(fc_signlinear, "MCP", self.kit.url + "/mcp"), mock.patch.object(linear_shapes, "PAUSE", 0), mock.patch.dict(os.environ)):
             p.start(); self.addCleanup(p.stop)
@@ -63,6 +63,8 @@ class Shapes(unittest.TestCase):
     def answer(self, name, args):
         """What Linear might say: an object as text or as structuredContent, prose, a tool that failed, or a refusal."""
         self.asked.append((name, args))
+        if name in self.over:
+            return self.over[name]
         failed = lambda text: {"isError": True, "content": [{"type": "text", "text": text}]}
         given = lambda v: {"content": [{"type": "text", "text": json.dumps(v)}], **({} if self.text else {"structuredContent": v})}
         def some(entity, select):
@@ -82,7 +84,7 @@ class Shapes(unittest.TestCase):
                 out = []
                 for e in args["entities"]:
                     kinds = {"Team": [TEAM], "Project": [PROJECT], "Document": [DOC], "Issue": [issue(n) for n in range(1, 12)]}[e["type"]]
-                    found = [k for k in kinds if e["id"] in (k["id"], k.get("identifier"))]
+                    found = [k for k in kinds if e["id"] in (k["id"], k.get("identifier"), k.get("url"), k.get("slugId"))]
                     if not found:
                         return failed(f"No Issue {e['id']} in the workspace of Ann Zimmerle.")
                     out.append(some(found[0], args.get("selectByType", {}).get(e["type"])))
@@ -131,45 +133,87 @@ class Shapes(unittest.TestCase):
                 labels = self.of(out, "one issue: labels")
                 self.assertEqual(labels["arguments"], {"entities": [{"type": "Issue", "id": "<uuid>"}], "selectByType": {"Issue": {"labels": True}}})
                 self.assertEqual((labels["answered"], labels["shape"]["entities"]["<list>"]), ("text" if self.text else "structuredContent", 1))
-                self.assertEqual(labels["shape"]["entities"]["items"][0]["labels"]["items"], [{"id": "<uuid>", "name": "<text 9>", "color": "<text 7>", "isGroup": False}])
+                self.assertEqual(labels["shape"]["entities"]["items"][0]["labels"]["items"], [{"id": "<uuid>", "name": "<text 9>", "color": "<text 7>", "isGroup": False, "parent": {"id": "<uuid>", "name": "<text 14>"}}])
                 self.assertEqual(self.of(out, "one issue: relations")["shape"]["entities"]["items"][0]["relations"],
-                                 {"<list>": 3, "items": [{"type": "blocks", "issue": {"identifier": "<identifier>", "title": "<text 13>"}}, {"type": "<text 12>", "issue": None}]})
+                                 {"<list>": 3, "items": [{"type": "Blocked by", "issue": {"identifier": "<identifier>", "title": "<text 13>"}}, {"type": "<text 12>", "issue": None}]})
                 [comment] = self.of(out, "one issue: comments")["shape"]["entities"]["items"][0]["comments"]["items"]
                 self.assertEqual(comment["reactions"], {"<key 1>": "<text 2>", "<key 2>": 0, "<keys>": 3})
                 issue = self.of(out, "issues of a project, with nothing selected")["shape"]["items"]["items"][0]
                 self.assertEqual([issue[k] for k in ("statusType", "status", "updatedAt", "createdAt", "url", "priority")],
-                                 ["started", "<text 9>", "<date-time>", "<date>", "<url linear.app>", {"value": 0, "label": "High"}])
+                                 ["started", "<text 9>", "9999-99-99T99:99:99.999Z", "9999-99-99", "linear.app/*/issue/<identifier>/*", {"value": 0, "label": "High"}])
                 refused = self.of(out, "one issue: sortOrder")
-                self.assertEqual((refused["failed"], len(refused["own_words"])), ({"reason": "refused", "code": -32602}, 1))
+                self.assertEqual((refused["failed"], refused["refusal"]), ({"reason": "refused", "code": -32602}, ["Unknown field or tool 'sortOrder' asked by <word> of <word>"]))
                 self.assertEqual(out["descriptions"], {"list_and_alone_are_the_same": True, "alone_twice_is_the_same": True, "ends_in_a_newline": True, "tags": ["linear-image", "user"]})
                 activity = self.of(out, "comments of an issue")
                 self.assertEqual((activity["content"], activity["failed"]["reason"]), ([{"type": "text", "length": 48, "lines": 2, "json": False}], "no object"))
+                self.assertEqual(activity["outline"], [["<text 19><identifier><text 13>", "<key>: <text 2>"]])
+                self.assertEqual(self.of(out, "an issue that does not exist")["refusal"], ["No Issue ZZZ-999999 in the workspace of <word>."])
                 self.assertEqual(activity["limits"], {"x-ratelimit-requests-remaining": "7"})
                 self.assertIn(f"Made {len(self.asked)} calls", shown)
                 self.asked.clear()
 
     def test_linears_own_words_are_kept_without_what_is_real_in_them(self):
         code, shown, out = self.run_it("--keep-linears-own-words")
-        [types] = self.of(out, "types: " + ", ".join(linear_shapes.TYPES))["own_words"]
+        [types] = self.of(out, "types")["own_words"]
         self.assertTrue(types.startswith(DESCRIBED[:DESCRIBED.index("For example")]))
         self.assertIn("For example, <removed> sets <removed> to <removed>; <removed> agrees. Write to <removed>.", types.replace("<removed> <removed>", "<removed>"))
         self.assertIn("Use $is and $any.", self.of(out, "the guide to filters")["own_words"][0])
-        self.assertEqual(self.of(out, "a tool that does not exist")["own_words"], ["Tool NoSuchTool not found"])
-        self.assertEqual(self.of(out, "issues by parent issue")["own_words"], ["<text 60>"])  # no refusal that was meant to be
+        self.assertEqual(self.of(out, "a tool that does not exist")["refusal"], ["Tool NoSuchTool not found"])
+        self.assertIn("It also keeps Linear's own descriptions of its fields and its guide to filters.", shown)
         self.assertIn("were replaced by <removed>", shown)
         self.assertIn({"types": ["IssueRelation", "Attachment"]}, [a for _, a in self.asked])
 
     def test_a_signal_and_a_failing_step_still_write_and_revoke(self):
-        with mock.patch.object(linear_shapes.Shapes, "workspace", side_effect=TypeError("Ann Zimmerle")):
+        with mock.patch.object(linear_shapes.Shapes, "where", side_effect=TypeError("Ann Zimmerle")):
             code, _, out = self.run_it("--keep-linears-own-words")
         self.assertEqual((code, out["complete"]), (1, False))
-        self.assertIn("one issue: title", [c["what"] for c in out["calls"]])
+        self.assertIn("documents of all", [c["what"] for c in out["calls"]])
         self.kit.seen.clear(); self.asked.clear()
-        with mock.patch.object(linear_shapes.Shapes, "one_issue", side_effect=lambda: signal.raise_signal(signal.SIGTERM)):
+        with mock.patch.object(linear_shapes.Shapes, "lists_of_tickets", side_effect=lambda: signal.raise_signal(signal.SIGTERM)):
             code, shown, out = self.run_it("--keep-linears-own-words")
         self.assertEqual((code, out["failed"]["reason"]), (1, "stopped"))
         self.assertIn("ended early: stopped", shown)
-        self.assertEqual([c["own_words"] for c in out["calls"] if "own_words" in c], [["<removed>"]] * 3)  # what is real in them was not all known yet
+        self.assertEqual([c["own_words"] for c in out["calls"] if "own_words" in c], [["<removed>"]] * 3)
+        self.assertEqual({t for c in out["calls"] for t in c.get("refusal", ())}, {"<removed>"})  # what is real in them was not all known yet
+
+    def test_a_real_name_among_the_types_is_no_word_of_linears(self):
+        """Names stand in the type text at a property's place, and as keys in an answer."""
+        self.over["DescribeEntityTypes"] = {"content": [{"type": "text", "text": DESCRIBED + "\ninterface Borealis {\n  annz?: string;\n  mirela: string;\n  archivedBy?: User;\n  relations: List<Kestrel>;\n}\nKestrel: a type"}]}
+        self.over["ListUsers"] = {"structuredContent": {"users": [ANN, {**ANN, "id": ID(8), "displayName": "Mirela"}], "annz": 1, "archivedBy": None}}
+        for flags in ((), ("--keep-linears-own-words",)):
+            with self.subTest(flags):
+                self.kit.seen.clear(); self.asked.clear()
+                _, _, out = self.run_it(*flags)
+                self.assertEqual({k for k in self.of(out, "people")["shape"]}, {"users", "<removed>", "archivedBy"})
+                self.assertEqual(self.of(out, "the types of relations and attachments")["arguments"], {"types": ["IssueRelation", "Attachment", "<text 7>"]})
+
+    def test_a_refusal_that_quotes_names(self):
+        """Names that are words of the tool definitions too, and a short one in another case."""
+        team = {**TEAM, "key": "OPS", "name": "Release Notes"}
+        self.over["ListTeams"] = {"structuredContent": {"items": [team]}}
+        self.over["SearchEntities"] = "Entity not found: Issue. In team release notes (ops, Ops) of the workspace Zimmerle Works, ask ANNZ about customer 12."
+        said = self.of(self.run_it()[2], "a search: Issue")["refusal"][0]
+        self.assertTrue(said.startswith("Entity not found: Issue. In team <word> ("), said)
+        self.assertNotRegex(said.lower(), r"release|notes|\bops|\bworks\b|annz|12")
+
+    def test_an_empty_workspace(self):
+        nothing = {"structuredContent": {"items": []}}
+        self.over = {t: nothing for t in ("ListTeams", "ListProjects", "ListIssues", "ListDocuments", "ListIssueLabels", "SearchEntities")}
+        code, shown, out = self.run_it()
+        self.assertEqual((code, out["complete"], out["not_asked"]), (1, False, 0))
+        self.assertLessEqual({"a project", "a ticket", "a document", "a team", "a label group"}, set(out["lacking"]))
+        self.assertIn("or did not show them: a project, a ticket", shown)
+        self.assertEqual(self.of(out, "a tool that does not exist")["refusal"], ["Tool NoSuchTool not found"])  # the names there are, were told
+
+    def test_answers_that_are_only_text(self):
+        prose = lambda text: {"content": [{"type": "text", "text": text}]}
+        one = f"# KZQ-2: Kestrel blade 2 cracks\n  id: {ID(102)}\n  status: Simmering\n  statusType: started\n  Mirela: said no\n"
+        self.over = {"ListIssues": prose(f"Found 2 for Ann Zimmerle\n{one}\n- identifier: KZQ-3\n  title: Fire Borealis"), "ListProjects": prose(f'<project id="{ID(4)}" name="Project Nightjar">\n</project>')}
+        _, _, out = self.run_it("--keep-linears-own-words")
+        self.assertEqual(self.of(out, "issues by last change, a day")["outline"][0],
+                         ["<text 24>", "# <identifier><text 24>", "  id: <uuid>", "  status: <text 9>", "  statusType: started", "  <key>: <text 7>", "", "- identifier: <identifier>", "  title: <text 13>"])
+        self.assertEqual(self.of(out, "projects")["outline"], [["<project id=<uuid> name=<text 16>>", "</project>"]])
+        self.assertIn(("QueryIssueActivity", {"issues": [{"id": ID(102)}], "limit": 10}), self.asked)  # what the next calls need came from the text
 
     def test_no_more_calls_than_the_limit(self):
         with mock.patch.object(linear_shapes, "CALLS", 9):
