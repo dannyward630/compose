@@ -5,6 +5,7 @@ holds a sign-in).
 
 A *thing* is a dict under GraphQL's names. A value may be a function of the field's arguments, called only when it is asked for.
 ROOTS holds the resolver of each root field, FIELDS how each field of a kind is selected from a tool and read from its row."""
+import threading
 import fc_linearmcp, fc_lineargql
 
 Unknown, Refused = fc_lineargql.Unknown, fc_linearmcp.Refused
@@ -132,6 +133,51 @@ def altered(listed, needed=None):
     return [t for t in (needed or EXPECTED) if t not in names]
 
 
+# ---------- what was given out, and is about to be changed ----------
+TEXTS = {"Issue": ("description", "ticket"), "Document": ("content", "document"), "Project": ("content", "project")}  # kind -> (the text of it, what a person calls it)
+_given = threading.local()  # each thread edits what it read itself: another's later read must not vouch for its edit
+
+def _memory():
+    return _given.__dict__.setdefault("out", {})
+
+def gave(kind, id, text):
+    """Remember that `text` is what the thing with this UUID was given out with, as the tool gave it: whoever reads one of TEXTS calls this."""
+    _memory()[kind, id.lower()] = text or ""
+
+def found(door, kind, id, select):
+    """The row of the one thing `id` names, with everything selected in it."""
+    row = door.entities(kind, [id], {"id": True, **select})[0]
+    if not row:
+        raise RuntimeError(f"Entity not found: {kind}")
+    if any(name not in row for name in ("id", *select)):
+        raise Changed
+    return row
+
+def check(door, kind, id):
+    """Right before the text of a thing is replaced: read it again and refuse when it is not the one last given out, for then the edit was not
+    made from it. Gives the thing's UUID. The next edit has to read again, since Linear may keep a text otherwise than it was written."""
+    name, word = TEXTS[kind]
+    row = found(door, kind, id, {name: True})
+    if not isinstance(row[name], (str, type(None))):
+        raise Changed
+    at = kind, row["id"].lower()
+    if at not in _memory():
+        raise RuntimeError(f"Read the {word} first: this command has not seen its text, so nothing was written.")
+    if _memory()[at] != (row[name] or ""):
+        raise RuntimeError(f"The {word} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
+    del _memory()[at]
+    return row["id"]
+
+def _labels_given(part):
+    """Remember the labels each ticket in an answer was given out with: its list may have been cut, and a write of the whole list must spare the rest."""
+    if isinstance(part, dict) and part.get("id") and isinstance(part.get("labels"), dict):
+        labels = part["labels"].get("nodes") or []
+        if all("id" in label for label in labels):
+            _memory()["labels", part["id"].lower()] = [label["id"] for label in labels]
+    for inner in part.values() if isinstance(part, dict) else part if isinstance(part, list) else ():
+        _labels_given(inner)
+
+
 # ---------- a question ----------
 def _field(of, name, arguments):
     if name not in of:
@@ -145,7 +191,9 @@ def answer(path, holder, query, variables, deadline):
     root = question.field
     if (question.operation, root.name) not in ROOTS:
         raise Unknown(root.name)
-    return fc_lineargql.shaped((root,), None, lambda of, name, arguments: ROOTS[question.operation, name](door, root) if of is None else _field(of, name, arguments))
+    out = fc_lineargql.shaped((root,), None, lambda of, name, arguments: ROOTS[question.operation, name](door, root) if of is None else _field(of, name, arguments))
+    _labels_given(out)
+    return out
 
 def root(name, operation="query"):
     def known(resolver):

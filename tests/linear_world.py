@@ -132,6 +132,21 @@ TOOLS["GetCurrentUser"] = lambda a: {"user": {"id": USERS[0]["id"], "name": USER
 
 
 # ---------- group: writing tickets and relations ----------
+def _window(rows, how):
+    at, most = (how.get("offset", 0), how.get("limit", 50)) if isinstance(how, dict) else (0, 50)
+    return {"page": {"offset": at, "count": len(rows[at:at + most]), "totalCount": len(rows), "hasMore": at + most < len(rows)}, "items": rows[at:at + most]}
+
+def _ticket_row(i, asked):
+    """A ticket as the tool shows it. The merge keeps the reading group's when that one has these fields too."""
+    whole = {"id": i["id"], "identifier": i["identifier"], "description": i["description"], "team": {"id": i["team"]},
+             "labels": _window([{"id": l["id"], "name": l["name"], "parent": l["parent"] and {"id": l["parent"]}} for l in (_by(LABELS, x) for x in i["labels"])], asked.get("labels"))}
+    return {name: whole[name] for name in asked}
+
+def _tickets(a):
+    rows = [_ticket_row(i, a["selectByType"]["Issue"]) for e in a["entities"] if (i := _by(ISSUES, e["id"]))]
+    return {"entities": rows} if rows else "Entity not found"
+
+TOOLS["RetrieveEntities"] = _tickets
 
 
 # ---------- group: comments, projects, milestones, documents ----------

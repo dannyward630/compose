@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import os, sys, unittest
+import os, sys, threading, time, unittest
 from pathlib import Path
 os.environ["HERDR_ENV"] = ""
 
@@ -22,6 +22,27 @@ class Doors(unittest.TestCase):
     # ---------- group: reading tickets ----------
 
     # ---------- group: writing tickets and relations ----------
+    def gave(self, n, text=None, labels=None):
+        """Ticket n was read in this process, as it is now unless a text or labels are given."""
+        ticket = linear_world.ISSUES[n - 1]
+        fc_linearagent.gave("Issue", ticket["id"], ticket["description"] if text is None else text)
+        fc_linearagent._memory()["labels", ticket["id"]] = ticket["labels"] if labels is None else labels
+
+    def test_a_text_is_replaced_only_when_it_is_the_one_this_thread_last_read(self):
+        fc_linearagent._memory().clear()
+        door = fc_linearagent.Door(self.ask.path, "acme", time.monotonic() + 60)
+        check = lambda: fc_linearagent.check(door, "Issue", "ENG-2")
+        with self.assertRaisesRegex(RuntimeError, "Read the ticket first"):
+            check()
+        self.gave(2)
+        self.assertEqual(check(), uid(9, 2))
+        with self.assertRaisesRegex(RuntimeError, "Read the ticket first"):  # one reading is good for one edit
+            check()
+        self.gave(2, "as it was")
+        other = threading.Thread(target=self.gave, args=(2,))
+        other.start(); other.join()
+        with self.assertRaisesRegex(RuntimeError, "changed meanwhile, so nothing was written"):
+            check()
 
     # ---------- group: comments, projects, milestones, documents ----------
 
