@@ -425,6 +425,20 @@ def undo_edits(rec):
         edits.append((rec["before"]["feature"]["id"], {"description": rec["before"]["feature"].get("description") or ""}))
     return edits
 
+def linear_restore(ident, fields, was=None):
+    """Put an issue's title, description, state, and blockers back as `fields` names them. `was` is the description the caller checked, as last
+    synced: signed in in the browser, one that changed since is not replaced (fc_linearedits.check); with a key nothing looks at it."""
+    issue = fc_linear.linear_issue(ident)
+    if "description" in fields and was is not None and (door := sys.modules.get("fc_linearedits")) and not fc_plan.same_markdown(was, issue["description"]):
+        door.gave("Issue", issue["id"], was)
+    text = {k: fields[k] for k in ("title", "description") if k in fields}
+    if text:
+        fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": issue["id"], "in": text})
+    if "status" in fields:
+        fc_linear.linear_move(issue, fields["status"])
+    if "blockedBy" in fields:
+        fc_linear.linear_blocked_by(issue, fields["blockedBy"])
+
 def change_undo(a, proj, repo):
     """Put back every issue and task branch change C<n> touched, as a new change. It refuses when anything it touched has
     moved since C<n> closed: undo the later change first, the way stacked reverts go."""
@@ -471,7 +485,8 @@ def change_undo(a, proj, repo):
     if fc_linear.linear_ready():
         for n, (ident, fields) in enumerate(edits):
             try:
-                fc_linear.linear_restore(ident, fields)
+                seen = now.get(ident) or was.get(ident) or (cache["feature"] if cache["feature"]["id"] == ident else rec["before"]["issues"].get(ident) or {})  # a ticket the last sync no longer lists: as the change left it, or found it
+                linear_restore(ident, fields, seen.get("description") or "")
             except Exception as e:  # noqa: BLE001  stop here: the rest is listed, and the open change records what landed
                 fc_core.say(f"linear {ident}: restore failed ({str(e)[:200]})")
                 left = edits[n:]

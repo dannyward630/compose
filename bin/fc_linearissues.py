@@ -1,6 +1,5 @@
 """Tickets as they are read, for a workspace that is signed in in the browser (fc_linearagent)."""
-import re
-import fc_lineardocs, fc_lineardoor, fc_lineargql, fc_linearstore, fc_linearteams
+import fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearstore, fc_linearteams
 
 Unknown, Changed, FIELDS, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.PAGE
 expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
@@ -9,10 +8,6 @@ root, select, merged, thing, plain, items, nodes, every, field_of = (
     fc_lineardoor.whole, fc_lineardoor.field_of)
 
 # To confirm with the real server, all down to FIELDS["Issue"]: the names and forms of an issue's fields. What is not as it is written here is Changed.
-# A relation's type as this issue sees it, without "is" and in small letters: (the ordinary API's list that holds it, its type there). A bare
-# "blocks" is refused: it may not be this issue that does it, and a blocker read the wrong way round starts work too early. Another kind is left out.
-SEEN_AS = {"blocking": ("relations", "blocks"), "blockedby": ("inverseRelations", "blocks"), "duplicateof": ("relations", "duplicate"),
-           "duplicatedby": ("inverseRelations", "duplicate"), "relatedto": ("relations", "related"), "related": ("relations", "related")}
 LISTED_LABELS = {"offset": 0, "limit": PAGE, "select": {"id": True, "name": True, "parent": {"select": {"id": True, "name": True}}}}
 PERSON = {"select": {"id": True, "name": True, "displayName": True, "email": True}}
 COMMENT = {"id": True, "body": True, "createdAt": True, "author": {"select": {"name": True}}}
@@ -52,7 +47,7 @@ def _given_out(issue):
     it would take the place of the one that was read before."""
     def text(arguments):
         value = issue["description"](arguments)
-        fc_lineardocs.gave("Issue", issue["id"]({}), value)
+        fc_linearedits.gave("Issue", issue["id"]({}), value)
         return value
     return {**issue, "description": text}
 
@@ -84,17 +79,15 @@ def _related(f):
     return {"offset": 0, "limit": PAGE, "select": {"type": True, "issue": {"select": select("Issue", [x for part in other for x in part.tree])}}}
 
 def _relations(connection):
+    """`relations` holds those in which this issue is the `issue`, `inverseRelations` the rest."""
     here, there = ("issue", "relatedIssue") if connection == "relations" else ("relatedIssue", "issue")
     def read(value, row, door):
         out = []
         for r in every(value):
-            word = re.sub(r"[^a-z]|^is", "", str(_with(r, "type", "issue")["type"]).lower())
-            if word not in SEEN_AS and "block" in word:
-                raise Changed
-            held, type = SEEN_AS.get(word, (None, None))
-            if held == connection:
-                ids = {here: row["id"], there: _with(r["issue"], "id")["id"]}  # the tools name no relation, so its id is this: issueRelationDelete takes it apart
-                out.append({"id": f"{type}:{ids['issue']}:{ids['relatedIssue']}", "type": type, here: thing("Issue", row, door), there: thing("Issue", r["issue"], door)})
+            type, its = fc_linearedits.relation(_with(r, "type", "issue")["type"])
+            if its == (connection == "relations"):
+                ids = {here: row["id"], there: _with(r["issue"], "id")["id"]}
+                out.append({"id": fc_linearedits.relation_id(type, **ids), "type": type, here: thing("Issue", row, door), there: thing("Issue", r["issue"], door)})
         return out
     return "relations", _related, read
 

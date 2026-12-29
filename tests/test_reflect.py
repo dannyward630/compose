@@ -884,6 +884,14 @@ class Undo(unittest.TestCase):
         self.assertEqual(fc.fc_change.load_change(self.proj, "C2")["why"], "undo C1")
         self.assertIn("C2 open: undo C1", out)
 
+    def test_a_ticket_no_sync_lists_any_more_is_checked_against_its_text_before_the_change(self):
+        rec = fc.fc_change.load_change(self.proj, "C1")
+        del rec["after"]["issues"]["ENG-4"]
+        synced(self.proj, MAP_AFTER, {i: v for i, v in AFTER.items() if i != "ENG-4"}, ahead=3)
+        with mock.patch.object(fc.fc_change, "linear_restore") as restore, mock.patch.object(fc.fc_change, "load_change", return_value=rec):
+            change(self.proj, self.repo, "undo", cid="C1")
+        self.assertEqual({c[0][0]: c[0][2] for c in restore.call_args_list}["ENG-4"], BEFORE["ENG-4"]["description"])
+
     def test_undo_refuses_when_something_it_touched_moved_since(self):
         synced(self.proj, MAP_AFTER, dict(AFTER, **{"ENG-3": issue("003", "Save to the server, batched.")}), ahead=3)
         with self.assertRaises(SystemExit) as e:

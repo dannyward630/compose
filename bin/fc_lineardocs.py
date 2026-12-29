@@ -1,6 +1,6 @@
 """Projects, their milestones and documents, for a workspace that is signed in in the browser (fc_linearagent)."""
 import re, time
-import fc_lineardoor, fc_lineargql
+import fc_lineardoor, fc_linearedits, fc_lineargql
 
 Unknown, Refused, Changed, FIELDS, MAYBE, PAGE = fc_lineardoor.Unknown, fc_lineardoor.Refused, fc_lineardoor.Changed, fc_lineardoor.FIELDS, fc_lineardoor.MAYBE, fc_lineardoor.PAGE
 expect, ID, TEXT = fc_lineardoor.expect, fc_lineardoor.ID, fc_lineardoor.TEXT
@@ -23,22 +23,6 @@ SEEN_SECONDS = 60  # how long the titles a search read serve the next one: `grou
 _slugs = {}   # (workspace, a project's slug) -> its id, neither of which ever changes
 _titles = {}  # workspace -> (when, every document the person can see, without its text)
 
-# ----- the safe edit; the frame's section gets these two from the writing group, and then they go from here
-_given = {}  # (kind, id) -> the text this process was last given
-
-def gave(kind, id, text):
-    _given[kind, id] = text or ""
-
-def check(door, kind, id):
-    """Read the text again right before it is written over. RuntimeError when it is not the one this process was last given, or it was given none.
-    It compares with the last text given, not with the one an edit was built from: whoever reads twice builds from the second."""
-    if (_text(door, kind, id) or "") != _given.get((kind, id)):
-        raise RuntimeError(f"The {kind.lower()} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
-
-def _text(door, kind, id):
-    return _there(door, kind, id, {"id": True, "content": True}).get("content")  # to confirm with the real server: that two reads are equal
-# -----
-
 def _gone(kind):
     return RuntimeError(f"Entity not found: {kind}")
 
@@ -49,9 +33,12 @@ def _there(door, kind, id, selection):
         raise _gone(kind)
     return row
 
+def _text(door, kind, id):
+    return _there(door, kind, id, {"id": True, "content": True}).get("content")  # to confirm with the real server: that two reads are equal
+
 def _content(kind):
     def read(value, row, door):
-        gave(kind, row["id"], value)
+        fc_linearedits.gave(kind, row["id"], value)
         return value
     return "content", True, read  # to confirm with the real server: that content comes whole
 
@@ -209,10 +196,10 @@ def _search(door, field):
     found = [row for row in found if field.arguments["term"].lower() in row["title"].lower()]
     return _with_texts(door, found[:field.arguments.get("first", PAGE)], nodes(field))
 
-def _written(door, kind, tool, arguments):
-    """The tool's answer. To confirm with the real server: that one which is no refusal means that the change was made."""
+def _written(door, kind, tool, arguments, text=None):
+    """The tool's answer; a `text` takes the place of the one there now. To confirm with the real server: that one which is no refusal means that the change was made."""
     try:
-        answer = door.write(tool, arguments)
+        answer = door.write(tool, arguments) if text is None else fc_linearedits.replace(door, kind, arguments[kind.lower()]["id"], text, tool, arguments)
     except Refused as e:
         raise _gone(kind) if missing(e) else e
     if answer.get("success") is False:
@@ -225,10 +212,10 @@ def _update(door, field, kind, tool, known):
     _only(given, *known)
     if not given or not all(isinstance(v, str) for v in given.values()):
         raise Unknown("input")
-    if "content" in given:
-        given["content"] = [{"type": "replace", "value": given["content"]}]
-        check(door, kind, id)
-    _written(door, kind, tool, {kind.lower(): {"id": id}, **given})
+    text = given.get("content")
+    if text is not None:
+        given["content"] = [{"type": "replace", "value": text}]
+    _written(door, kind, tool, {kind.lower(): {"id": id}, **given}, text)
     return {"success": True}
 
 @root("projectUpdate", "mutation")

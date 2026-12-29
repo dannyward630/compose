@@ -213,10 +213,12 @@ def _comment_row(c):
 def _issue_row(i):
     state, label = _by(STATES, i["state"]), lambda id: {**_by(LABELS, id), "parent": _by(LABELS, _by(LABELS, id)["parent"])}
     other = lambda type, x: {"type": type, "issue": lambda: _issue_row(x)}
+    seen = lambda type, mine: {"duplicate": "duplicateOf" if mine else "duplicatedBy"}.get(type, type)
     return {**i, "status": state["name"], "statusType": _state_row(state)["stateType"], "labels": [label(l) for l in i["labels"]], "parentIssue": lambda: i["parent"] and _issue_row(_by(ISSUES, i["parent"])),
             "subIssues": lambda: [_issue_row(k) for k in ISSUES if k["parent"] == i["id"]], "project": _by(PROJECTS, i["project"]), "projectMilestone": _by(MILESTONES, i["projectMilestone"]),
             "team": _team_row(_by(TEAMS, i["team"])), "assignee": _by(USERS, i["assignee"]),
-            "relations": lambda: [other("isBlockedBy", _by(ISSUES, b)) for b in i["blockedBy"]] + [other("isBlocking", x) for x in ISSUES if i["id"] in x["blockedBy"]],
+            "relations": lambda: [other("isBlockedBy", _by(ISSUES, b)) for b in i["blockedBy"]] + [other("isBlocking", x) for x in ISSUES if i["id"] in x["blockedBy"]]
+                                 + [other(seen(type, a == i["id"]), _by(ISSUES, b if a == i["id"] else a)) for type, a, b in OTHERS if i["id"] in (a, b)],
             "comments": lambda: [_comment_row(c) for c in COMMENTS if c["issue"] == i["id"] and not c.get("parent")]}
 
 ENTITIES["Issue"] = lambda id: (found := _by(ISSUES, id)) and _issue_row(found)
@@ -232,6 +234,81 @@ ISSUES[2]["attachments"].append({"id": uid(12, 1), "title": "A plan", "sourceTyp
 
 
 # ---------- group: writing tickets and relations ----------
+OTHERS = []  # (type, issue, relatedIssue) of every relation that does not block
+DATA.append(OTHERS)
+
+NAMES = {"title": "title", "priority": "priority", "state": "stateId", "assignee": "assigneeId", "milestone": "projectMilestoneId", "parent": "parentId", "project": "projectId"}
+FIELD = {**{name + "Id": name for name in ("state", "assignee", "projectMilestone", "parent", "project", "team")}, "labelIds": "labels"}
+
+def _as_key(sent):
+    """What a tool was sent, under the names of the ordinary API."""
+    return {NAMES[k]: v["id"] if isinstance(v, dict) else v for k, v in sent.items() if k in NAMES}
+
+def _put_fields(ticket, given):
+    for name, value in given.items():
+        if name in ("addedLabelIds", "removedLabelIds"):
+            ticket["labels"] = [l for l in ticket["labels"] if l not in value] + (value if name == "addedLabelIds" else [])
+        else:
+            ticket[FIELD.get(name, name)] = value
+
+def _relate(ticket, how, other):
+    if how == "unrelatedTo":
+        for one, two in ((ticket, other), (_by(ISSUES, other), ticket["id"])):
+            one["blockedBy"] = [b for b in one["blockedBy"] if b != two]
+        OTHERS[:] = [o for o in OTHERS if {*o[1:]} != {ticket["id"], other}]
+    elif how in ("isBlocking", "isBlockedBy"):
+        blocked, by = (_by(ISSUES, other), ticket["id"]) if how == "isBlocking" else (ticket, other)
+        blocked["blockedBy"].append(by)
+    else:
+        OTHERS.append(({"isRelatedTo": "related", "isDuplicateOf": "duplicate"}[how], ticket["id"], other))
+
+def _update_ticket(a):
+    ticket = _by(ISSUES, a["issue"]["id"])
+    _put_fields(ticket, _as_key(a))
+    for step in a.get("labels", ()):
+        _put_fields(ticket, {"addedLabelIds" if step["type"] == "add" else "removedLabelIds": step["ids"]})
+    if "description" in a:
+        ticket["description"] = a["description"][0]["value"]
+    for step in a.get("issueRelations", ()):
+        _relate(ticket, *next(iter(step.items())))
+    return {"issue": {"id": ticket["id"], "identifier": ticket["identifier"]}}
+
+def _update_by_key(a):
+    _put_fields(_by(ISSUES, a["id"]), a["input"])
+    return {"success": True}
+
+TOOLS["UpdateIssue"] = _update_ticket
+CHANGES["issueUpdate"] = _update_by_key
+
+def _new_ticket(given):
+    ISSUES.append(_issue(8, "", 1, []))
+    _put_fields(ISSUES[-1], {"projectId": None, "priority": 0, **given})
+    return {"id": ISSUES[-1]["id"], "identifier": "ENG-8"}
+
+def _add_comment(issue, body):
+    COMMENTS.append({"id": uid(10, 9), "issue": issue, "body": body, "createdAt": "2026-12-22T08:00:00.000Z", "user": USERS[0]["id"]})
+    return {"success": True}
+
+def _uncomment(id):
+    COMMENTS[:] = [c for c in COMMENTS if c["id"] != id]
+    return {"success": True}
+
+TOOLS.update({"CreateIssue": lambda a: {"issue": _new_ticket({**_as_key(a), "teamId": a["team"]["id"], "description": a.get("description", ""), "labelIds": [l["id"] for l in a.get("labels", ())]})},
+              "PostComment": lambda a: {"comment": _add_comment(a["target"]["id"], a["body"]) and {"id": uid(10, 9)}}, "DeleteComment": lambda a: _uncomment(a["comment"]["id"])})
+CHANGES.update({"issueCreate": lambda a: {"success": True, "issue": _new_ticket(a["input"])}, "commentCreate": lambda a: _add_comment(a["input"]["issueId"], a["input"]["body"]),
+                "commentDelete": lambda a: _uncomment(a["id"])})
+
+def _relate_by_key(a):
+    a = a["input"]
+    _relate(_by(ISSUES, a["issueId"]), {"blocks": "isBlocking", "duplicate": "isDuplicateOf"}[a["type"]], a["relatedIssueId"])
+    return {"success": True}
+
+def _unblock_by_key(a):
+    _, by, blocked = a["id"].split(":")  # the door's own id, since the two doors do not share one
+    _by(ISSUES, blocked)["blockedBy"].remove(by)
+    return {"success": True}
+
+CHANGES.update({"issueRelationCreate": _relate_by_key, "issueRelationDelete": _unblock_by_key})
 
 
 # ---------- group: comments, projects, milestones, documents ----------

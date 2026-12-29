@@ -22,6 +22,7 @@ fc_lineargql
 fc_linearstore
 fc_lineardoor
 fc_linearteams
+fc_linearedits
 fc_lineardocs
 fc_linearissues
 fc_linearagent

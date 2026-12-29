@@ -140,6 +140,11 @@ class Door(unittest.TestCase):
         self.kit.close()
         self.unsent(self.call(WRITE))
 
+    def test_a_look_right_before_a_write_may_take_longer_than_a_connection(self):
+        with mock.patch.object(fc_linearmcp, "CONNECT_SECONDS", 0.3):
+            got = fc_linearmcp.call(self.path, "acme", *WRITE, time.monotonic() + 20, before=lambda: time.sleep(0.6))
+        self.assertEqual((got, len(self.kit.ran)), ({"id": "c1"}, 1))
+
     def unsent(self, got):
         self.assertIs(type(got), RuntimeError)
         self.assertRegex(str(got), "[Nn]othing was sent")

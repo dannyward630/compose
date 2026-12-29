@@ -188,13 +188,15 @@ def refresh(proj, issue, select=None):
     the project's evidence goes to GitHub: there the table is a comment on each PR (fc_ghevidence)."""
     if not issue or on_github(proj) or not fc_linear.linear_ready():
         return None
-    import fc_layout, fc_plan
+    import fc_layout, fc_linearlock, fc_plan, fc_signlinear
     try:
-        d = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id description labels { nodes { name } } } }", {"id": issue})["issue"]
-        new = fc_plan.replace_section(d["description"] or "", "## Evidence", table(select(issue) if select else rows(proj, issue)))
-        new = fc_layout.laid_out(new, [l["name"] for l in (d.get("labels") or {}).get("nodes") or []])
-        if new != (d["description"] or ""):
-            fc_linear.linear_gql("mutation($id: String!, $d: String!) { issueUpdate(id: $id, input: {description: $d}) { success } }",
-                                 {"id": d["id"], "d": new})
+        # signed in in the browser, another command's edit of this text waits: this one would get its edit refused
+        with fc_linearlock.issue_lock(issue) if fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY) else contextlib.nullcontext():
+            d = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id description labels { nodes { name } } } }", {"id": issue})["issue"]
+            new = fc_plan.replace_section(d["description"] or "", "## Evidence", table(select(issue) if select else rows(proj, issue)))
+            new = fc_layout.laid_out(new, [l["name"] for l in (d.get("labels") or {}).get("nodes") or []])
+            if new != (d["description"] or ""):
+                fc_linear.linear_gql("mutation($id: String!, $d: String!) { issueUpdate(id: $id, input: {description: $d}) { success } }",
+                                     {"id": d["id"], "d": new})
     except Exception as e:
         fc_core.say(f"ledger {issue}: Evidence section not refreshed ({str(e)[:200]})")

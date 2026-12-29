@@ -183,17 +183,6 @@ def linear_blocked_by(issue, want, add=(), drop=(), linked=None):
             linear_gql("mutation($id: String!) { issueRelationDelete(id: $id) { success } }", {"id": rid})
     return [i for i in have if i not in want]
 
-def linear_restore(ident, fields):
-    """Put an issue's title, description, state, and blockers back as `fields` names them."""
-    issue = linear_issue(ident)
-    text = {k: fields[k] for k in ("title", "description") if k in fields}
-    if text:
-        linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": issue["id"], "in": text})
-    if "status" in fields:
-        linear_move(issue, fields["status"])
-    if "blockedBy" in fields:
-        linear_blocked_by(issue, fields["blockedBy"])
-
 def rollup_state(children):
     """The state table for a story or epic: Done when every child is Done, In Review when every child is In Review or
     Done, In Progress once any child started, else None (leave it). Canceled children do not count."""

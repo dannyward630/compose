@@ -1,6 +1,6 @@
 """What the resolvers of the browser sign-in's door to Linear share (fc_linearagent): the tools of Linear's server for agents, and how a question's
-fields are selected from them and read from their answers. How each thing of Linear's looks there is in fc_linearteams, fc_linearedits and
-fc_lineardocs: after a change by Linear, only these files and tests/linear_agent change.
+fields are selected from them and read from their answers. How each thing of Linear's looks there is in fc_linearteams, fc_linearedits,
+fc_lineardocs and fc_linearissues: after a change by Linear, only these files and tests/linear_agent change.
 
 A *thing* is a dict under GraphQL's names. A value may be a function of the field's arguments, called only when it is asked for.
 ROOTS holds the resolver of each root field, FIELDS how each field of a kind is selected from a tool and read from its row."""
@@ -38,9 +38,9 @@ class Door:
     def read(self, tool, arguments, **how):
         return self._call(tool, arguments, False, **how)
 
-    def write(self, tool, arguments):
+    def write(self, tool, arguments, **how):
         """As `read`, for a tool that changes something: an OSError when it may have gone through."""
-        return self._call(tool, arguments, True)
+        return self._call(tool, arguments, True, **how)
 
     def _call(self, tool, arguments, write, **how):
         if tool in fc_lineartools.kept(self.path, self.holder)["altered"]:

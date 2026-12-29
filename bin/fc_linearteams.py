@@ -60,7 +60,7 @@ def _prefixed(labels):
     seps = [re.match(re.escape(l["parent"]["name"]) + r"(\s*[/\\>:|\u2192\u203a\u00bb\u00b7\u2022]|\s+[-\u2013\u2014]\s)", l["name"], re.I) for l in labels if l["parent"]]
     return len(seps) >= 3 and all(seps) and len({m[1] for m in seps}) == 1
 
-def _labels_of(door, team, **more):
+def labels_of(door, team, **more):
     """The labels a team's issues can carry, the newest first as the ordinary API gives them: of two with one name compose takes the first."""
     view = {"type": "Team", "team": {"id": team}, **({"includeWorkspaceLabels": False, "includeInheritedLabels": False} if "name" in more else {})}
     labels = [_label(row) for row in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "orderBy": "createdAt", "select": LABEL, **more})]
@@ -72,7 +72,7 @@ def _team_labels(value, row, door):
     def of(arguments):
         kept = door.__dict__.setdefault("team_labels", {})  # one question may ask the same team for many issues
         if row["id"] not in kept:
-            kept[row["id"]] = _labels_of(door, row["id"])
+            kept[row["id"]] = labels_of(door, row["id"])
         return [label for label in kept[row["id"]] if fc_lineargql.passes(label, arguments.get("filter"))]
     return of
 
@@ -148,7 +148,7 @@ def _made(door, answer, given):
     for value in (answer, *answer.values()):  # to confirm with the real server: where the answer holds the label
         if isinstance(value, dict) and isinstance(value.get("id"), str) and str(value.get("name")).lower() == name:
             return {"id": value["id"], "name": value["name"]}
-    found = [l for l in _labels_of(door, given["teamId"], name=given["name"]) if l["name"].lower() == name and (l["parent"] or {}).get("id") == given.get("parentId")]
+    found = [l for l in labels_of(door, given["teamId"], name=given["name"]) if l["name"].lower() == name and (l["parent"] or {}).get("id") == given.get("parentId")]
     if len(found) != 1:
         raise RuntimeError("Linear took the new label, but Compose could not read it back, so look at the team's labels in Linear before trying again.")
     return {"id": found[0]["id"], "name": found[0]["name"]}
