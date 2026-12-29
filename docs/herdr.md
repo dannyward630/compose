@@ -137,6 +137,7 @@ A manager with projects in several repositories is renewed in the one its comman
 The same from another session while that pane still holds a live agent refuses, naming the pane; `watch --now` and `status --digest` stay read-only and `--takeover` moves the claim and the owner's teammates to the new session.
 Every herdr session numbers its panes from `w1:p1`, so the record also names the herdr session (`herdr`), and a pane of the same number in another one is not the owner.
 An owner in another herdr session is looked for there, read only: `herdr session list` says whether that session runs, and only then is it asked for its agents.
+`compose fleet` waits at most 2 seconds for each of the two answers and shows the manager as not live without them.
 When it cannot say, the claim is refused as for a live owner, and `--takeover` still works; a takeover prompts the old owner in its own session.
 Two sessions that claim at once take turns (`results/manager.lock`), so the second finds the first.
 An owner whose pane is gone is replaced silently, and outside herdr nothing is claimed.

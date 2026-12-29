@@ -287,6 +287,37 @@ class AnotherHerdrSession(Seat):
             (line,) = fc.fc_manager.owner_lines(self.proj("chat-ui"))
             self.assertTrue(line.startswith("event owner=taken"), line)
 
+    def test_a_look_from_the_same_number_leaves_the_managers_events_unseen(self):
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj("chat-ui")), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=ParkedWatch.SNAP), \
+                mock.patch.object(fc.fc_watch, "watch_save") as save, mock.patch("builtins.print"):
+            for env, saves in (({}, 0), ({"HERDR_SESSION": "work"}, 1), ({"COMPOSE_ROLE": "orchestrator"}, 2)):  # a teammate's memory is its own
+                with self.as_session(OLD, **env):
+                    fc.fc_watch.cmd_watch(SimpleNamespace(repo=str(self.repo), now=True, from_=None))
+                self.assertEqual(save.call_count, saves)
+        with self.as_session(OLD):
+            self.assertEqual(fc.fc_watch.watch_scope(self.proj("chat-ui"), {"owner": {"chat-ui-x": OLD}}), ([], ["chat-ui-x"]))
+
+    def test_a_takeover_takes_the_old_managers_unnamed_records_only_when_they_can_be_nobody_elses(self):
+        unnamed = {"session": OLD, "since": "09:00"}
+        for alone, holder in ((False, unnamed), (True, NEW)):
+            for name, rec in (("chat-ui", {**unnamed, "herdr": "work"}), ("billing", unnamed)):
+                (self.proj(name) / "results" / "manager.json").write_text(json.dumps(rec))
+            with fc.fc_factorystate.edit(self.repo) as state:
+                state.update(manager_pane=OLD, manager_herdr=None)
+            with self.subTest(alone=alone), mock.patch.object(fc.fc_herdr, "herdr_only_in", return_value=alone):
+                self.claim(NEW, "chat-ui", takeover=True)
+                rec = fc.fc_herdr.herdr_manager_record(self.proj("billing"))
+                self.assertEqual(rec["session"] if alone else rec, holder)
+                self.assertEqual(fc.fc_factorystate.load_state(self.repo)["manager_pane"], NEW if alone else OLD)
+
+    def test_the_owner_of_a_factory_seat_without_a_name_fills_it_in(self):
+        self.seat_factory(OLD)
+        with fc.fc_factorystate.edit(self.repo) as state:
+            state["manager_herdr"] = None
+        with self.as_session(OLD):
+            fc.fc_manager.factory_claim(self.repo)
+        self.assertEqual(fc.fc_factorystate.load_state(self.repo)["manager_herdr"], "default")
+
     def test_a_factory_seat_taken_while_this_claim_judged_the_old_one_is_judged_again(self):
         self.alive, edit = False, fc.fc_factorystate.edit
         def first(repo):

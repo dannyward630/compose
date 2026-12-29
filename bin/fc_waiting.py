@@ -490,7 +490,8 @@ def _scope(repo, project=None, everyone=False):
     if project and project not in projects:
         sys.exit(f"no project {project!r}; known: {sorted(projects)}")
     mine = fc_core.session_id()
-    found = [(slug, p, (theirs if mine and (theirs := fc_fleet.manager_record(p).get("session")) != mine else None))
+    held = {p: fc_fleet.manager_record(p) for _, p in projects.values()}
+    found = [(slug, p, held[p].get("session") if mine and (held[p].get("session") != mine or fc_herdr.herdr_elsewhere(held[p])) else None)
              for slug, (_, p) in sorted(projects.items()) if not project or slug == project]
     return [f for f in found if everyone or project or not f[2]]
 

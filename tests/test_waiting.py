@@ -611,6 +611,9 @@ class Commands(unittest.TestCase):
             self.assertEqual([i["project"] for i in fc_waiting.gather(".")], ["hw"])
             self.assertEqual([i["project"] for i in fc_waiting.gather(".", project="shop")], ["shop"])
         self.assertEqual(sorted(i["project"] for i in fc_waiting.gather(".")), ["hw", "shop"])
+        self.records["hw"]["herdr"] = "work"  # the same number in another herdr session
+        with mock.patch.dict(os.environ, {"HERDR_PANE_ID": "w1:p1"}):
+            self.assertEqual(fc_waiting.gather("."), [])
         self.records = {"hw": {"session": "w1:p1"}}  # shop has no record
         with mock.patch.dict(os.environ, {"HERDR_PANE_ID": "w1:p1"}):
             self.assertEqual(sorted(i["project"] for i in fc_waiting.gather(".")), ["hw", "shop"])

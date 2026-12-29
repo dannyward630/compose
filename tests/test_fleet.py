@@ -212,7 +212,7 @@ class TheManagersHerdrSession(unittest.TestCase):
             self.assertIsNone(self.claim(self.HERDR))
         self.assertEqual(self.record(), taken)
 
-    def test_the_owner_claiming_again_fills_in_a_missing_or_different_name_and_keeps_the_rest(self):
+    def test_the_owner_claiming_again_fills_in_a_missing_name_and_keeps_the_rest(self):
         old = {"session": "w1:p1", "since": "10:00", "from": {"session": "w1:p2", "since": "09:00"}}
         self.file.write_text(json.dumps(old))
         self.assertIsNone(self.claim(self.HERDR))
@@ -232,7 +232,11 @@ class TheManagersHerdrSession(unittest.TestCase):
                     self.assertEqual(self.claim(self.HERDR, takeover=True, elsewhere=alive), {"from": pane})
                     self.assertEqual((self.record()["session"], self.record()["herdr"], self.record()["from"]), ("w1:p1", "personal", rec))
             self.file.write_text(json.dumps(rec))
+            mate = self.proj / "results" / "crew" / "shop-x.json"
+            mate.parent.mkdir(exist_ok=True)
+            mate.write_text(json.dumps({"name": "shop-x", "started_by": pane}))
             self.assertEqual(self.claim(self.HERDR, live=True, elsewhere=False), {"from": None})  # gone there: replaced as any other
+            self.assertEqual(json.loads(mate.read_text())["started_by"], "w1:p1")  # its number may be a live stranger's here
 
     def test_a_pane_is_looked_for_in_the_other_herdr_session_only_while_that_one_runs(self):
         agents = {"result": {"agents": [{"pane_id": "w1:p1"}]}}
@@ -246,6 +250,7 @@ class TheManagersHerdrSession(unittest.TestCase):
             with self.subTest(listed=listed, answer=answer), mock.patch.object(fc_herdr.subprocess, "run", run):
                 self.assertIs(fc_herdr.herdr_live_in("work", "w1:p1"), want)
                 self.assertEqual(asked[1:], [["--session", "work", "agent", "list"]] if listed == sessions(True) else [])
+                self.assertIs(fc_herdr.herdr_only_in("other", "w1:p1"), want is False)  # in doubt, no
 
     def test_a_claim_reads_the_record_again_under_the_lock_it_writes_under(self):
         lock, first = fc_herdr.herdr_manager_lock, {"session": "w1:p2", "since": "10:00", "herdr": "personal"}

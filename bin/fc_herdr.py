@@ -295,7 +295,8 @@ def herdr_manager_write(proj, rec, backfill=False):
 
 @contextlib.contextmanager
 def herdr_manager_lock(proj):
-    """Held from a read of the project's manager record to the write after it: of two sessions that claim at once the second finds the first."""
+    """Held from a read of the project's manager record to the write after it: of two sessions that claim at once the second finds the first.
+    Never held while a host is asked anything."""
     (Path(proj) / "results").mkdir(parents=True, exist_ok=True)
     with open(Path(proj) / "results" / "manager.lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -312,22 +313,34 @@ def herdr_in(name, *args):
     `result`, or None when that session did not answer. herdr_live_in says first whether it runs."""
     return _asked("--session", name, *args)
 
-def _asked(*args):
+def _asked(*args, timeout=10):
     try:
-        out = json.loads(subprocess.run([fc_host.herdr_bin(), *args], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout)
+        out = json.loads(subprocess.run([fc_host.herdr_bin(), *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL).stdout)
         return None if "error" in out else out.get("result", out)
     except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
         return None
 
-def herdr_live_in(name, pane):
-    """Whether a live agent sits in pane `pane` of the herdr session `name`; None when nobody can say. It only reads: `session list` tells
-    which sessions run, and one that does not is never called, so nothing starts it."""
+def herdr_panes_in(name, timeout=10):
+    """The panes of the herdr session `name` that hold a live agent; None when nobody can say. It only reads: `session list` tells
+    which sessions run, and one that does not is never called, so nothing starts it. Two calls of at most `timeout` seconds each."""
     try:
-        if not any(s["name"] == name and s["running"] for s in _asked("session", "list", "--json")["sessions"]):
-            return False
-        return any(a.get("pane_id") == pane for a in herdr_in(name, "agent", "list")["agents"])
+        if not any(s["name"] == name and s["running"] for s in _asked("session", "list", "--json", timeout=timeout)["sessions"]):
+            return set()
+        return {a.get("pane_id") for a in _asked("--session", name, "agent", "list", timeout=timeout)["agents"]}
     except (KeyError, TypeError, AttributeError):  # no answer, or one of another shape
         return None
+
+def herdr_live_in(name, pane):
+    """Whether a live agent sits in pane `pane` of the herdr session `name`; None when nobody can say."""
+    panes = herdr_panes_in(name)
+    return None if panes is None else pane in panes
+
+def herdr_only_in(name, pane):
+    """Whether no running herdr session but `name` can hold a live agent in its pane `pane`: False when one does, or cannot say."""
+    try:
+        return all(herdr_live_in(s["name"], pane) is False for s in _asked("session", "list", "--json")["sessions"] if s["running"] and s["name"] != name)
+    except (KeyError, TypeError):
+        return False
 
 def herdr_move_crew(proj, old, new):
     """Give the teammates that pane `old` started in the project to pane `new`."""

@@ -694,6 +694,17 @@ class ManagersHerdrSession(unittest.TestCase):
                     mock.patch.object(fc_fleetview, "seat_live", return_value=True):
                 self.assertEqual(fc_fleetview.manager(Path("/repo/.compose/shop")), {"session": "w1:p1", "host": "herdr", "live": True, "since": "10:00", "herdr": want})
 
+    def test_a_manager_in_another_herdr_session_is_looked_for_there_once_and_briefly(self):
+        for panes, live in (({"w1:p1"}, True), (set(), False), (None, False)):
+            fc_fleetview.seat_live.cache_clear(); fc_fleetview.panes_in.cache_clear()
+            with self.subTest(panes), mock.patch.object(fc_fleetview.fc_herdr, "herdr_panes_in", return_value=panes) as ask, \
+                    mock.patch.object(fc_fleetview.fc_herdr, "herdr_manager_live", return_value=not live):
+                for pane in ("w1:p2", "w1:p1"):
+                    with mock.patch.object(fc_fleetview.fc_fleet, "manager_record", return_value={"session": pane, "herdr": "work"}):
+                        got = fc_fleetview.manager(Path("/repo/.compose/shop"))["live"]
+                self.assertIs(got, live)
+                ask.assert_called_once_with("work", timeout=2)
+
     def test_the_manager_names_its_conversation_only_when_the_record_holds_a_whole_one(self):
         whole = {"agent": "claude", "value": "a-1"}
         for held, want in ((whole, whole), (None, None), ("a-1", None), ({"agent": "claude"}, None), ({"agent": "claude", "value": 7}, None)):

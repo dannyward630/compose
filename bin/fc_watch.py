@@ -406,7 +406,7 @@ def watch_scope(proj, snap):
     reports to an engineering manager whose session ended or never recorded one; and those another live session started."""
     if os.environ.get("COMPOSE_ROLE"):
         return (), ()
-    mine, owner = fc_core.session_id(), snap.get("owner") or {}
+    mine, owner = None if fc_herdr.herdr_elsewhere(fc_fleet.manager_record(proj)) else fc_core.session_id(), snap.get("owner") or {}
     return ([n for n in fc_crew.crew_reporting_to(proj, "manager") if owner.get(n, mine) == mine],
             [n for n, by in owner.items() if by != mine])
 
@@ -446,7 +446,8 @@ def cmd_watch(a, rewake=False):
         lines += fc_manager.owner_lines(proj) + fc_standing.event(proj)
         for line in lines or ["event idle  nothing running"]:
             print(line)
-        watch_save(proj, key, base=cur)  # the reconcile is the acknowledgement: the next watch reports only what changes after it
+        if os.environ.get("COMPOSE_ROLE") or not fc_herdr.herdr_elsewhere(fc_fleet.manager_record(proj)):  # else `key` may be the real manager's: its pane has this number too
+            watch_save(proj, key, base=cur)  # the reconcile is the acknowledgement: the next watch reports only what changes after it
         return
     if not os.environ.get("COMPOSE_ROLE"):
         fc_manager.claim(proj, getattr(a, "takeover", False), getattr(a, "repo", None), hook=rewake)  # one engineering manager session per project

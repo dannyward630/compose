@@ -170,11 +170,15 @@ def after_project(repo, plan, feature):
                 return got[0]
     return None
 
-def compose_cli(args, stdin=None, pane=None):
-    """Run one compose command as the engineering manager, from its pane when given (the loop's own may be stale); its stdout, or RuntimeError with its stderr."""
+def compose_cli(args, stdin=None, pane=None, herdr=None):
+    """Run one compose command as the engineering manager, from its pane when given (the loop's own may be stale) and
+    named by the herdr session `herdr` that pane is in, which its claim is judged by; herdr itself is still reached at the loop's HERDR_SOCKET_PATH, which outranks
+    that name. Its stdout, or RuntimeError with its stderr."""
     env = {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}
     if pane:
         env[fc_fleet.session_var()] = pane
+        if herdr:
+            env["HERDR_SESSION"] = herdr
     try:
         p = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "compose.py"), *map(str, args)], input=stdin,
                            stdin=None if stdin is not None else subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=CLI_TIMEOUT)
@@ -204,7 +208,7 @@ def _add_story(proj, story):
         meta["stories"].append(story)
         fc_core.atomic_write(proj / "linear.json", json.dumps(meta, indent=2) + "\n")
 
-def _new_project(repo, plan, feature, title, story, pane=None):
+def _new_project(repo, plan, feature, title, story, pane=None, herdr=None):
     """The feature's project as (slug, worktree, project dir): an `init` that died before linking is taken up, else a new one is made.
     With no story the project is not scoped to stories: a labeled ticket is its own feature, and its tasks sit directly under it."""
     projects = fc_core.all_projects(Path(repo))
@@ -214,7 +218,7 @@ def _new_project(repo, plan, feature, title, story, pane=None):
     else:
         slug = slug_for(title, _Taken(repo, projects))
         after = after_project(repo, plan, feature)
-        compose_cli(["init", "--repo", str(repo), "--project", slug] + (["--after", after] if after else []), pane=pane)
+        compose_cli(["init", "--repo", str(repo), "--project", slug] + (["--after", after] if after else []), pane=pane, herdr=herdr)
         got = fc_core.all_projects(Path(repo)).get(slug)
         if not got:
             raise RuntimeError(f"compose init made no project {slug}")
@@ -247,7 +251,8 @@ def dispatch(repo, plan, entry, kind, state, now):
     leads = leads_or_none(repo)
     if leads is None:
         raise HerdrDown(f"{HERDR_DOWN}; the next turn tries again")
-    slug, wt, proj = project_for(repo, feature) or _new_project(repo, plan, feature, title, None if kind == TICKET else story, state.get("manager_pane"))
+    seat = {"pane": state.get("manager_pane"), "herdr": state.get("manager_herdr")}
+    slug, wt, proj = project_for(repo, feature) or _new_project(repo, plan, feature, title, None if kind == TICKET else story, **seat)
     prompt = lead_prompt(story, feature, title, kind)
     lead, how, why = leads.get(slug), "", ""
     if lead:
@@ -256,7 +261,7 @@ def dispatch(repo, plan, entry, kind, state, now):
             return None
         if how == "fresh":
             _add_story(proj, story)
-            compose_cli(["crew", "restart", "--repo", str(wt), "--project", slug, "--role", "orchestrator", "--brief", "-"], stdin=prompt, pane=state.get("manager_pane"))
+            compose_cli(["crew", "restart", "--repo", str(wt), "--project", slug, "--role", "orchestrator", "--brief", "-"], stdin=prompt, **seat)
         elif not prompt_lead(lead, prompt):
             raise RuntimeError(f"could not prompt {lead}")
         else:
@@ -265,7 +270,7 @@ def dispatch(repo, plan, entry, kind, state, now):
         _add_story(proj, story)  # a new lead reads its scope at start
         replacing = fc_crew.crew_record(proj, fc_lead.lead_name(proj))  # one that had a lead before is briefed from its files
         compose_cli(["crew", "start", "--repo", str(wt), "--project", slug, "--role", "orchestrator", "--title", "orchestrator", "--brief", "-"],
-                    stdin=fc_lead.restart_brief(proj, prompt) if replacing else lead_brief(slug, wt, feature, prompt), pane=state.get("manager_pane"))
+                    stdin=fc_lead.restart_brief(proj, prompt) if replacing else lead_brief(slug, wt, feature, prompt), **seat)
     state.get("lead_wait", {}).pop(slug, None)
     state["dispatched"][story] = {"feature": feature, "project": slug, "kind": kind, "at": now}
     note = " lead=fresh" if how == "fresh" else (f' lead=kept why="{why}"' if why else "")

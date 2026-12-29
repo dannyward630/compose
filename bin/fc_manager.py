@@ -31,6 +31,22 @@ def held_by(repo, pane, other=None):
     """The project directories of this repository whose manager record `names` pane `pane`."""
     return [proj for _, (_, proj) in sorted(fc_core.all_projects(Path(repo)).items()) if names(fc_fleet.manager_record(proj), pane, other)]
 
+def name_unnamed(repo, pane, other):
+    """After a takeover from pane `pane` of the herdr session `other`: write that name into the records of the same pane that name no herdr
+    session, the factory's seat too, so they move with the rest. Only when no other running session has a live agent in a pane of that number:
+    the record could be that one's."""
+    unnamed = [p for _, p in fc_core.all_projects(Path(repo)).values() if (rec := fc_fleet.manager_record(p)).get("session") == pane and not rec.get("herdr")]
+    seat = {"session": pane, "herdr": None}
+    if not (unnamed or factory_seat(fc_factorystate.load_state(repo)) == seat) or not fc_herdr.herdr_only_in(other, pane):
+        return
+    for p in unnamed:
+        with fc_herdr.herdr_manager_lock(p):
+            if names(rec := fc_fleet.manager_record(p), pane):
+                fc_core.atomic_write(p / "results" / "manager.json", json.dumps({**rec, "herdr": other}))
+    with fc_factorystate.edit(repo) as state:
+        if factory_seat(state) == seat:
+            state["manager_herdr"] = other
+
 def started_in(proj, pane):
     """The names of the teammates in project directory `proj` whose crew record says pane `pane` started them."""
     names = []
@@ -125,6 +141,8 @@ def claim(proj, takeover=False, repo=None, hook=False):
     repo = Path(repo) if repo else proj.parent.parent
     was = fc_fleet.manager_record(proj).get("from") or {"session": old}
     other = fc_herdr.herdr_elsewhere(was)
+    if other:
+        name_unnamed(repo, old, other)
     moved = [proj, *[p for p in held_by(repo, old, other) if p != proj]]
     for p in moved[1:]:
         fc_fleet.manager_claim(p, True)
@@ -143,7 +161,13 @@ def factory_claim(repo, takeover=False):
     mine = fc_core.session_id()
     seat = factory_seat(fc_factorystate.load_state(repo))
     old, other = seat["session"], fc_herdr.herdr_elsewhere(seat)
-    if not mine or names(seat, mine):
+    if not mine:
+        return
+    if names(seat, mine):
+        if fc_herdr.herdr_env() and not other and not seat["herdr"]:  # a seat taken before it named the herdr session gets the name
+            with fc_factorystate.edit(repo) as disk:
+                if factory_seat(disk) == seat:
+                    sit(disk)
         return
     live = bool(old) and fc_fleet.inside() and not os.environ.get("COMPOSE_ROLE") and fc_fleet.owner_live(seat) is not False
     if live and not takeover:

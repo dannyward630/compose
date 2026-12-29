@@ -117,8 +117,15 @@ def stories(cache, feature, rows, base):
 APPS = {fc_host.REX: "Rex", fc_host.HC: "Herdr"}  # the macOS app that draws each host's window
 
 @functools.lru_cache(maxsize=None)
-def seat_live(host, session):
-    """Whether the session still runs in its host. One session drives many projects, so each is asked about once a call."""
+def panes_in(name):
+    """The live panes of another herdr session, asked for once a call and briefly: a panel polls this, and one that hangs must not hold it up."""
+    return fc_herdr.herdr_panes_in(name, timeout=2) or ()
+
+@functools.lru_cache(maxsize=None)
+def seat_live(host, session, other=None):
+    """Whether the session still runs in its host, or in the herdr session `other`. One session drives many projects, so each is asked about once a call."""
+    if other:
+        return session in panes_in(other)
     if host == fc_host.REX:
         return fc_rex.live(session)
     return fc_hc.live(session) if host == fc_host.HC else fc_herdr.herdr_manager_live(session)
@@ -133,7 +140,7 @@ def manager(proj):
     host = fc_host.kind_of(session)
     name, held = rec.get("herdr"), rec.get("conversation")
     held = {k: held.get(k) for k in ("agent", "value")} if isinstance(held, dict) else {}
-    return {"session": session, "host": host, "live": bool(seat_live(host, session)), "since": rec.get("since") or "",
+    return {"session": session, "host": host, "live": bool(seat_live(host, session, fc_herdr.herdr_elsewhere(rec))), "since": rec.get("since") or "",
             "herdr": name if name and isinstance(name, str) else None,
             **({"conversation": held} if held and all(v and isinstance(v, str) for v in held.values()) else {})}
 

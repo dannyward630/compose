@@ -160,7 +160,7 @@ class Dispatch(unittest.TestCase):
         self.proj = self.wt / ".compose" / slug; self.proj.mkdir(parents=True, exist_ok=True)
         (self.proj / "linear.json").write_text(json.dumps(linear)); self.projects[slug] = (self.wt, self.proj)
 
-    def fake_cli(self, args, stdin=None, pane=None):
+    def fake_cli(self, args, stdin=None, pane=None, herdr=None):
         if args[0] == "init":
             self.make_project(args[args.index("--project") + 1], {})
             (self.proj / "linear.json").unlink()
@@ -259,7 +259,7 @@ class Dispatch(unittest.TestCase):
 
     def test_the_turn_after_a_failed_start_retries_with_only_crew_start(self):
         real = self.cli.side_effect
-        def boom(args, stdin=None, pane=None):
+        def boom(args, stdin=None, pane=None, herdr=None):
             if args[0] == "crew":
                 raise RuntimeError("herdr is not running")
             return real(args, stdin, pane)
@@ -300,12 +300,14 @@ class ComposeCli(unittest.TestCase):
 
     def test_the_stored_pane_is_the_childs_herdr_pane_and_the_role_is_dropped(self):
         done = subprocess.CompletedProcess([], 0, "ok", "")
-        with unittest.mock.patch.dict(os.environ, {"HERDR_PANE_ID": "old", "COMPOSE_ROLE": "orchestrator"}), \
+        with unittest.mock.patch.dict(os.environ, {"HERDR_PANE_ID": "old", "HERDR_SESSION": "work", "HERDR_SOCKET_PATH": "/s/work.sock", "COMPOSE_ROLE": "orchestrator"}), \
              unittest.mock.patch.object(ft.subprocess, "run", return_value=done) as run:
-            self.assertEqual(ft.compose_cli(["status"], pane="p9"), "ok")
+            self.assertEqual(ft.compose_cli(["status"], pane="p9", herdr="personal"), "ok")
+            ft.compose_cli(["status"], pane="p9")
             ft.compose_cli(["status"])
         envs = [c.kwargs["env"] for c in run.call_args_list]
-        self.assertEqual([e["HERDR_PANE_ID"] for e in envs], ["p9", "old"])
+        self.assertEqual([(e["HERDR_PANE_ID"], e["HERDR_SESSION"], e["HERDR_SOCKET_PATH"]) for e in envs],
+                         [("p9", "personal", "/s/work.sock"), ("p9", "work", "/s/work.sock"), ("old", "work", "/s/work.sock")])
         self.assertFalse(any("COMPOSE_ROLE" in e for e in envs))
 
 
