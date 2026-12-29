@@ -5,8 +5,8 @@ holds a sign-in).
 
 A *thing* is a dict under GraphQL's names. A value may be a function of the field's arguments, called only when it is asked for.
 ROOTS holds the resolver of each root field, FIELDS how each field of a kind is selected from a tool and read from its row."""
-import re, threading
-import fc_linearmcp, fc_lineargql
+import collections, re, sys, threading
+import fc_linearmcp, fc_lineargql, fc_linearwait
 
 Unknown, Refused = fc_lineargql.Unknown, fc_linearmcp.Refused
 PAGE = 50    # the most rows a listing tool gives at once
@@ -36,9 +36,18 @@ class Door:
         """As `read`, for a tool that changes something: an OSError when it may have gone through."""
         return self._call(tool, arguments, True)
 
-    def _call(self, tool, arguments, write):
+    def replace(self, kind, id, new, tool, arguments):
+        """As `write`, for a change that puts `new` in the place of the text of the thing with this UUID: every time it is about to leave, `check`
+        looks whether that is still the text the edit was made from. One reading is good for one edit, since Linear may keep a text otherwise
+        than it was written."""
+        read = _memory().pop((kind, id.lower()), [])
+        answer = self._call(tool, arguments, True, lambda: check(self, kind, id, read, new))
+        _memory()["replaced", kind, id.lower()] = read[-1]
+        return answer
+
+    def _call(self, tool, arguments, write, before=None):
         try:
-            return fc_linearmcp.call(self.path, self.holder, tool, arguments, write, self.deadline)
+            return fc_linearmcp.call(self.path, self.holder, tool, arguments, write, self.deadline, before)
         except Refused as e:
             if e.suspect and altered(fc_linearmcp.tools(self.path, self.holder), [tool]):
                 raise Changed from None
@@ -134,15 +143,18 @@ def altered(listed, needed=None):
 
 
 # ---------- what was given out, and is about to be changed ----------
-TEXTS = {"Issue": ("description", "ticket"), "Document": ("content", "document"), "Project": ("content", "project")}  # kind -> (the text of it, what a person calls it)
+TEXTS = {"Issue": ("description", "ticket"), "Document": ("content", "document"), "Project": ("content", "project")}  # kind -> (the tool's field with its text, a person's word)
 _given = threading.local()  # each thread edits what it read itself: another's later read must not vouch for its edit
 
 def _memory():
     return _given.__dict__.setdefault("out", {})
 
 def gave(kind, id, text):
-    """Remember that `text` is what the thing with this UUID was given out with, as the tool gave it: whoever reads one of TEXTS calls this."""
-    _memory()[kind, id.lower()] = text or ""
+    """Remember that `text`, as the tool gave it, is what the thing with this UUID was given out with. Only for what a question asks for by itself, or
+    a row of its list: never for a child, a parent or a blocker inside another thing, for no edit is made from that."""
+    at, text = (kind, id.lower()), text or ""
+    stale = _memory().get(("replaced", *at))  # Linear may serve the text from before our own write for a while
+    _memory()[at] = [t for t in _memory().get(at, []) if t not in (text, stale)] + [text]
 
 def found(door, kind, id, select):
     """The row of the one thing `id` names, with everything selected in it."""
@@ -153,20 +165,34 @@ def found(door, kind, id, select):
         raise Changed
     return row
 
-def check(door, kind, id):
-    """Right before the text of a thing is replaced: read it again and refuse when it is not the one last given out, for then the edit was not
-    made from it. Gives the thing's UUID. The next edit has to read again, since Linear may keep a text otherwise than it was written."""
+def _empty(part):
+    """Whether the first lines of a text, asked for as a window, say that there is no text. To confirm with the real server: its form."""
+    if isinstance(part, dict) and isinstance(part.get("page"), dict):
+        inside = [v for k, v in part.items() if k != "page"]
+        return part["page"].get("hasMore") is False and not part["page"].get("totalCount") and not any(inside)
+    return part is None or part == ""
+
+def _holds(new, old, now):
+    """Whether `new` keeps what is different between the readings `old` and `now`, line by line: then it loses nothing, whichever it was made from."""
+    was, there, will = (collections.Counter(line for line in t.split("\n") if line.strip()) for t in (old, now, new))
+    moved = [line for line in was | there if was[line] != there[line]]
+    return bool(moved) and all(will[line] >= there[line] if there[line] > was[line] else will[line] <= there[line] for line in moved)
+
+def check(door, kind, id, read, new):
+    """Raise TextChanged unless the text of a thing is still the one last given out, of all those in `read`, and `new` was made from it."""
     name, word = TEXTS[kind]
-    row = found(door, kind, id, {name: True})
-    if not isinstance(row[name], (str, type(None))):
+    row = door.entities(kind, [id], {"id": True, name: True, **({"identifier": True} if kind == "Issue" else {})})[0]
+    if not row:
+        raise RuntimeError(f"Entity not found: {kind}")
+    now, which = row.get(name), row.get("identifier") or f"The {word}"
+    if not isinstance(now, (str, type(None))):
         raise Changed
-    at = kind, row["id"].lower()
-    if at not in _memory():
-        raise RuntimeError(f"Read the {word} first: this command has not seen its text, so nothing was written.")
-    if _memory()[at] != (row[name] or ""):
-        raise RuntimeError(f"The {word} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
-    del _memory()[at]
-    return row["id"]
+    if not now and not _empty(found(door, kind, id, {name: {"offset": 0, "limit": PAGE}})[name]):  # it was left out of the answer; more lines than one, for the first may be blank
+        raise Changed
+    if not read:
+        raise fc_linearwait.TextChanged(f"Read {row.get('identifier') or 'the ' + word} first: this command has not seen its text, so nothing was written.")
+    if read[-1] != (now or "") or not all(_holds(new, old, read[-1]) for old in read[:-1]):
+        raise fc_linearwait.TextChanged(f"{which} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
 
 def _labels_given(part):
     """Remember the labels each ticket in an answer was given out with: its list may have been cut, and a write of the whole list must spare the rest."""
@@ -239,10 +265,11 @@ _groups = {}  # a label's UUID -> the group it is in when a ticket takes only on
 def forget(path, holder, ids):
     """The merge deletes this one: the reading group's makes the store of read tickets ask Linear again for `ids`."""
 
-def _change(door, tool, arguments, ids):
-    """Door.write, after which no read is answered from before it, however it ended. `ids`: the tickets it changes, none when they are not known."""
+def _change(door, tool, arguments, ids, text=None):
+    """Door.write, or Door.replace for a new `text` of the one ticket, after which no read is answered from before it, however it ended. `ids`: the
+    tickets it changes, none when they are not known."""
     try:
-        answer = door.write(tool, arguments)
+        answer = door.write(tool, arguments) if text is None else door.replace("Issue", ids[0], text, tool, arguments)
     finally:
         forget(door.path, door.holder, ids)
     if answer.get("success") is False:  # to confirm with the real server: whether an answer says so at all
@@ -276,7 +303,7 @@ def _every(door, id, name, select, more):
     while True:
         row = found(door, "Issue", id, {**more, name: {"select": select, "offset": len(out), "limit": PAGE}})
         part, page = items(row[name]), row[name].get("page") if isinstance(row[name], dict) else {"hasMore": False}
-        if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool) or page["hasMore"] and not part or any(key not in x for x in part for key in select):
+        if not isinstance(page, dict) or not isinstance(page.get("hasMore"), bool) or page["hasMore"] and not part or any(not isinstance(x, dict) or key not in x for x in part for key in select):
             raise Changed
         out += part
         if not page["hasMore"]:
@@ -294,24 +321,30 @@ def _group_of(door, team, label):
         raise RuntimeError("Compose does not find the label to add among the team's labels, so nothing was written.")
     return _groups[label]
 
+def _one_of_a_group(door, which, team, add, has):
+    """Refuse the labels `add` when a ticket ends with two of a group that gives it only one; `has`: a group -> words for the label it has of it."""
+    for label in add if has or len(add) > 1 else ():
+        if (group := _group_of(door, team, label)) in has:
+            raise RuntimeError(f"{which} can have only one label of a group, and this would give it two{has[group]}, so nothing was written.")
+        has.update({group: ""} if group else {})
+
 def _label_steps(door, id, given):
     """(the ticket's UUID, the steps that change its labels). A whole list is compared with the labels the ticket was given out with, so one that
     compose never saw, or a person added since, stays. A step the ticket does not need is left out, and one that would push out a label is refused."""
     if any(not isinstance(given[name], list) for name in given) or "labelIds" in given and len(given) > 1:
         raise Unknown(next(iter(given)))
-    row, now = _every(door, id, "labels", {"id": True, "name": True, "parent": {"select": {"id": True}}}, {"team": {"select": {"id": True}}})
+    row, now = _every(door, id, "labels", {"id": True, "name": True, "parent": {"select": {"id": True}}}, {"identifier": True, "team": {"select": {"id": True}}})
+    if not isinstance(row["team"], dict) or not row["team"].get("id") or any(l["parent"] is not None and not (isinstance(l["parent"], dict) and l["parent"].get("id")) for l in now):
+        raise Changed
     add, remove = given.get("addedLabelIds", []), given.get("removedLabelIds", [])
     if "labelIds" in given:
         seen = _memory().get(("labels", row["id"].lower()))
         if seen is None:
-            raise RuntimeError("Read the ticket first: this command has not seen its labels, so nothing was written.")
+            raise RuntimeError(f"Read {row['identifier']} first: this command has not seen its labels, so nothing was written.")
         add, remove = [x for x in given["labelIds"] if x not in seen], [x for x in seen if x not in given["labelIds"]]
     have = {label["id"] for label in now}
     add, remove = [x for x in dict.fromkeys(add) if x not in have], [x for x in dict.fromkeys(remove) if x in have]
-    grouped = {label["parent"]["id"]: label["name"] for label in now if label["parent"] and label["id"] not in remove}
-    for label in add if grouped else ():
-        if (group := _group_of(door, row["team"]["id"], label)) in grouped:
-            raise RuntimeError(f"The ticket has the label {grouped[group]}, and it takes only one of that group, so nothing was written. Read it again and repeat the change.")
+    _one_of_a_group(door, row["identifier"], row["team"]["id"], add, {label["parent"]["id"]: f" (it has {label['name']})" for label in now if label["parent"] and label["id"] not in remove})
     return row["id"], [{"type": how, "ids": ids} for how, ids in (("remove", remove), ("add", add)) if ids]
 
 @root("issueUpdate", "mutation")
@@ -322,12 +355,12 @@ def _issue_update(door, field):
     if labels:
         id, steps = _label_steps(door, id, labels)
         sent.update({"labels": steps} if steps else {})
-    if "description" in given:  # last, so that as little time as can be is between the look at the text and its replacement
-        id = check(door, "Issue", id)
-        sent["description"] = [{"type": "replace", "value": given["description"] or ""}]
+    text = (given["description"] or "") if "description" in given else None
+    if text is not None:
+        sent["description"] = [{"type": "replace", "value": text}]
     if sent:
         id = _uuid(door, id)
-        _change(door, "UpdateIssue", {"issue": {"id": id}, **sent}, [id])
+        _change(door, "UpdateIssue", {"issue": {"id": id}, **sent}, [id], text)
     if "labelIds" in given:
         _memory()["labels", id.lower()] = list(given["labelIds"])  # a later write counts from this one
     return {"success": True}
@@ -342,6 +375,7 @@ def _issue_create(door, field):
     sent["team"] = {"id": given["teamId"]}
     sent.update({"description": given["description"]} if given.get("description") else {})
     sent.update({"labels": [{"id": label} for label in given["labelIds"]]} if given.get("labelIds") else {})
+    _one_of_a_group(door, "A ticket", given["teamId"], list(dict.fromkeys(given.get("labelIds") or ())), {})
     answer = _change(door, "CreateIssue", sent, [])
     for made in (answer.get("issue"), answer):  # to confirm with the real server: where the answer holds the new ticket
         if isinstance(made, dict) and all(isinstance(made.get(name), str) and made[name] for name in ("id", "identifier")):
@@ -364,15 +398,15 @@ def _comment_delete(door, field):
     _change(door, "DeleteComment", {"comment": {"id": field.arguments["id"]}}, [])
     return {"success": True}
 
-RELATIONS = {  # a relation as a ticket shows it, in small letters alone -> (GraphQL's type, whether the ticket is its `issue`). To confirm with the real server
-    "blocks": ("blocks", True), "blocking": ("blocks", True), "blockedby": ("blocks", False), "related": ("related", True), "relatedto": ("related", True),
-    "duplicate": ("duplicate", True), "duplicateof": ("duplicate", True), "duplicatedby": ("duplicate", False), "similar": ("similar", True)}
+RELATIONS = {  # a relation as a ticket shows it, without "is" and in small letters -> (GraphQL's type, whether the ticket is its `issue`). To confirm
+    # with the real server; a bare "blocks" or "duplicate" does not say which of the two does it, and is not taken
+    "blocking": ("blocks", True), "blockedby": ("blocks", False), "relatedto": ("related", True), "related": ("related", True),
+    "duplicateof": ("duplicate", True), "duplicatedby": ("duplicate", False), "similar": ("similar", True)}
 PUT_BACK = {("blocks", True): ("isBlocking", "blocks"), ("blocks", False): ("isBlockedBy", "is blocked by"), ("related", True): ("isRelatedTo", "is related to")}
 
 def relation(shown):
-    """What RELATIONS says of a relation's type as a ticket shows it ("blockedBy", "Blocked by", "is_blocked_by"). Changed for another word."""
-    word = re.sub(r"[^a-z]", "", str(shown).lower())
-    if (known := RELATIONS.get(word) or RELATIONS.get(word[2:] if word.startswith("is") else "")) is None:
+    """What RELATIONS says of a relation's type as a ticket shows it: "blockedBy", "Blocked by", "is_blocked_by"."""
+    if (known := RELATIONS.get(re.sub(r"[^a-z]|^is", "", str(shown).lower()))) is None:
         raise Changed
     return known
 
@@ -414,16 +448,20 @@ def _relation_delete(door, field):
     if any(o not in PUT_BACK for o in others):
         raise RuntimeError(f"{one} and {other} have another relation too, which Compose could not put back after this one is taken off, so nothing was changed. Take it off in Linear.")
     rest = " and ".join(f"{one} {PUT_BACK[o][1]} {other}" for o in others)
+    gone = False
     try:
         _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{"unrelatedTo": b}]}, [a, b])
-    except OSError as e:
-        raise ConnectionError(f"{e}. Look in Linear whether this is still there, and add it if not: {rest}") from e if rest else e
-    if others:
-        try:
+        gone = True
+        if others:
             _change(door, "UpdateIssue", {"issue": {"id": a}, "issueRelations": [{PUT_BACK[o][0]: b} for o in others]}, [a, b])
-        except (OSError, RuntimeError) as e:
-            raise (ConnectionError if isinstance(e, OSError) else RuntimeError)(
-                f"The relation was taken off, but another one between the two tickets went with it and may be missing now. Look in Linear, and add it if it is: {rest} ({e})") from e
+    except (OSError, RuntimeError, KeyboardInterrupt) as e:
+        if not rest or not gone and isinstance(e, RuntimeError):  # nothing else was between them, or nothing was sent
+            raise
+        said = f"The relation {'was' if gone else 'may have been'} taken off, and another one with it that may be missing now. Look in Linear, and add it if it is: {rest}"
+        if isinstance(e, KeyboardInterrupt):
+            print(said, file=sys.stderr)
+            raise
+        raise (ConnectionError if isinstance(e, OSError) else RuntimeError)(f"{said} ({e})") from e
     return {"success": True}
 
 

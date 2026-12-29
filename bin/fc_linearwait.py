@@ -18,6 +18,9 @@ class LinearBusy(RuntimeError):
 
 NO_ANSWER = "Linear did not answer a read"
 
+class TextChanged(RuntimeError):
+    """Signed in in the browser: an edit was not written, because the text in Linear is not the one it was made from. Nothing was changed."""
+
 class LinearNoAnswer(RuntimeError):
     """A read Linear did not answer in any of its tries: the connection timed out, was reset, or came back 5xx. Nothing was refused,
     so running the command again is the way on. The message starts with NO_ANSWER."""

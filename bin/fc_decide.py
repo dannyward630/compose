@@ -2,7 +2,7 @@
 with the product owner's words attached, as an unconfirmed recommendation while away or yolo is on, or as compose's own ruling
 on an easily reversible decision (`--ruling`), posture or not."""
 import json, re, sys, time
-import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_linearlock, fc_layout, fc_plan, fc_herdr, fc_fleet, fc_change, fc_stale, fc_buildgos, fc_ask, fc_waiting, fc_clauses
+import fc_config, fc_core, fc_signlinear, fc_tasks, fc_linear, fc_linear_cmd, fc_linearlock, fc_linearwait, fc_layout, fc_plan, fc_herdr, fc_fleet, fc_change, fc_stale, fc_buildgos, fc_ask, fc_waiting, fc_clauses
 
 
 # ---------- the map's two decision sections ----------
@@ -274,11 +274,13 @@ def check_replaces(body, ident, replaces, change, quote, ruling=False, flag="--r
 def write_map(lid, old, new):
     """Write a map's description, its sections on their side of the planning and decision log's line, and wait until Linear reads it back."""
     new = fc_layout.laid_out(new)
-    fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": lid, "in": {"description": new}})
     try:
+        fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": lid, "in": {"description": new}})
         fc_linear_cmd.await_write(lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { description } }", {"id": lid})["issue"]["description"], old, new)
-    except fc_linearlock.LostWrite as e:
+    except fc_linearwait.TextChanged as e:
         sys.exit(f"not recorded: {e}")
+    except fc_linearlock.LostWrite as e:  # signed in in the browser, Linear may only show a mention or a link otherwise than it was written
+        sys.exit(f"{'it may have been recorded' if fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY) else 'not recorded'}: {e}")
 
 def question_key(text):
     """A question's text as two maps listing the same question share it: no markdown marks, case, spacing or end punctuation."""

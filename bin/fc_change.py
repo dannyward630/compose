@@ -429,7 +429,7 @@ def linear_restore(ident, fields, was=None):
     """Put an issue's title, description, state, and blockers back as `fields` names them. `was` is the description the caller checked, as last
     synced: signed in in the browser, one that changed since is not replaced (fc_linearagent.check); with a key nothing looks at it."""
     issue = fc_linear.linear_issue(ident)
-    if was is not None and (door := sys.modules.get("fc_linearagent")) and not fc_plan.same_markdown(was, issue["description"]):
+    if "description" in fields and was is not None and (door := sys.modules.get("fc_linearagent")) and not fc_plan.same_markdown(was, issue["description"]):
         door.gave("Issue", issue["id"], was)
     text = {k: fields[k] for k in ("title", "description") if k in fields}
     if text:
@@ -485,7 +485,8 @@ def change_undo(a, proj, repo):
     if fc_linear.linear_ready():
         for n, (ident, fields) in enumerate(edits):
             try:
-                linear_restore(ident, fields, (now.get(ident) or cache["feature"]).get("description"))
+                seen = now.get(ident) or was.get(ident) or (cache["feature"] if cache["feature"]["id"] == ident else {})  # a ticket the last sync no longer lists: as the change left it
+                linear_restore(ident, fields, seen.get("description") or "")
             except Exception as e:  # noqa: BLE001  stop here: the rest is listed, and the open change records what landed
                 fc_core.say(f"linear {ident}: restore failed ({str(e)[:200]})")
                 left = edits[n:]

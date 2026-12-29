@@ -140,8 +140,8 @@ OTHERS = []  # (type, issue, relatedIssue) of every relation that does not block
 DATA.append(OTHERS)
 
 def _relations(i):
-    out = [("blockedBy", b) for b in i["blockedBy"]] + [("blocks", x["id"]) for x in ISSUES if i["id"] in x["blockedBy"]]
-    out += [(type, b if a == i["id"] else a) for type, a, b in OTHERS if i["id"] in (a, b)]
+    out = [("blockedBy", b) for b in i["blockedBy"]] + [("blocking", x["id"]) for x in ISSUES if i["id"] in x["blockedBy"]]
+    out += [(type + "Of" if type == "duplicate" else type, b if a == i["id"] else a) for type, a, b in OTHERS if i["id"] in (a, b)]
     return [{"type": type, "issue": {"id": id, "identifier": _by(ISSUES, id)["identifier"]}} for type, id in out]
 
 def _ticket_row(i, asked):
@@ -149,6 +149,8 @@ def _ticket_row(i, asked):
     whole = {"id": i["id"], "identifier": i["identifier"], "description": i["description"], "team": {"id": i["team"]},
              "labels": _window([{"id": l["id"], "name": l["name"], "parent": l["parent"] and {"id": l["parent"]}} for l in (_by(LABELS, x) for x in i["labels"])], asked.get("labels")),
              "relations": _window(_relations(i), asked.get("relations"))}
+    if isinstance(asked.get("description"), dict):
+        whole["description"] = "\n".join(i["description"].split("\n")[:asked["description"]["limit"]])
     return {name: whole[name] for name in asked}
 
 def _tickets(a):

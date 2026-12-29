@@ -145,10 +145,13 @@ def _unsent(why):
 
 LATE = "no answer came in time"
 
-def _post(authorization, message, headers, gate, silence):
+def _post(authorization, message, headers, gate, silence, before=None):
     """(status, reply headers, answer) of one POST, the answer None when none came whole. ConnectionError when not even a status did, _NotSent
-    when the connection did not open in CONNECT_SECONDS. Its body is asked for once the connection is open, and `gate` lets it leave."""
+    when the connection did not open in CONNECT_SECONDS. Its body is asked for once the connection is open, and `gate` lets it leave; `before()`
+    runs right before that, and nothing leaves when it raises."""
     def body():
+        if before:
+            before()
         gate.leave()
         yield data
     data = json.dumps(message).encode()
@@ -207,7 +210,7 @@ def _pause(headers, limited):
         said = float("nan")
     return max(1, said) if 0 <= said <= fc_linearwait.MAX_WAIT else fc_linearwait.rate_limit_wait({}, limited)
 
-def _try(path, holder, method, params, tool, write, until, limited, gates):
+def _try(path, holder, method, params, tool, write, until, limited, gates, before=None):
     """The result of one request. It is sent once more, in a turn of its own, when Linear cannot have run it: after a refused token, with the renewed one, and
     a write whose connection never opened (a read has fc_linearwait's repeats for that). `gates` gets the _Gate of each."""
     params, headers = newest(method, params, tool)
@@ -224,7 +227,7 @@ def _try(path, holder, method, params, tool, write, until, limited, gates):
         _turn(until)
         gates.append(_Gate(until))
         try:
-            status, came, answer = _post(authorization, {"jsonrpc": "2.0", "id": next(_ids), "method": method, "params": params}, headers, gates[-1], float("inf") if write else READ_SECONDS)
+            status, came, answer = _post(authorization, {"jsonrpc": "2.0", "id": next(_ids), "method": method, "params": params}, headers, gates[-1], float("inf") if write else READ_SECONDS, before)
         except _NotSent as e:
             if again:
                 again = False
@@ -258,23 +261,25 @@ def _try(path, holder, method, params, tool, write, until, limited, gates):
         raise _unanswered("no whole answer came", write)
     return answer["result"]
 
-def _asked(path, holder, method, params, tool, write, deadline, limit=fc_linearwait.CALL_SECONDS):
+def _asked(path, holder, method, params, tool, write, deadline, limit=fc_linearwait.CALL_SECONDS, before=None):
     """_try() with the waits and repeats every call to Linear has; each request takes its turn right before it is sent."""
     gates = []
     def late():  # after the deadline, so no gate lets anything leave any more
         if not write:
             return fc_linearwait.LinearNoAnswer(f"{fc_linearwait.NO_ANSWER} within {limit}s")
         return _unanswered(LATE, True) if any(g.close() for g in gates[-1:]) else _unsent("The time for this was over before Linear could be asked")
-    return fc_linearwait.answered(lambda limited: _try(path, holder, method, params, tool, write, deadline, limited, gates), write, deadline, PACE, lambda: None, limit, late)
+    return fc_linearwait.answered(lambda limited: _try(path, holder, method, params, tool, write, deadline, limited, gates, before), write, deadline, PACE, lambda: None, limit, late)
 
 
 # ---------- what the door above uses ----------
-def call(path, holder, tool, arguments, write, deadline):
+def call(path, holder, tool, arguments, write, deadline, before=None):
     """The object `tool` of Linear's server for agents answered, asked with the sign-in the workspace `holder` holds in the auth.json at
     `path`. `write` says that it changes something, and nothing is sent after `deadline` (time.monotonic()). It raises:
     fc_signlinear.SignInNeeded; fc_linearwait's LinearBusy, and LinearNoAnswer for a read; an OSError for a write that may have gone through,
-    and never for one that did not; Refused; a RuntimeError with one sentence for the rest."""
-    result = _asked(path, holder, "tools/call", {"name": tool, "arguments": arguments}, tool, write, deadline)
+    and never for one that did not; Refused; a RuntimeError with one sentence for the rest.
+    `before()` runs each time the request is about to leave, its turn taken and its connection open, in a thread of its own; a RuntimeError of
+    it is raised here, and nothing was sent."""
+    result = _asked(path, holder, "tools/call", {"name": tool, "arguments": arguments}, tool, write, deadline, before=before)
     if isinstance(result, dict):
         if result.get("resultType") == "input_required":
             raise _asks_a_person()
