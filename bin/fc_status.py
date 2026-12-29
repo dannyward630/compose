@@ -24,7 +24,7 @@ def branch_facts(repo, proj, trunk_head):
 
 def task_state(repo, proj, meta, trunk_head, facts=None):
     """One row for `status`: state, attempts, seconds, cost, branch note. State comes from the result file, the branch, and trunk
-    (`facts`: branch_facts for the whole project; computed here when a caller reads one task). A design task has no branch, so
+    (`facts`: branch_facts for the whole project, with the `cache` and `rounds` the board read once; read here when a caller asks for one task). A design task has no branch, so
     Linear is its record: In Review or Done there is passed whatever this checkout holds, and it is never merged."""
     tid = meta["id"]
     res = proj / "results" / f"{tid}.json"
@@ -60,8 +60,8 @@ def task_state(repo, proj, meta, trunk_head, facts=None):
         note = f"{k.get('reason') or 'paused'}; work kept ({len(k.get('files', []))} files)"
         if k.get("choice") == "part":
             note += f"; part kept ({', '.join(k.get('keep') or [])})"
-    wf, dp = fc_routecost.route(proj, meta)
-    n = fc_routecost.counts(r, fc_routecost.rounds(proj), tid)
+    wf, dp = fc_routecost.route(proj, meta, facts.get("cache"))
+    n = fc_routecost.counts(r, facts["rounds"] if "rounds" in facts else fc_routecost.rounds(proj), tid)
     return {"id": tid, "title": meta.get("title", ""), "state": state, "attempts": r.get("attempts", 0), "seconds": r.get("seconds", 0.0),
             "cost": r.get("cost", 0.0), "reference_cost": r.get("reference_cost") or 0.0, "note": note, "model": (r.get("model") or ("" if design else meta.get("model", ""))).split("/")[-1],
             "linear": str(meta.get("linear") or ""), "workflow": wf, "depth": dp,
@@ -104,7 +104,7 @@ def board(repo, proj):
         return same
     tasks = fc_tasks.load_tasks(proj)
     trunk_head = project_head(repo, proj)
-    facts = branch_facts(repo, proj, trunk_head)
+    facts = {**branch_facts(repo, proj, trunk_head), "cache": cache, "rounds": fc_routecost.rounds(proj)}
     facts["released"] = fc_blockers.released(repo, proj, tasks, trunk_head)[0] if trunk_head else {}  # outside blockers whose code the trunk holds
     b = {"trunk": fc_core.current_branch(repo), "trunk_head": trunk_head,
          "rows": [task_state(repo, proj, m, trunk_head, facts) for m in tasks],

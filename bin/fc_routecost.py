@@ -7,9 +7,9 @@ import fc_tasks
 import fc_routerec
 
 
-def route(proj, meta):
-    """`(workflow, depth)` from the Route section of the task's issue in the sync cache, each `-` when missing or unknown."""
-    rec = fc_routerec.parse_route((fc_tasks.linear_cache(proj).get("issues", {}).get(meta.get("linear")) or {}).get("description") or "")
+def route(proj, meta, cache=None):
+    """`(workflow, depth)` from the Route section of the task's issue in the sync cache (`cache` when the caller has read it), each `-` when missing or unknown."""
+    rec = fc_routerec.parse_route(((cache or fc_tasks.linear_cache(proj)).get("issues", {}).get(meta.get("linear")) or {}).get("description") or "")
     wf = rec.get("workflow") if rec else None
     dp = rec.get("depth") if rec else None
     return (wf if wf in fc_tasks.WORKFLOWS else "-", dp if dp in fc_tasks.DEPTHS else "-")

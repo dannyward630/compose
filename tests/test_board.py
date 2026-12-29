@@ -80,6 +80,16 @@ class Board(unittest.TestCase):
         fc.fc_status.board(self.repo, self.proj)
         self.assertLessEqual(self.questions() - few, few)
 
+    def test_the_linear_cache_and_the_last_verify_are_read_once_and_a_row_is_what_one_task_asked_alone_gives(self):
+        tasks = [{"id": i, "title": "t", "linear": f"XX-{i}"} for i in ("001", "002", "003")]
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": tasks, "issues": {"XX-002": {"description": "## Route\n\n* workflow: test-first\n* depth: FAST\n"}}}))
+        (self.proj / "results" / "verify.json").write_text(json.dumps({"rounds": [{"fix_tasks": ["002"]}, {}]}))
+        with mock.patch.object(fc.fc_tasks, "linear_cache", wraps=fc.fc_tasks.linear_cache) as cache, mock.patch.object(fc.fc_status.fc_routecost, "rounds", wraps=fc.fc_status.fc_routecost.rounds) as rounds:
+            rows = fc.fc_status.board(self.repo, self.proj)["rows"]
+        self.assertEqual((cache.call_count, rounds.call_count), (1, 1))
+        self.assertEqual([(r["workflow"], r["depth"], r["fix_rounds"]) for r in rows], [("-", "-", 0), ("test-first", "FAST", 1), ("-", "-", 0)])
+        self.assertEqual(rows, [fc.fc_status.task_state(self.repo, self.proj, t, "head") for t in tasks])
+
     def test_a_new_branch_changes_the_board(self):
         fc.fc_status.board(self.repo, self.proj)
         time.sleep(0.01)

@@ -905,7 +905,7 @@ class ParkedBoard(unittest.TestCase):
     def test_a_second_read_with_an_unchanged_stamp_runs_no_git_and_writes_no_file(self):
         proj = Path(tempfile.mkdtemp()) / "p"; proj.mkdir()
         self.addCleanup(fc.fc_status._board.clear)
-        with mock.patch.object(fc.fc_status, "board_stamp", return_value=("s",)), mock.patch.object(fc.fc_tasks, "load_tasks", return_value=[]) as load, \
+        with mock.patch.object(fc.fc_status, "board_stamp", return_value=("s",)), mock.patch.object(fc.fc_tasks, "linear_cache", return_value={"tasks": []}) as load, \
                 mock.patch.object(fc.fc_status, "project_head", return_value=""), mock.patch.object(fc.fc_status, "branch_facts", return_value={"prefix": "p-"}), \
                 mock.patch.object(fc.fc_core, "current_branch", return_value="main"), mock.patch.object(fc.fc_worktree, "stack_order", return_value=[]), \
                 mock.patch.object(fc.fc_layers, "layer_branches", return_value=[]):
