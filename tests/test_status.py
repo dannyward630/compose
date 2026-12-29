@@ -216,6 +216,13 @@ class InFlight(unittest.TestCase):
         (self.proj / "results" / "fixing.json").write_text(json.dumps({"pid": 2 ** 22 + 12345, "round": 3}))
         self.assertNotIn("fix round", self.block()[0])
 
+    def test_a_fixing_file_gone_or_damaged_since_it_was_seen_never_ends_the_line(self):
+        self.live = [{"pid": 1, "kind": "verify", "project": "p", "since": "10:02"}]
+        with mock.patch.object(fc.fc_tasks, "fixing", return_value=True):
+            for text in (None, '{"pid": 1, "rou', "[]"):
+                if text: (self.proj / "results" / "fixing.json").write_text(text)
+                with self.subTest(text): self.assertEqual(self.block(), ["  in flight  verify since 10:02  last took ~31m  fix round ?"])
+
     def test_a_trust_line_names_the_main_checkout_until_claude_code_trusts_it(self):
         main = Path(tempfile.mkdtemp()).resolve()
         found, claude = fc.fc_core.Checkout((self.repo.resolve(), main / ".git", main / ".git")), Path.home() / ".claude.json"

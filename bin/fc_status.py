@@ -285,7 +285,7 @@ def in_flight(repo, proj):
         if stages := w.get("stages"):
             text += "  now: " + ", ".join(f"{n} ({short(time.time() - t)})" for n, t in sorted(stages.items(), key=lambda kv: kv[1]))
         if kind == "verify" and fc_tasks.fixing(proj):
-            text += f"  fix round {json.loads((proj / 'results' / 'fixing.json').read_text()).get('round', '?')}"
+            text += f"  fix round {fc_ac.read(proj / 'results' / 'fixing.json').get('round', '?')}"
         out.append(text)
     return out
 
