@@ -114,12 +114,14 @@ def select(kind, tree):
     return out
 
 def thing(kind, row, door):
-    """The row of a tool as a thing of `kind`: each field is read when it is asked for, and one that was selected and is not there is Changed."""
+    """The row of a tool as a thing of `kind`: each field is read when it is asked for, and one that was selected and is not there is Changed.
+    A `read` that gives a function is called with the field's arguments: a connection that takes a filter."""
     def value(name, how, read):
         def get(arguments):
             if name and name not in row:
                 raise Changed
-            return read(row.get(name), row, door)
+            out = read(row.get(name), row, door)
+            return out(arguments) if callable(out) else out
         return get
     return row and {field: value(*spec) for field, spec in FIELDS[kind].items()}
 

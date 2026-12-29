@@ -95,6 +95,9 @@ class Refused(RuntimeError):
         super().__init__(text or "Linear refused this and gave no reason.")
         self.tool, self.text, self.suspect = tool, text, suspect
 
+class Prose(RuntimeError):
+    """A read that Linear answered with no object: a picture or a text for an agent."""
+
 class _NotSent(ConnectionError):
     """The connection did not open: Linear got nothing it could run."""
 
@@ -284,7 +287,7 @@ def call(path, holder, tool, arguments, write, deadline):
             raise _refusal(tool, message if isinstance(message, str) else " ".join(_texts(result)))
         if out is not None:
             return out
-    raise _unanswered("it holds nothing Compose can read", True) if write else RuntimeError("Linear gave an answer Compose cannot use.")
+    raise _unanswered("it holds nothing Compose can read", True) if write else Prose("Linear gave an answer Compose cannot use.")
 
 def tools(path, holder):
     """Every tool the server lists for `holder`'s sign-in, as it gave them, from every page, until there is no next one or it was seen before.
