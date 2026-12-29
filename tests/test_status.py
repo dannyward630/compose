@@ -255,8 +255,20 @@ class VerifyWhy(unittest.TestCase):
                 ({"checks": [ok]}, {"unrouted": {"001": "Linear: down", "003": "x"}}, "route not recorded for 001, 003"),
                 ({"checks": [ok]}, {"unsaved": ["e1"]}, "evidence not saved"),
                 ({"checks": [crash]}, {"unsaved": ["e1"]}, "checks 1/1 failed, evidence not saved"),
-                ({"checks": [crash]}, {"rejected_fixes": [{"round": 1, "files": ["a"]}]}, "checks 1/1 failed, a fix touched files outside the stack")):
+                ({"checks": [crash]}, {"rejected_fixes": [{"round": 1, "files": ["a"]}]}, "checks 1/1 failed, a fix touched files outside the stack"),
+                ({"checks": [bad]}, {"rejected_fixes": [{"round": 1, "files": ["a"], "why": "put back lines an earlier round removed (x = 1): a finding and"}]}, "checks 1/1 failed, a fix put back lines an earlier round removed"),
+                ({"review": {"pass": False, "confirmed": [{"severity": "high"}, {"severity": "medium"}], "error": "x"}}, {}, "review 1 confirmed"),
+                ({"review": {"pass": False, "confirmed": [{"severity": "medium"}], "error": "1 confirm call(s) failed"}}, {}, "review not finished" + tool),
+                ({"checks": [crash], "acceptance": unmet}, {}, "checks 1/1 failed"),  # an older file: whether the criteria failed it is not known
+                ({"checks": [crash], "story_acceptance": unmet, "acceptance_gate": True}, {}, "checks 1/1 failed"),
+                ({"checks": [bad, 3], "review": [], "design": 1, "acceptance": "x", "story_failed": "2", "acceptance_gate": True}, {"layers": 3, "unrouted": True, "unsaved": 1, "rejected_fixes": [4]}, "checks 1/1 failed")):  # damaged
             with self.subTest(want, last=last): self.assertEqual(fc.fc_status.verify_why({"rounds": [last], **more}), want)
+
+    def test_only_a_fix_rejected_in_the_last_round_is_a_cause_and_only_kept_fixes_count_as_fix_rounds(self):
+        fixed, rerun, bad = {"fix_tasks": []}, {}, {"checks": [{"exit": 1}]}  # a re-route judged the first round twice
+        for at, want in ((1, "checks 1/1 failed after 1 fix round(s)"), (2, "checks 1/1 failed, a fix changed no failing check after 1 fix round(s)")):
+            vd = {"rounds": [rerun, fixed, bad], "rejected_fixes": [{"round": at, "files": ["a"], "why": "changed no failing check"}]}
+            with self.subTest(at): self.assertEqual(fc.fc_status.verify_why(vd), want)
 
 
 class StatusLoadLine(unittest.TestCase):

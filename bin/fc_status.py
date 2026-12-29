@@ -133,39 +133,47 @@ FAILED_STATES = ("failed", "contradiction", "rejected_size", "rejected_docs", "r
 def verify_why(vd):
     """The few words behind a failed verify, from its verify.json: which stages of the last round failed and how many cases, what failed it
     outside the stages, and whether every failure was the tooling (browser, harness) rather than the code. A judge's warning fails nothing,
-    so it is not named. "" when the file says nothing."""
-    rounds = vd.get("rounds") or []
+    so it is not named. "" when the file says nothing; a field of the wrong kind says nothing either."""
+    def field(d, key, kind):
+        return d[key] if type(d.get(key)) is kind else kind()
+    def dicts(d, key):
+        return [x for x in field(d, key, list) if isinstance(x, dict)]
+    rounds = field(vd, "rounds", list)
     last = rounds[-1] if rounds and isinstance(rounds[-1], dict) else {}
-    why, tool = [], []  # tool: per reason, whether it was the tooling alone
+    fixed = lambda rs: sum(isinstance(r, dict) and "fix_tasks" in r for r in rs)  # the rounds whose fix was kept: a re-route judges a round again without one
+    why, tool = [], []  # tool: per failure, whether it was the tooling alone
     def add(text, tooling=False):
         why.append(text)
         tool.append(tooling)
-    for stage, rows in (("checks", last.get("checks") or last.get("scoped") or []), ("e2e", last.get("e2e") or [])):  # a fix round that fails its own tests runs only `scoped`
+    for stage, rows in (("checks", dicts(last, "checks") or dicts(last, "scoped")), ("e2e", dicts(last, "e2e"))):  # a fix round that fails its own tests runs only `scoped`
         bad = [r for r in rows if r.get("exit") and not r.get("dismissed")]
         if bad:
             add(f"{stage} {len(bad)}/{len(rows)} failed", all(r.get("tool_error") for r in bad))
-    rv = last.get("review") or {}
+    rv = field(last, "review", dict)
     if rv and not rv.get("pass", True):
-        add(f"review {len(rv.get('confirmed') or [])} confirmed")
-    judged = [last.get(k) or {} for k in ("acceptance", "story_acceptance")]
-    unmet = len(judged[0].get("failed") or []) + (last.get("story_failed") or 0) if last.get("acceptance_gate") else 0
-    if unmet:
-        add(f"criteria {unmet}/{sum(len(j.get('criteria') or []) for j in judged)} not met")
-    design = last.get("design") or {}
+        n = sum(i.get("severity") == "high" for i in dicts(rv, "confirmed"))  # only a high fails the review; without one, a call that failed did
+        add(f"review {n} confirmed" if n else "review not finished", not n)
+    task, story = field(last, "acceptance", dict), field(last, "story_acceptance", dict)
+    if last.get("acceptance_gate") is True:
+        if unmet := len(field(task, "failed", list)) + field(last, "story_failed", int):
+            add(f"criteria {unmet}/{len(field(task, 'criteria', list)) + len(field(story, 'criteria', list))} not met")
+    if "acceptance_gate" not in last and (task.get("failed") or story.get("failed")) or last.get("acceptance_gate") and story.get("failed") and "story_failed" not in last:
+        tool.append(False)  # an older compose did not record whether these criteria failed the verify: not named, and not ruled out
+    design = field(last, "design", dict)
     if design and not design.get("pass", True):
-        n = len(design.get("failed") or [])
+        n = len(field(design, "failed", list))
         add(f"design {n} mismatched" if n else "design not compared", not n)
-    if vd.get("layers"):
-        add(f"{len(vd['layers'])} layer(s) fail on their own")
-    if vd.get("rejected_fixes"):
-        nxt = next((r["next"] for r in vd["rejected_fixes"] if isinstance(r, dict) and r.get("next")), None)
-        add(f"a fix needs a lower layer's file: {nxt}" if nxt else "a fix touched files outside the stack")
-    if vd.get("unrouted"):
-        add(f"route not recorded for {', '.join(vd['unrouted'])}")
-    if vd.get("unsaved"):
+    if layers := field(vd, "layers", list):
+        add(f"{len(layers)} layer(s) fail on their own")
+    if mine := [r for r in dicts(vd, "rejected_fixes") if r.get("round") == fixed(rounds[:-1]) + 1]:  # an earlier round's rejected fix did not end the verify
+        r = next((r for r in mine if r.get("next")), mine[0])
+        add(f"a fix needs a lower layer's file: {r['next']}" if r.get("next") else f"a fix {str(r['why']).split(' (')[0]}" if r.get("why") else "a fix touched files outside the stack")
+    if unrouted := field(vd, "unrouted", dict):
+        add(f"route not recorded for {', '.join(unrouted)}")
+    if field(vd, "unsaved", list):
         add("evidence not saved")
-    text = ", ".join(why) + (" - tool errors, not the code" if tool and all(tool) else "")
-    return text + (f" after {len(rounds) - 1} fix round(s)" if text and len(rounds) > 1 else "")
+    text = ", ".join(why) + (" - tool errors, not the code" if why and all(tool) else "")
+    return text + (f" after {n} fix round(s)" if text and (n := fixed(rounds)) else "")
 
 def digest(repo, proj):
     """The project's honest state in one line, for the product owner who asks "where are we": tasks done of all, the run, the last
