@@ -1,6 +1,6 @@
 import argparse, fcntl, json, os, re, sys, time
 from pathlib import Path
-import fc_core, fc_ac, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake, fc_screens
+import fc_core, fc_ac, fc_answerline, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake, fc_screens
 
 YOLO_HINT = "  {m}=on (answer with the recommendation; log it: compose {m} decided ...)"
 NIGHT_HINT = "  night=on (the night answerer takes it: do not answer; wait for factory=answered|waiting|answer-failed)"
@@ -315,9 +315,9 @@ def watch_events(before, after, started=False):
     if after["verify"] and after["verify"] != before["verify"]:
         ev.append(f"event verify={'PASS' if after['verify'][1] else 'FAIL'}")
     for n, reports in after.get("crew", {}).items():
-        for r in reports[len(before.get("crew", {}).get(n, [])):]:
-            if started or r["message"] != "started":
-                ev.append(f"event crew={n} state={r['state']} message={r['message']!r}")
+        for r in fc_answerline.news(reports[len(before.get("crew", {}).get(n, [])):]):
+            if r.get("answered") or started or r["message"] != "started":
+                ev.append(fc_answerline.line(n, r) or f"event crew={n} state={r['state']} message={r['message']!r}")
     for n, refusals in after.get("refused", {}).items():
         for r in refusals[len(before.get("refused", {}).get(n, [])):]:
             ev.append(f"event crew={n} report=refused state={r['state']} why={r['why']!r}  (its report never arrived: read it, then steer the teammate)")
@@ -357,7 +357,7 @@ def owner_lines(slug, before, after, push=None):
         out.append("fix loop started: verify is fixing its findings")
     orch = fc_herdr.agent_name(slug, "orchestrator")
     for r in after.get("crew", {}).get(orch, [])[len(before.get("crew", {}).get(orch, [])):]:
-        if r["state"] == "done":
+        if not r.get("answered") and r["state"] == "done":
             out.append(f"done: {r['message']}")
     return [f"event tell={line!r}" for line in out]
 

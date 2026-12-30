@@ -29,7 +29,7 @@ def hold(ev, quiet, info_hold):
 
 URGENT = re.compile(r"event (?:stall=(?!quiet\b|silent\b)|halt=|owner=taken |sleep=(?:resumed|run-lost)|agent=\S+ status=blocked|crew=\S+ (?:state=(?:needs-user|blocked|contradiction|tool-bug|fallback)|report=refused) )|CRASHED")
 
-ATTENTION = re.compile(r"event (?:crew=\S+ state=done |tell=|ready=|sleep=woke|load=|shed=|power=ac)|sign-in", re.I)
+ATTENTION = re.compile(r"event (?:crew=\S+ state=done |crew=\S+ (?:answered|wrote)=|tell=|ready=|sleep=woke|load=|shed=|power=ac)|sign-in", re.I)
 
 def is_quiet(a, proj, sources):
     """Whether this watch wakes only for what needs attention: the engineering manager's `--from orchestrator` watch, or any watch given
