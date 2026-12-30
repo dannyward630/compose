@@ -11,6 +11,7 @@ Unknown, Refused, Changed = fc_lineargql.Unknown, fc_linearmcp.Refused, fc_linea
 expect, ID, TEXT = fc_lineartools.expect, fc_lineartools.ID, fc_lineartools.TEXT
 PAGE = 50    # the most rows a listing tool gives at once
 BATCH = 10   # the most things RetrieveEntities takes at once
+NO_TEXT = "<empty>"  # what Linear's server gives as the body of a document without a text (2026-12-30)
 
 
 class Once(dict):
@@ -103,6 +104,8 @@ class Door:
             if not missing(e):
                 raise
             return [None] if len(ids) == 1 else [row for i in ids for row in self._some(kind, [i], select)]
+        if kind == "Document":
+            found = [{**row, "body": ""} if row.get("body") == NO_TEXT else row for row in found]
         if len(ids) == len(found) == 1:  # also one asked for by its slug, its address or a former identifier
             return found
         by = {str(row.get(k)).lower(): row for row in found for k in ("id", "identifier", "url") if row.get(k)}

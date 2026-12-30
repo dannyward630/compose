@@ -358,6 +358,20 @@ class Doors(unittest.TestCase):
         self.gave(6)
         self.update(uid(9, 6), description="Its first text")
 
+    def test_a_document_without_a_text_is_read_as_empty_and_takes_its_first_text(self):
+        linear_world.DOCUMENTS[0]["content"], tool = "", linear_world.TOOLS["RetrieveEntities"]
+        def shown(a):  # what Linear's server gave for one on 2026-12-30
+            out = tool(a)
+            for row in out["entities"]:
+                if "body" in row and not linear_world.DOCUMENTS[0]["content"]:
+                    row["body"] = "<empty>"
+            return out
+        self.ask.kit.answers["RetrieveEntities"] = shown
+        read = "query($p: String!) { document(id: $p) { content } }"
+        self.assertEqual(self.calls(read, {"p": DOCUMENT})[0]["document"]["content"], "")
+        self.calls(WRITE_DOCUMENT, {"id": DOCUMENT, "in": {"content": "Its first text"}})
+        self.assertEqual(linear_world.DOCUMENTS[0]["content"], "Its first text")
+
     def test_the_first_text_of_what_has_none_is_written_when_linear_gives_null_for_it(self):
         whole = linear_world.TOOLS["RetrieveEntities"]
         def nulls(where):
