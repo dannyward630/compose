@@ -37,13 +37,15 @@ def answer(proj, name, pane, prompt):
             ids = fc_ask.question_ids(last.get("message", "")) if last["state"] == "needs-user" else []
             fc_waiting.sync(proj, probe=False)
             row = {"at": now, "state": "working", "message": NOTE,
-                   "answered": {"to": last["at"], "state": last["state"], "question": last.get("message", ""), "reply": words, "ids": ids}}
+                   "answered": {"to": last["at"], "state": last["state"],
+                                "question": fc_waiting._one_line(fc_core.scrub(last.get("message", ""))), "reply": words, "ids": ids}}
         else:
             held = [i for i in fc_waiting.open_items(proj) if i["kind"] == "answer" and i["key"].startswith(f"report:{name}:") and i.get("ids")]
             if not held:
                 return False
             row = {**last, "at": now,
-                   "answered": {"to": last["at"], "state": last.get("state"), "question": last.get("message", ""), "reply": words, "ids": held[0]["ids"], "stays": True}}
+                   "answered": {"to": held[0]["key"][len(f"report:{name}:"):], "state": last.get("state"),
+                                "question": fc_waiting._one_line(fc_core.scrub(held[0]["line"])), "reply": words, "ids": held[0]["ids"], "stays": True}}
         with path.open("a") as f:
             f.write(json.dumps(row) + "\n")
         if waits:
@@ -69,8 +71,9 @@ def picked(proj, name, response):
         try:
             last = _last(path)
         except Exception:
-            last = {"state": "working", "message": "started"}
-        row = {**last, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "answered": {"question": question, "reply": words, "ids": []}}
+            last = {"at": "", "state": "working"}
+        row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": "working", "message": NOTE,
+               "answered": {"to": last["at"], "state": last.get("state"), "question": question, "reply": words, "ids": []}}
         with path.open("a") as f:
             f.write(json.dumps(row) + "\n")
         fc_waiting.close_item(proj, f"agent:{agent}", NOTE)

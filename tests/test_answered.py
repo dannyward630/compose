@@ -85,6 +85,20 @@ class Answered(unittest.TestCase):
         self.assertEqual((last["answered"]["ids"], last["answered"]["stays"], last["answered"]["to"]), (["Q1"], True, AT))
         self.assertEqual(len(fc_waiting.open_items(self.proj)), 1)
 
+    def test_a_reply_when_a_leads_question_with_ids_waits_names_the_held_question(self):
+        self.report(at="2026-01-02 09:00:00", state="working", message="still going")
+        fc_waiting.open_item(self.proj, "answer", "report:hw-worker:2026-01-01 01:00:00", "Which cache?", ids=["Q2"])
+        self.assertTrue(self.answer())
+        last = self.rows()[-1]
+        self.assertEqual((last["state"], last["message"]), ("working", "still going"))
+        self.assertEqual((last["answered"]["to"], last["answered"]["question"]), ("2026-01-01 01:00:00", "Which cache?"))
+        self.assertEqual(len(fc_waiting.open_items(self.proj)), 1)
+
+    def test_a_multi_line_question_is_stored_as_one_line(self):
+        self.report(message="Which database?\nOr postgres? Q1")
+        self.assertTrue(self.answer())
+        self.assertEqual(self.rows()[-1]["answered"]["question"], "Which database? Or postgres? Q1")
+
     ENV = {"COMPOSE_TEAMMATE": "hw-worker", "COMPOSE_PROJECT": "hw", "COMPOSE_REPO": "/repo", "HERDR_PANE_ID": "w1:p1", "CLAUDE_CODE_ENTRYPOINT": "cli"}
 
     def hook(self, ev=None, env=ENV, project=None):
@@ -124,8 +138,8 @@ class Answered(unittest.TestCase):
         self.box_item()
         read = self.picked()
         last = self.rows()[-1]
-        self.assertEqual(last["answered"], {"question": "Which database?; Which cache?", "reply": "SQLite; Redis", "ids": []})
-        self.assertEqual((last["state"], last["message"]), ("needs-user", "Which database? Q1"))
+        self.assertEqual(last["answered"], {"to": AT, "state": "needs-user", "question": "Which database?; Which cache?", "reply": "SQLite; Redis", "ids": []})
+        self.assertEqual((last["state"], last["message"]), ("working", "answered in its own terminal"))
         self.assertNotEqual(last["at"], AT)
         self.assertEqual(fc_waiting.open_items(self.proj), [])
         self.assertAlmostEqual(read.call_args[1]["since"], time.time() - 120, delta=2)
@@ -134,8 +148,18 @@ class Answered(unittest.TestCase):
         self.crew()
         self.picked({"questions": ["Which database?"], "answers": {"Which database?": "SQLite"}})
         last = self.rows()[-1]
-        self.assertEqual((last["state"], last["message"]), ("working", "started"))
-        self.assertEqual(last["answered"], {"question": "Which database?", "reply": "SQLite", "ids": []})
+        self.assertEqual((last["state"], last["message"]), ("working", "answered in its own terminal"))
+        self.assertEqual(last["answered"], {"to": "", "state": "working", "question": "Which database?", "reply": "SQLite", "ids": []})
+
+    def test_a_pick_over_a_needs_user_report_adds_no_needs_user_report(self):
+        (self.proj / "results" / "crew" / "hw-worker.json").write_text(json.dumps({"agent": self.AGENT, "reports_to": "manager"}))
+        self.report()
+        self.box_item()
+        self.assertIsNotNone(fc_waiting._report(self.proj, "hw-worker", AT, "needs-user", "Which database? Q1"))
+        self.picked()
+        last = self.rows()[-1]
+        self.assertIsNone(fc_waiting._report(self.proj, "hw-worker", last["at"], last["state"], last["message"]))
+        self.assertEqual(fc_waiting.open_items(self.proj), [])
 
     def test_the_leads_keys_within_two_minutes_record_nothing(self):
         self.report()
