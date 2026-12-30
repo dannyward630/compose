@@ -66,18 +66,15 @@ class Doors(unittest.TestCase):
     def test_labels_come_newest_first_as_from_the_ordinary_api(self):
         self.assertEqual([l["id"] for l in self.labels()], [l["id"] for l in reversed(linear_world.LABELS)])
 
-    def test_labels_that_are_not_as_guessed_are_refused(self):
-        group, *children = map(linear_world._label_row, linear_world.LABELS[:4])
+    def test_a_label_s_name_is_without_its_group_s(self):
+        group = {**linear_world._label_row(linear_world.LABELS[0]), "name": "Bug"}
+        rows = lambda *names: [group, *({**group, "isGroup": False, "groupType": None, "name": name, "group": {"id": group["id"], "name": "Bug"}} for name in names)]
         def listed(*found):
             self.ask.kit.answers["ListIssueLabels"] = lambda a: linear_world._page(list(found), a)
             return [l["name"] for l in self.labels()]
-        named = lambda sep, some: [{**l, "name": "Type" + sep + l["name"]} for l in some]
-        for found in ([{**group, "groupType": None}], *([group, *named(sep, children)] for sep in ("/", " > ", ": ", " - "))):
-            with self.subTest(found[-1]["name"]), self.assertRaises(fc_linearagent.Changed):
-                listed(*found)
-        for found in ([*named(": ", children[:1]), *children[1:]], named(": ", children[:2]), [*named(": ", children[:2]), *named("/", children[2:])]):  # names people gave
-            with self.subTest([l["name"] for l in found]):
-                self.assertEqual(listed(*found), [l["name"] for l in found])
+        self.assertEqual(listed(*rows("Bug > UI", "bug / UI", "Bug > Bug: UI", "Bug > Bug > UI", "Bug: UI", "UI", "Bugs > UI")), ["Bug", "UI", "UI", "Bug: UI", "Bug > UI", "Bug: UI", "UI", "Bugs > UI"])
+        with self.assertRaises(fc_linearagent.Changed):
+            listed({**group, "groupType": None})
 
     def test_users_by_each_filter(self):
         query = "query($f: UserFilter) { users(first: 5, filter: $f) { nodes { id name displayName email } } }"
@@ -103,6 +100,8 @@ class Doors(unittest.TestCase):
     def test_a_new_label_is_answered_with_its_id(self):
         mutation = "mutation($name: String!, $team: String!) { issueLabelCreate(input: {name: $name, teamId: $team}) { success issueLabel { id name } } }"
         self.ask(mutation, {"name": "deep-dive", "team": linear_world.TEAMS[0]["id"]})
+        self.ask(mutation.replace("teamId: $team", f'teamId: $team, parentId: "{uid(4, 1)}"'), {"name": "Bug", "team": linear_world.TEAMS[0]["id"]})
+        self.assertEqual(self.ask.kit.ran[-1][0], "CreateIssueLabel")  # its answer has the group's name in front, and is not read back
         self.ask.kit.answers["CreateIssueLabel"] = {"success": True}  # an answer without the label: it is read back
         got = fc_linearagent.answer(self.ask.path, "acme", mutation, {"name": "ready", "team": linear_world.TEAMS[0]["id"]}, time.monotonic() + 60)
         self.assertEqual(got["issueLabelCreate"]["issueLabel"]["id"], linear_world.LABELS[4]["id"])

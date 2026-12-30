@@ -57,9 +57,7 @@ def _issue_labels(value, row, door):
     out = []
     for label in every(value):
         parent = _part("id", "name")(_with(label, "id", "name", "group")["group"], label, door)
-        if parent and label["name"].lower().startswith(parent["name"].lower() + "/"):  # a label's name is without its group's
-            raise Changed
-        out.append({"id": label["id"], "name": label["name"], "parent": parent})
+        out.append({"id": label["id"], "name": fc_linearteams.own_name(label), "parent": parent})
     return out
 
 def _children(f):

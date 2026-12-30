@@ -235,7 +235,7 @@ def _label_steps(door, id, given):
     compose never saw, or a person added since, stays. A step the ticket does not need is left out, and one that would push out a label is refused."""
     if any(not isinstance(given[name], list) for name in given) or "labelIds" in given and len(given) > 1:
         raise Unknown(next(iter(given)))
-    row, now = _every(door, id, "labels", {"id": True, "name": True, "group": {"select": {"id": True}}}, {"identifier": True, "team": {"select": {"id": True}}})
+    row, now = _every(door, id, "labels", {"id": True, "name": True, "group": {"select": {"id": True, "name": True}}}, {"identifier": True, "team": {"select": {"id": True}}})
     if not isinstance(row["team"], dict) or not row["team"].get("id") or any(l["group"] is not None and not (isinstance(l["group"], dict) and l["group"].get("id")) for l in now):
         raise Changed
     add, remove = given.get("addedLabelIds", []), given.get("removedLabelIds", [])
@@ -246,7 +246,7 @@ def _label_steps(door, id, given):
         add, remove = [x for x in given["labelIds"] if x not in seen], [x for x in seen if x not in given["labelIds"]]
     have = {label["id"] for label in now}
     add, remove = [x for x in dict.fromkeys(add) if x not in have], [x for x in dict.fromkeys(remove) if x in have]
-    _one_of_a_group(door, row["identifier"], row["team"]["id"], add, {label["group"]["id"]: f" (it has {label['name']})" for label in now if label["group"] and label["id"] not in remove})
+    _one_of_a_group(door, row["identifier"], row["team"]["id"], add, {label["group"]["id"]: f" (it has {fc_linearteams.own_name(label)})" for label in now if label["group"] and label["id"] not in remove})
     return row["id"], [{"type": how, "ids": ids} for how, ids in (("remove", remove), ("add", add)) if ids]
 
 @root("issueUpdate", "mutation")

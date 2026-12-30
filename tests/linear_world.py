@@ -245,9 +245,12 @@ TOOLS["GetCurrentUser"] = lambda a: {"user": picked({**USERS[0], "organization":
 def _state_row(s):
     return {"id": s["id"], "name": s["name"], "stateType": "duplicate" if s["name"] == "Duplicate" else s["type"], "position": s["position"]}
 
+def _shown_name(name, group):
+    return f"{group['name']} > {name}" if group else name  # as the real server was seen to answer, but for the sign itself
+
 def _label_row(l):
     parent = _by(LABELS, l["parent"])
-    return {"id": l["id"], "name": l["name"], "isGroup": l["isGroup"], "groupType": l["groupType"], "group": parent and {"id": parent["id"], "name": parent["name"]}}
+    return {"id": l["id"], "name": _shown_name(l["name"], parent), "isGroup": l["isGroup"], "groupType": l["groupType"], "group": parent and {"id": parent["id"], "name": parent["name"]}}
 
 def _team_row(t):
     return {**t, "issueStates": [_state_row(s) for s in STATES]}
@@ -261,7 +264,7 @@ MADE = uid(4, 99)  # the id of a label either door makes
 ENTITIES["Team"] = lambda id: (found := _by(TEAMS, id)) and _team_row(found)
 tool("ListTeams")(lambda a: _listed("teams", "Team", [_team_row(t) for t in TEAMS], a))
 tool("ListUsers")(lambda a: _listed("users", "User", [u for u in USERS if a.get("query", "").lower() in u["email"]], a))
-TOOLS["CreateIssueLabel"] = lambda a: {"label": {"id": MADE, "name": a["name"]}}
+TOOLS["CreateIssueLabel"] = lambda a: {"label": {"id": MADE, "name": _shown_name(a["name"], _by(LABELS, a.get("parent", {}).get("id")))}}
 WRITES["issueLabelCreate"] = lambda a: {"success": True, "issueLabel": {"id": MADE, "name": a["input"]["name"]}}
 
 

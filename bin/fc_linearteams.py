@@ -41,31 +41,29 @@ def state_type(value, row, door):
         raise Changed
     return "canceled" if value == "duplicate" else value  # as the ordinary API gives it, and fc_tasks.state_name reads it
 
+BETWEEN = r"\s[^\w\s]\s"  # what Linear puts between a group's name and a label's: three characters, which ones was not recorded
+
+def own_name(row):
+    """The name a person gave the label `row`. Linear puts its group's in front (`Type > Story`), so that is taken off, once; `Bug: UI` in the group `Bug` stays."""
+    name, group = row["name"], row["group"] and row["group"].get("name")
+    if not isinstance(name, str) or row["group"] and not isinstance(group, str):
+        raise Changed
+    return re.sub("^" + re.escape(group) + BETWEEN, "", name, flags=re.I) if group else name
+
 def _label(row):
-    # to confirm with the real server: a label that is a group, and one in a group, for the workspace that was looked at had none
     try:
         parent = row["group"] and {"id": row["group"]["id"], "name": row["group"]["name"]}
-        label = {**{k: row[k] for k in ("id", "name", "isGroup", "groupType")}, "parent": parent}
-        if type(label["isGroup"]) is not bool or label["groupType"] not in (("singleSelect", "multiSelect") if label["isGroup"] else (None, "singleSelect", "multiSelect")) \
-                or not isinstance(label["name"], str) or parent and not isinstance(parent["name"], str):
+        label = {**{k: row[k] for k in ("id", "isGroup", "groupType")}, "name": own_name(row), "parent": parent}
+        if type(label["isGroup"]) is not bool or label["groupType"] not in (("singleSelect", "multiSelect") if label["isGroup"] else (None, "singleSelect", "multiSelect")):
             raise Changed
     except (KeyError, TypeError, AttributeError):
         raise Changed from None
     return label
 
-def _prefixed(labels):
-    """Whether Linear shows grouped labels with their group's name in front: all of them, and at least three, with one separator. A single
-    `Bug: UI` in the group `Bug` is a name a person gave. To confirm with the real server: it does not."""
-    seps = [re.match(re.escape(l["parent"]["name"]) + r"(\s*[/\\>:|\u2192\u203a\u00bb\u00b7\u2022]|\s+[-\u2013\u2014]\s)", l["name"], re.I) for l in labels if l["parent"]]
-    return len(seps) >= 3 and all(seps) and len({m[1] for m in seps}) == 1
-
 def labels_of(door, team, **more):
     """The labels a team's issues can carry, the newest first as the ordinary API gives them: of two with one name compose takes the first."""
     view = {"type": "Team", "team": {"id": team}, **({"includeWorkspaceLabels": False, "includeInheritedLabels": False} if "name" in more else {})}
-    labels = [_label(row) for row in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "orderBy": "createdAt", "select": LABEL, **more})]
-    if _prefixed(labels):
-        raise Changed
-    return labels
+    return [_label(row) for row in door.pages("ListIssueLabels", {"view": view, "includeGroups": True, "orderBy": "createdAt", "select": LABEL, **more})]
 
 def _team_labels(value, row, door):
     def of(arguments):
@@ -144,9 +142,10 @@ def _viewer(door, field):
 def _made(door, answer, given):
     """The label CreateIssueLabel made: from its answer when that holds it, else read back."""
     name = given["name"].lower()
+    shown = (f"(?:.+{BETWEEN})?" if given.get("parentId") else "") + f"({re.escape(given['name'])})"  # the answer does not say the group's name
     for value in (answer, *answer.values()):  # to confirm with the real server: where the answer holds the label
-        if isinstance(value, dict) and isinstance(value.get("id"), str) and str(value.get("name")).lower() == name:
-            return {"id": value["id"], "name": value["name"]}
+        if isinstance(value, dict) and isinstance(value.get("id"), str) and (made := re.fullmatch(shown, str(value.get("name")), re.I)):
+            return {"id": value["id"], "name": made[1]}
     found = [l for l in labels_of(door, given["teamId"], name=given["name"]) if l["name"].lower() == name and (l["parent"] or {}).get("id") == given.get("parentId")]
     if len(found) != 1:
         raise RuntimeError("Linear took the new label, but Compose could not read it back, so look at the team's labels in Linear before trying again.")
