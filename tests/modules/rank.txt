@@ -110,6 +110,7 @@ fc_frame0
 fc_f0pages
 fc_ask
 fc_waiting
+fc_answered
 fc_show
 fc_clauses
 fc_decide
