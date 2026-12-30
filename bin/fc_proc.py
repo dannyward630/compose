@@ -258,6 +258,23 @@ def _end(pid, others, proc=None, group=True, grace=5):
         _signal(pid, signal.SIGKILL, group=True)
 
 
+class _Reaper:
+    """Stands in for a Popen where _end polls one: a wait that a signal interrupted holds the lock of its own Popen, so that one's poll() reaps nothing."""
+    @staticmethod
+    def poll():
+        with contextlib.suppress(ChildProcessError):
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+
+
+def end_children():
+    """For a hook in HOOKS: end every process this one started, at any depth, also one in this process's own group, as a program that needs the terminal
+    is, SIGKILL after 5 s. It reaps them, so this process must be ending."""
+    table, me = _table(), os.getpid()
+    if me in table:
+        _end(me, [pid for pid in outside(table, 0, {me: table[me][2]}, leader=False) if pid != me], _Reaper, group=False)
+
+
 def stop():
     """Set STOP, kill every group in RUNNING, call every hook in HOOKS. The hooks are taken first: a group killed lets the
     thread that waited on it go on, and that thread may take its hook out on its way out, before its own cleanup ends."""

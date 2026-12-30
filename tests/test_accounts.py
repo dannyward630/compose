@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, io, json, os, sys, unittest
+import importlib.machinery, importlib.util, io, json, os, signal, sys, unittest
 from pathlib import Path
 from unittest import mock
 # tests/test_modules.py fails a test file without the next line
@@ -8,7 +8,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_accounts, fc_checks, fc_config, fc_core, fc_links, fc_mcp
+import fc_proc, fc_accounts, fc_checks, fc_config, fc_core, fc_links, fc_mcp
 
 SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "XAI_API_KEY", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
 
@@ -214,6 +214,44 @@ class Accounts(unittest.TestCase):
         (self.programs / "grok").unlink()
         with mock.patch.object(fc_accounts.subprocess, "run", cut), mock.patch.dict(os.environ, {"PATH": str(self.programs)}): self.refused("add", "grok")
         self.assertEqual((ran, list(fc_accounts.root().iterdir())), ([["login"], ["logout"], ["auth", "login"], ["auth", "logout"]], []))
+
+    def test_an_add_that_is_ended_by_a_signal_leaves_no_folder_and_no_sign_in(self):
+        """Simulated in this process, which gets no signal and ends nothing: the handler `main` installed is called at the moment the signal would come, `ps` names
+        made-up children, os.kill only writes down whom it would end, and os._exit keeps what is left at that moment and raises."""
+        class Gone(BaseException): pass
+        me, run, write, did, left = os.getpid(), fc_accounts.subprocess.run, fc_core.atomic_write, [], []
+        table = {me: (1, me, "s"), 7000001: (me, me, "s"), 7000002: (7000001, me, "s"), 7000003: (1, 7000003, "s")}  # the sign-in, what it started, a stranger
+        def kill(pid, sig):
+            if not sig: raise ProcessLookupError
+            did.append((pid, sig))
+        def gone(code):
+            left.append((code, list(did), [p.name for p in fc_accounts.root().iterdir()])); raise Gone
+        def ended(moment, *args):
+            """What was done, and which account folders are left, when the signal comes at `moment` of the command."""
+            come = lambda: signal.getsignal(sig)(sig, None)
+            def program(argv, **k):
+                did.append((*argv[1:], signal.getsignal(sig) == signal.SIG_IGN))
+                done = run(argv, **k)
+                if moment == "sign-in" and argv[1:] == ["login"]: come()
+                return done
+            def record(*a, **k):
+                write(*a, **k)
+                if moment == "recorded": come()
+            did.clear(); left.clear()
+            with mock.patch.object(fc_accounts.subprocess, "run", program), mock.patch.object(fc_core, "atomic_write", record), mock.patch.object(fc_proc, "_table", return_value=table), \
+                    mock.patch.object(os, "kill", kill), mock.patch.object(os, "_exit", gone), self.assertRaises(Gone): self.run_cmd(*args)
+            return left[0]
+        self.addCleanup(fc_proc.STOP.clear)
+        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT): self.addCleanup(signal.signal, s, signal.getsignal(s))
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig):
+                fc_accounts.file().unlink(missing_ok=True)
+                self.assertEqual(ended("sign-in", "add", "codex"), (128 + sig, [("login", False), (7000001, signal.SIGTERM), (7000002, signal.SIGTERM), ("logout", True)], []))  # True: a second signal is ignored
+                self.assertNotIn(("logout", True), ended("recorded", "add", "codex")[1])
+                listed = [x["id"] for x in fc_accounts.accounts()]
+                self.assertEqual((len(listed), left[0][2]), (1, listed))
+                self.assertEqual(ended("sign-in", "signin", *listed)[1:], ([("login", False)], listed))
+                self.run_cmd("remove", *listed)
 
     def test_an_agent_can_change_no_account(self):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):

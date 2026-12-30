@@ -1,9 +1,9 @@
 """`compose account`: more than one Claude Code, Codex or Grok account, each a config folder of its own that the program's own variable names.
 The account a program is signed in to by itself is `default`: it is in no record and compose changes nothing about it."""
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
-import contextlib, fcntl, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
+import contextlib, fcntl, json, os, re, secrets, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
-import fc_accessfile, fc_core, fc_config, fc_harness, fc_mcp
+import fc_accessfile, fc_core, fc_config, fc_harness, fc_mcp, fc_proc
 
 ROWS = {"claude": {"name": "Claude Code", "exe": "claude", "home_env": "CLAUDE_CONFIG_DIR", "home": "~/.claude", "login": ("auth", "login")},
         **{k: fc_harness.HARNESSES[k] for k in ("codex", "grok")}}
@@ -213,7 +213,7 @@ def _sign_out(account):
     if (folder := home(account["id"])).is_symlink():
         raise ValueError(f"{folder} is a link, which compose never makes: it may lead to your own sign-in, so nothing was removed.")
     try:
-        done = _run(account, LOGOUT[account["program"]], timeout=LOGOUT_TIMEOUT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+        done = _run(account, LOGOUT[account["program"]], timeout=LOGOUT_TIMEOUT, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
     except (OSError, subprocess.TimeoutExpired):
         done = False
     if not done:
@@ -237,6 +237,24 @@ def add(program, name=None):
     accounts()  # a damaged record stops here, before the person signs in
     account = {"id": f"a{secrets.token_hex(8)}", "program": program, "name": name}
     started = False
+    def undo():
+        """Leave nothing of the account, unless it was recorded: then it is the person's."""
+        with contextlib.suppress(ValueError):
+            if account in accounts():
+                return
+        try:
+            if started:
+                _sign_out(account)
+        finally:
+            shutil.rmtree(home(account["id"]), ignore_errors=True)
+    def ended():
+        """undo() where a SIGTERM or SIGHUP ends this process, such as a closed terminal: no `except` below runs then."""
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the sign-out short
+        fc_proc.end_children()  # else the sign-in, still running, could store one after the sign-out
+        with contextlib.suppress(Exception):  # the terminal a warning goes to may be gone
+            undo()
+    fc_proc.HOOKS[account["id"]] = ended
     try:
         _ready(account)
         started = True  # from here a sign-in may be stored, also when it is cut short or fails
@@ -244,12 +262,10 @@ def add(program, name=None):
         with _changing() as records:
             records.append(account)
     except BaseException:  # a Ctrl-C in the sign-in too
-        try:
-            if started:
-                _sign_out(account)
-        finally:
-            shutil.rmtree(home(account["id"]), ignore_errors=True)
+        undo()
         raise
+    finally:
+        fc_proc.HOOKS.pop(account["id"], None)
     return account
 
 def rename(account_id, name):
