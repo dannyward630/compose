@@ -77,6 +77,18 @@ class SignIn(unittest.TestCase):
         self.assertEqual([p[0] for p in self.browser.done()], [500])  # nothing was saved, and the page says that
         self.closed()
 
+    def test_a_second_signal_does_not_cut_the_way_out_short(self):
+        me, shutdown, ends = threading.main_thread().ident, fc_signin._Listener.shutdown, []
+        def closing(server):
+            signal.pthread_kill(me, signal.SIGINT)
+            shutdown(server)
+            ends.append("closed")
+        with mock.patch.object(fc_signin._Listener, "shutdown", closing), self.assertRaises(SystemExit) as e, fc_signin.stoppable():
+            threading.Timer(0.2, signal.pthread_kill, (me, signal.SIGTERM)).start()
+            self.sign_in("away", seconds=10)
+        self.assertEqual((e.exception.code, ends), (128 + signal.SIGTERM, ["closed"]))
+        self.closed()
+
     def test_a_taken_port_gives_another(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0)); s.listen()
