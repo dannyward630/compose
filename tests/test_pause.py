@@ -356,6 +356,16 @@ class PauseKeeps(unittest.TestCase):
         self.assertEqual((aside / "edit.txt").read_text(), "unsaved\n")
         self.assertIn(str(aside), said[0])
 
+    def test_what_a_cut_off_turn_left_beside_the_clone_goes_with_it(self):
+        proj, wt, _ = self.clone(None)
+        for last, left in (({}, []), ({"snapshot_failed": True, "worktree": str(wt)}, ["edit", "old0"])):  # with a clone that is kept, its files are too
+            for d, f in ((wt, "edit"), (wt.with_name("001.back-ab"), "old0"), (wt.with_name("0011.back-ab"), "x")):
+                d.mkdir(exist_ok=True); (d / f).write_text("")
+            (proj / "results" / "001.json").write_text(json.dumps(last))
+            with mock.patch.object(fc.fc_core, "say"): self.P().clear_clone(proj, "001", wt)
+            self.assertEqual(list(wt.parent.glob("001.back-*")), [])
+            self.assertEqual(sorted(p.name for p in wt.parent.rglob("*") if p.is_file()), sorted([*left, "x"]))
+
     def test_any_other_clone_is_removed_whole(self):
         for last in (None, {"status": "failed"}):
             proj, wt, said = self.clone(last)

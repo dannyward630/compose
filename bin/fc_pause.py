@@ -38,18 +38,23 @@ def keeps_clone(last, wt):
 
 def clear_clone(proj, tid, wt):
     """Remove a task's previous clone before a fresh start; one a failed pause snapshot left with its edits is moved aside, and said."""
-    if not wt.exists():
+    beside = list(wt.parent.glob(f"{wt.name}.back-*"))  # files a turn on another machine was bringing back when the run was cut off (fc_turnhost.place)
+    if not wt.exists() and not beside:
         return
     try:
         last = json.loads((Path(proj) / "results" / f"{tid}.json").read_text())
     except (OSError, ValueError):
         last = {}
-    if keeps_clone(last, wt):
+    if wt.exists() and keeps_clone(last, wt):
         aside = wt.with_name(f"{wt.name}{fc_worktree.UNSAVED_CLONE}{time.strftime('%Y%m%d-%H%M%S')}")
         shutil.move(str(wt), str(aside))
+        for d in beside:  # they may hold files of that clone
+            shutil.move(str(d), f"{aside}{d.name[len(wt.name):]}")
         fc_core.say(f"{tid} note    the clone a failed pause snapshot kept is moved to {aside}; rescue its edits from there")
         return
-    shutil.rmtree(wt)
+    for d in (wt, *beside):
+        if d.exists():
+            shutil.rmtree(d)
 
 def placed(meta):
     """What the result of a task says of the machine it is worked on: nothing for this Mac."""

@@ -67,6 +67,26 @@ def choice(manager_id) -> dict | None:
     names = {r["id"]: r["name"] for r in fc_accounts.accounts()}
     return {"accounts": {p: {"id": i, "name": names.get(i)} for p, i in got["accounts"].items()}, "machines": list(named(got).values()) or None}
 
+def began() -> dict:
+    """The choice a run begins with, for its marker, {} when nothing is chosen: the accounts this process runs on, and its manager's machines."""
+    if not _is_id(manager := os.environ.get(VAR)):
+        return {}
+    accounts = {p: i for p in fc_accounts.PROGRAMS if (i := fc_accounts.in_use(p))}
+    record = {**read(manager), "accounts": accounts}
+    return record if accounts or record["machines"] else {}
+
+def differs(then) -> str:
+    """What the choice of this session's manager, as its record holds it now, changed against `then`, a run's began(); "" for nothing. The order of the machines is no difference."""
+    now, names = read(os.environ.get(VAR)), {}
+    with contextlib.suppress(ValueError):
+        names = {r["id"]: r["name"] for r in fc_accounts.accounts()}
+    hosts = lambda c: set(c.get("machines") or ["here"])
+    shown = lambda c: ", ".join("this Mac" if i == "here" else i for i in named(c).values()) or "this Mac"
+    on = lambda c, p: names.get(i) or i if (i := c.get("accounts", {}).get(p)) else "its own sign-in"
+    out = [f"its machines were {shown(then)} and are now {shown(now)}"] if hosts(then) != hosts(now) else []
+    return "; ".join(out + [f"{fc_accounts.ROWS[p]['name']} was on {on(then, p)} and is now on {on(now, p)}" for p in fc_accounts.PROGRAMS
+                            if then.get("accounts", {}).get(p) != now["accounts"].get(p)])
+
 def claimed() -> dict:
     """What a claim adds to a project's manager record: this session's manager id, when it has one."""
     return {"id": os.environ[VAR]} if _is_id(os.environ.get(VAR)) else {}

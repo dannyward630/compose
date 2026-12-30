@@ -5,7 +5,7 @@ What goes: the files git knows, the files the read guard lets the model read, th
 and the workspace's name. Never a key, a token or an environment: the programs, the sign-ins and the keys are that machine's own.
 What comes back is one line: how the turn ended, what it cost, and the clone's files it created, changed or deleted. They are checked whole before the
 first one is touched. The standard input of the turn's ssh stays open for as long as this side waits, and that side ends the turn once it closes."""
-import base64, collections, hashlib, io, json, os, re, shlex, shutil, subprocess, tarfile, tempfile, threading, unicodedata, uuid
+import base64, collections, hashlib, io, json, os, re, shlex, shutil, subprocess, tarfile, tempfile, threading, time, unicodedata, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import fc_accounts, fc_attempt, fc_choice, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_proc, fc_providers, fc_readguard, fc_vhost
@@ -16,7 +16,7 @@ BEAT, SILENCE = 5, 30  # seconds between two signs of life sent to the host, and
 SEND_LIMIT = 1800  # seconds the copy may take
 LONGEST = 900  # seconds: Claude Code's turn has this limit of its own, whatever the task's is
 OPENCODE = ("opencode.json", "opencode.jsonc")  # the person's own, which a run copies into the clone (fc_implement.run_task), may hold a key
-LOSSES = 5  # connections lost in the turns of one task before it ends: each of those turns may have been billed there
+LOSSES = 5  # connections one task loses in a row, on whichever machines, before it ends: each of those turns may have been billed there
 SPARE = 600  # seconds past the turn's own limit, which the host keeps, before this side gives up on the answer
 
 
@@ -44,32 +44,57 @@ def stays(model, installs):
 
 class Spread:
     """Where one run's tasks are worked on: `machines` is {host as ssh takes it: the id the app knows it by}, HERE for this Mac. A task has one machine from
-    `take` to `leave`. Nothing runs on a machine that is not named."""
+    `place` to `leave`. Nothing runs on a machine that is not named."""
     def __init__(self, machines):
         self.ids, self.machines = machines, list(machines)
         self.can = {h: set() for h in machines}  # the models each said it can run
+        self.cannot, self.away = set(), set()  # (machine, model) it said no to; the machines that did not answer when last asked
         self.on, self.lock = {}, threading.Lock()  # task id -> the machine it is worked on now
 
     def name(self, host):
         """The id of a machine for a result file, None for this Mac."""
         return None if host == HERE else self.ids[host]
 
-    def able(self, models, loses):
-        """The machines that can run `models`. The other ones are asked, all at once, for those they were not asked for yet; one that cannot is said, with why and what it `loses`."""
-        new = {h: sorted(set(models) - self.can[h]) for h in self.machines if h != HERE}
-        with ThreadPoolExecutor(max_workers=len(new) or 1) as pool:
-            why = dict(zip(new, pool.map(lambda h: problem(h, new[h], fc_config.WORKSPACE) if new[h] else None, new)))
-        for h in new:
-            if why[h]:
-                fc_core.say(f"machine    {why[h]} It gets {loses}.")
-            else:
-                self.can[h].update(new[h])
-        return [h for h in self.machines if not why.get(h)]
+    def each(self, ask):
+        """{machine: ask(machine)} of the other machines, all at once. A pause of the calling thread's task ends the asking too."""
+        others = [h for h in self.machines if h != HERE]
+        with ThreadPoolExecutor(max_workers=len(others) or 1, initializer=setattr, initargs=(fc_proc.TASK, "id", getattr(fc_proc.TASK, "id", None))) as pool:
+            return dict(zip(others, pool.map(ask, others)))
+
+    def refuses(self, host, models, loses):
+        """Whether `host` cannot run `models`, asked for those it was not asked for yet, and said with why and what it `loses`."""
+        new = sorted(set(models) - self.can[host])
+        if why := new and problem(host, new, fc_config.WORKSPACE):
+            fc_core.say(f"machine    {why} It gets {loses}.")
+            return True
+        self.can[host].update(new)
+        return False
+
+    def ready(self, host, model, look):
+        """Whether `host` answers and can run `model`. It is asked only with `look`, when it was away, or for a model it was not asked for yet: that of a task that joined, or of a second fallback."""
+        if (host, model) in self.cannot:
+            return False
+        if look or host in self.away or model not in self.can[host]:
+            up = fc_vhost.reachable(host)
+            with self.lock:
+                back = up and host in self.away
+                (self.away.discard if up else self.away.add)(host)
+            if back:
+                fc_core.say(f"machine    {host} answers again")
+            if not up:
+                return False
+        if self.refuses(host, [model], f"no task on {model}"):
+            if fc_vhost.reachable(host):  # else it went away while it was asked, which is no answer
+                self.cannot.add((host, model))
+            return False
+        return True
 
     def start(self, repo, tasks, models):
         """Ask each machine once, for all the `models` that may leave this Mac, and leave out for the whole run the ones that cannot. Why none of the `tasks` can be worked on
         anywhere, or None."""
-        self.machines = self.able([m for m in models if m and not stays(m, False)], "no task of this run")
+        models = [m for m in models if m and not stays(m, False)]
+        out = self.each(lambda h: self.refuses(h, models, "no task of this run"))
+        self.machines = [h for h in self.machines if not out.get(h)]
         whys = []
         for t in tasks:
             files = t.get("files") or []
@@ -82,22 +107,36 @@ class Spread:
                 whys.append(str(e))
         return " ".join(dict.fromkeys(whys)) or None
 
-    def take(self, tid, model, installs):
-        """The machine the task is worked on with `model` from now on. Raises pick's ValueError."""
-        stay = stays(model, installs)
-        free = self.machines if stay else self.able([model], f"no task on {model}")  # asked here only for a model of a task that joined, or of a second fallback
-        with self.lock:
-            self.on.pop(tid, None)
-            self.on[tid] = pick(free, collections.Counter(self.on.values()), stay)
-            return self.on[tid]
-
-    def place(self, meta, model, installs):
-        """take() for a task that is being built: (its machine, ""), with the machine's name in `meta` for its results, or (None, the sentence) and `meta` as it was."""
-        try:
-            machine = self.take(meta["id"], model, installs)
-        except ValueError as e:
-            return None, str(e)
+    def place(self, meta, model, installs, lost=None):
+        """(machine, "") for a task's turns with `model` from now on, and its name in `meta` for its results; (None, the sentence) and `meta` as it was when none may take them.
+        `lost` is the machine it was on when the connection died: it stays there when that answers at once, and else goes to another that is ready. Only while there is none
+        does it wait, for the first of them that answers again. Raises Paused or Stopped."""
+        if lost and fc_vhost.reachable(lost):
+            return lost, ""
+        if lost:
+            self.away.add(lost)
+        tid, stay = meta["id"], stays(model, installs)
+        until = time.time() + float(os.environ.get("COMPOSE_HOST_WAIT", fc_vhost.WAIT))
+        while True:
+            up = {} if stay else self.each(lambda h: self.ready(h, model, bool(lost)))
+            with self.lock:
+                self.on.pop(tid, None)
+                try:
+                    machine = self.on[tid] = pick([h for h in self.machines if up.get(h, True)], collections.Counter(self.on.values()), stay)
+                    break
+                except ValueError as e:
+                    why = str(e)
+            off = [h for h, ready in up.items() if not ready and (h, model) not in self.cannot]
+            if not off:
+                return None, why
+            off = " and ".join(off)
+            if time.time() >= until:
+                return None, f"{off} did not answer in time, and no other machine this manager's implementers may run on can take the task: start it, then run the task again."
+            fc_core.say(f"{tid} waiting on {off}")
+            fc_proc.rest(float(os.environ.get("COMPOSE_HOST_POLL", fc_vhost.POLL)))
         meta["machine"] = self.name(machine)
+        where = "this Mac" if machine == HERE else machine
+        fc_core.say(f"{tid} machine {lost} stopped answering; the task goes on in a fresh session on {where}" if lost else f"{tid} machine its turns run on {where}")
         return machine, ""
 
     def leave(self, tid):

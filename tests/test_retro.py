@@ -25,6 +25,8 @@ class Kind(unittest.TestCase):
         self.assertEqual(fc.fc_retro.kind_of(result("failed", [RED])), "code")
         self.assertEqual(fc.fc_retro.kind_of(result("failed", [{"attempt": 1, "error": "implementer timed out"}, {"attempt": 2, "rate_limited": True}])), "harness")
         self.assertEqual(fc.fc_retro.kind_of(result("failed", [])), "harness")
+        for log, kind in (([{"stop": "no machine"}, {"leak_reverted": ["a.py"]}], "environment"), ([RED, {"stop": "no machine"}], "code")):
+            self.assertEqual(fc.fc_retro.kind_of(result("failed", log)), kind)
 
 
 class Text(unittest.TestCase):

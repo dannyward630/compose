@@ -1,6 +1,6 @@
 import functools, json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_accounts, fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_routerec, fc_testrule, fc_turnhost, fc_vhost
+import fc_accounts, fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_routerec, fc_testrule, fc_turnhost
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -298,16 +298,18 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag="", 
     # holds are read, and `hold` writes the hold before it reads `running`: either this sees the hold, or `hold` says it runs.
     if held := fc_attempt.hold_before_turn(proj, tag, meta, res, last, wt):
         return held
-    machine, stuck, lost = fc_turnhost.HERE, "", 0  # stuck: why no machine may go on with the task; lost: the connections that died in its turns
-    def place(model):  # the machine its turns with `model` run on; False when none may take them
-        nonlocal machine, stuck, lost
-        if spread:
-            (machine, stuck), lost = spread.place(meta, model, bool(managers)), 0
-            progress("running")
-        return not stuck
+    machine, was, over = None if spread else fc_turnhost.HERE, None, None  # None: to be placed before the next turn, off the machine `was`, or for the fallback the log entry `over` switched to
+    stuck, lost = "", 0  # why no machine may go on with the task; the connections that died in a row
+    def place():
+        nonlocal machine, was, over, stuck
+        machine, stuck = spread.place(meta, meta["model"], bool(managers), was)
+        if stuck and over:  # the fallback never ran
+            f = over.pop("fallback")
+            meta["model"], stuck = f["from"], f"{f['from']} {f['why']}, and its fallback {f['to']} cannot take over: {stuck}"
+        was = over = None
+        progress("running")
     only_delete = fc_attempt.only_delete(delete, meta["files"])  # the deletion is the whole task: no model turn, one test run decides
-    only_delete or place(meta["model"])
-    fc_core.say(f"{tid} start   {meta.get('title', '')}  model={meta['model']}" + (f"  on {machine}" if meta["machine"] else ""))
+    fc_core.say(f"{tid} start   {meta.get('title', '')}  model={meta['model']}")
     if not reset_files and not tag:  # bench runs leave Linear alone
         fc_linear.linear_event(proj, meta, "dispatched")
     rate_waits = 0
@@ -315,14 +317,11 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag="", 
     fails = 0  # failed attempts on the current model
     fall = lambda: None if reset_files else fc_models.fallback_for(meta["model"])  # bench measures the named model alone
     def switch(why, next_prompt):  # hand the task to the fallback model in a fresh session (a session is bound to its model)
-        nonlocal session, prompt, fails, stuck
+        nonlocal session, prompt, fails, machine, over
         model = fall()
-        if not place(model):
-            stuck = f"{meta['model']} {why}, and its fallback {model} cannot take over: {stuck}"
-            return
-        fc_core.say(f"{tid} fallback {meta['model']} {why}; switching to {model}" + (f" on {machine}" if meta["machine"] else ""))
+        fc_core.say(f"{tid} fallback {meta['model']} {why}; switching to {model}")
         log[-1]["fallback"] = {"from": meta["model"], "to": model, "why": why}  # on the attempt that triggered it
-        meta["model"], session, prompt, fails = model, None, next_prompt, 0
+        meta["model"], session, prompt, fails, machine, over = model, None, next_prompt, 0, None if spread else machine, log[-1]
     def failed(why, next_prompt):  # one more failed attempt: the fallback takes over after models.fallback_after of them
         nonlocal fails
         fails += 1
@@ -349,12 +348,15 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag="", 
             else:
                 fc_proc.TASK.id = tid  # a hold pauses the turn's commands, not the checks and tests below
                 try:
-                    if lost:
-                        fc_vhost.wait_for(machine, lambda line: fc_core.say(f"{tid} {line}"))
+                    if machine is None:
+                        place()
+                    if stuck:
+                        attempt -= 1
+                        continue
+                    losses, lost = lost, 0  # whatever else the turn ends with, the machine answered
                     turn = implementer if machine == fc_turnhost.HERE else functools.partial(fc_turnhost.turn, machine)
                     session, reply, tools, usage = turn(wt, meta["model"], prompt, session, task={"proj": proj, "meta": meta, "space": fc_fleet.SPACES.get(proj.name)},
                                                         timeout=fc_attempt.turn_limit(meta))
-                    lost = 0
                 finally:
                     fc_proc.TASK.id = None
                 if fc_proc.task_paused(tid):  # a harness that swallowed the cut: the turn's edits are kept, never tested or committed
@@ -402,19 +404,15 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag="", 
                 failed("timed out", original_prompt)
             if not edited():
                 continue
-        except fc_turnhost.Lost as e:  # it says nothing of the turn, so no attempt is spent: the turn runs again once the machine answers
-            attempt, lost = attempt - 1, lost + 1
+        except fc_turnhost.Lost as e:  # it says nothing of the turn, so no attempt is spent: the turn runs again, there or elsewhere
+            attempt, lost, was, machine = attempt - 1, losses + 1, machine, None
+            log.append({"lost": {"machine": spread.name(was), "why": str(e)}})  # a turn may have been billed there
             if lost == fc_turnhost.LOSSES:
-                stuck = f"The connection to {machine} was lost {lost} times while the task was worked on there, the last time so: {e}"
+                stuck = f"The task lost the connection to its machine {lost} times in a row, the last time to {was}: {e}"
                 continue
-            fc_core.say(f"{tid} lost    {e}; the turn runs again once {machine} answers, and no attempt is spent")
+            fc_core.say(f"{tid} lost    {e}; the turn runs again, and no attempt is spent")
             if session is not None:  # it may hold a half turn whose edits are gone
                 session, prompt = None, afresh(prompt)
-            continue
-        except SystemExit as e:  # the machine was waited for in vain: this task ends, not the run
-            if not lost:
-                raise
-            attempt, stuck = attempt - 1, str(e)
             continue
         except fc_models.PaymentRequired as e:
             fc_core.say(f"{tid} HALT    payment required at {e.provider}: {e.message[:120]}")

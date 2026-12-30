@@ -129,7 +129,7 @@ class RunLoadGate(unittest.TestCase):
         R.preflight.assert_called_once(); mock.patch.stopall()
         real = turnhost.Spread({"air": "air"})
         def take(repo, proj, m, attempts, spread=None):
-            given.append(spread.take(m["id"], m["model"], False))
+            given.append(spread.place(m, m["model"], False)[0])
             return {"id": m["id"], "title": None, "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "b"}
         with mock.patch.object(turnhost, "spread", return_value=real), mock.patch.object(turnhost, "problem", side_effect=lambda h, *a: asked.append(h)):
             self.go([False], ("001", "002"), run_task=take)
@@ -138,6 +138,31 @@ class RunLoadGate(unittest.TestCase):
         with mock.patch.object(turnhost, "spread", return_value=turnhost.Spread({"air": "air"})), mock.patch.object(turnhost, "problem", return_value="air cannot build: x."):
             self.assertEqual(self.go([False], ends="nothing was cloned or run. No machine")[0], [])
             R.move_behind_stack.assert_not_called()
+
+    def test_a_task_does_not_join_a_run_that_began_with_another_choice(self):
+        work, codex, manager, choice = "a" + "1" * 16, "a" + "2" * 16, "m" + "1" * 16, R.fc_turnhost.fc_choice
+        proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
+        choice.file().parent.mkdir(parents=True, exist_ok=True)
+        choice.fc_accounts.file().write_text(json.dumps({"accounts": [{"id": work, "program": "claude", "name": "Work"}, {"id": codex, "program": "codex", "name": None}]}))
+        def chosen(accounts=(), machines=None):
+            choice.file().write_text(json.dumps({"managers": {manager: {"accounts": dict(accounts), **({"machines": machines} if machines else {})}}}))
+        def join():
+            (proj / "results" / "run.json").write_text(json.dumps({"pid": os.getpid() + 1, "closed": False, "reads_queue": True, "open": [], "tasks": [], **({"choice": began} if began else {})}))
+            with mock.patch.object(fc.fc_tasks, "pid_alive", return_value=True), mock.patch.object(R, "preflight") as pre, mock.patch.object(R.fc_core, "say"): R.queue_tasks(proj, [{"id": "009", "model": STANDARD}])
+            (proj / "results" / "run-queue" / "009.json").unlink()
+            return pre.called
+        os.environ.pop("COMPOSE_MANAGER_ID", None); began = choice.began()
+        self.assertEqual((began, join()), ({}, True))
+        os.environ["COMPOSE_MANAGER_ID"] = manager
+        for before, after, says in ((((), ["here", "me@air"]), ((), ["me@air", "here"]), None), (((), ["air"]), ((), ["air"]), None), (((), None), ((), ["air"]), "its machines were this Mac and are now air"), (((), ["air"]), ((), None), "were air and are now this Mac"),
+                                    (((("claude", work),), None), ((), None), "Claude Code was on Work and is now on its own sign-in"), (((), None), ((("codex", codex),), None), f"Codex was on its own sign-in and is now on {codex}")):
+            with self.subTest(says or before):
+                chosen(*before); choice.apply(); began = choice.began()
+                chosen(*after)
+                if says is None: self.assertEqual(join(), "here" in began["machines"]); continue
+                with self.assertRaises(SystemExit) as c: join()
+                self.assertIn(says, c.exception.code); self.assertIn("othing was queued", c.exception.code)
+                self.assertEqual(list((proj / "results" / "run-queue").glob("*")), [])
 
     def test_a_run_says_the_escalated_threads_at_its_start(self):
         recs = {"t1": {"pr": 7, "bot": "greptile-apps", "path": "a.py", "line": 3, "outcome": "escalated", "why": "no task owns the line"},

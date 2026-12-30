@@ -28,9 +28,10 @@ def kind_of(result):
         return "scope"
     if s in ("payment_required", "interrupted"):
         return "harness"
-    if s in ("broken_base", "unchained") or (result.get("log") or [{}])[-1].get("stop"):  # the last: no machine may go on with it (fc_implement.run_task)
+    log = result.get("log") or []
+    if s in ("broken_base", "unchained"):
         return "environment"
-    return "code" if any("test_exit" in e for e in result.get("log") or []) else "harness"
+    return "code" if any("test_exit" in e for e in log) else "environment" if any("stop" in e for e in log) else "harness"  # a stop: no machine may take the task (fc_implement.run_task)
 
 
 def why_line(entry):
@@ -46,6 +47,8 @@ def attempt_lines(result):
         n = e.get("attempt")
         if e.get("stop"):
             out.append(e["stop"])
+        if e.get("lost"):
+            out.append(f"the connection to {e['lost']['machine']} was lost; the turn may have been billed there")
         if n is None:
             continue
         if e.get("rate_limited"):

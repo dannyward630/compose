@@ -1,7 +1,7 @@
 import argparse, json, os, signal, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush, fc_reviewfix, fc_reviews, fc_turnhost
+import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush, fc_reviewfix, fc_reviews, fc_choice, fc_turnhost
 
 
 TRIAGE_BAR = ("Flag the layer only for: a change outside its listed files; hardening, flags, helpers, or abstractions the brief "
@@ -85,11 +85,20 @@ def still_open(proj, tid, pid):
     m = fc_tasks.run_marker(proj) or {}
     return m.get("pid") == pid and not m.get("closed") and fc_tasks.pid_alive(pid) and tid in m.get("open", ())
 
+def same_choice(live):
+    """Exit when the live run (its marker) began with other accounts or machines than this manager has now: it gives every task it takes to those it began with."""
+    try:
+        if changed := fc_choice.differs(live.get("choice") or {}):
+            sys.exit(f"STOP  the live run (pid {live['pid']}) goes on with the choice it began with, and this manager's has changed: {changed}. Nothing was queued; wait for the run to end or stop it, then run again")
+    except ValueError as e:
+        sys.exit(str(e))
+
 def queue_tasks(proj, tasks):
     """Hand the prepared tasks to the live run, which starts each one as soon as its `after` tasks allow.
     A task the live run still has pending or running is waited for; one it ended without passing is handed over again; one that passed there is kept."""
     live = fc_tasks.run_marker(proj)
     pid = live["pid"]
+    same_choice(live)
     queue = proj / "results" / QUEUE
     queue.mkdir(exist_ok=True)
     stop = "STOP  the run ended before it could take the task; start it again: compose run --project " + proj.name + " --only "
@@ -109,7 +118,9 @@ def queue_tasks(proj, tasks):
             new.append(m)
     if new and (fc_tasks.run_marker(proj) or {}).get("closed"):
         sys.exit(stop + ",".join(m["id"] for m in new))
-    if not (spread := fc_turnhost.spread()) or fc_turnhost.HERE in spread.machines:
+    if new:
+        same_choice(live := fc_tasks.run_marker(proj) or live)  # again: waiting for a task may have taken hours
+    if fc_turnhost.HERE in ((live.get("choice") or {}).get("machines") or [fc_turnhost.HERE]):
         preflight({m["model"] for m in new} | {fc_models.fallback_for(m["model"]) for m in new})  # here, where a wrong model stops only this command
     for m in new:
         fc_core.atomic_write(queue / f"{m['id']}.json", json.dumps(m))
@@ -248,6 +259,7 @@ def run_tasks(repo, proj, tasks, a):
     fc_update.refuse_while_verifying(proj, repo)  # the run links the stack in the CLI worktree a verify stands on
     fc_proc.keep_awake()  # a run lasts hours; a sleeping Mac stops every agent and fails every check that waits on a timeout
     spread = fc_turnhost.spread()  # the machines the person allowed for this manager; None: this Mac alone
+    choice = fc_choice.began()
     here = not spread or fc_turnhost.HERE in spread.machines  # else nothing of the implementers' runs on this Mac, a probe turn neither, and its keys pay for none
     if here and (why := fc_credit.check(repo, tasks, getattr(a, "parallel", None) or RUN_PARALLEL, getattr(a, "force", False))):
         sys.exit("preflight stopped; nothing was cloned or run. " + why)
@@ -291,7 +303,7 @@ def run_tasks(repo, proj, tasks, a):
     started_at = time.strftime("%Y-%m-%d %H:%M:%S")
     live = {"open": [m["id"] for m in tasks]}  # what is still pending or running: `compose run --only` waits on these
     def write_marker(closed=False):  # closed: the queue below takes no more tasks
-        fc_core.atomic_write((proj / "results" / "run.json"), json.dumps({"pid": os.getpid(), "started_at": started_at, "closed": closed, "reads_queue": True, "open": live["open"],
+        fc_core.atomic_write((proj / "results" / "run.json"), json.dumps({"pid": os.getpid(), "started_at": started_at, "closed": closed, "reads_queue": True, "open": live["open"], **({"choice": choice} if choice else {}),
             "tasks": [m["id"] for m in tasks], "args": {"attempts": a.attempts, "parallel": a.parallel, "trunk": a.trunk, "no_stack": a.no_stack, "redo": bool(os.environ.get("COMPOSE_REDO"))}}, indent=2))
     write_marker()
     fc_history.record(proj, repo, "run-start", tasks=len(tasks), parallel=a.parallel, attempts=a.attempts)
@@ -434,7 +446,7 @@ def run_tasks(repo, proj, tasks, a):
                 events =fc_fast.run_events(proj, repo, metas[p], r)
                 cost = fc_costevent.run_event(proj, metas[p], r, events[-1]) if events else None
                 fc_ledger.record_task(repo, proj, metas[p], events + ([cost] if cost else []))
-                if r["status"] in fc_change.REFLECT_ON and not (r.get("log") or [{}])[-1].get("stop"):  # a `stop` is about the machines, not the plan; the screen runs beside the run, dispatch never waits on it
+                if r["status"] in fc_change.REFLECT_ON and fc_retro.kind_of(r) != "environment":  # that no machine may take it says nothing of the plan; the screen runs beside the run, dispatch never waits on it
                     reflecting.append(threading.Thread(target=reflect_task, args=(proj, r)))
                     reflecting[-1].start()
                 if pusher and r["status"] == "passed":
@@ -495,7 +507,7 @@ def reflect_task(proj, r):
     """A task ended without passing: screen the settled lines against what its last attempt showed. It runs beside the run,
     so nothing here may stop it."""
     try:
-        last = (r.get("log") or [{}])[-1]
+        last = next((e for e in reversed(r.get("log") or []) if "stop" not in e and "lost" not in e), {})  # those two are about the machines
         head = f"task {r['id']} {r.get('title') or ''}".strip()
         if r["status"] == "contradiction":
             found = last.get("contradiction", "")

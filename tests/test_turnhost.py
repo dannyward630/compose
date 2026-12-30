@@ -6,7 +6,7 @@ from unittest import mock
 os.environ["HERDR_ENV"] = ""
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
-import fc_accounts, fc_choice, fc_config, fc_core, fc_implement, fc_models, fc_proc, fc_readguard, fc_turnhost, fc_vhost  # noqa: E402
+import fc_accounts, fc_choice, fc_config, fc_core, fc_implement, fc_models, fc_proc, fc_readguard, fc_retro, fc_turnhost, fc_vhost  # noqa: E402
 
 # A stand-in for ssh: the "host" is a second folder with a HOME and an environment of its own, as a real login has: nothing of this process's gets there.
 # <host>/down makes it fail as an unreachable host does. With <host>/cut there, a turn's connection dies as soon as pi has started, or, when that file
@@ -376,14 +376,15 @@ ACCOUNT, MANAGER = "a" + "1" * 16, "m" + "1" * 16
 
 
 class Machines(unittest.TestCase):
-    """The machines of a manager answer from `self.lacking`, {host: a model it cannot run}."""
+    """The machines of a manager answer from `self.lacking`, {host: a model it cannot run}, and not at all while they are in `self.off`."""
     def setUp(self):
-        self.asked, self.said, self.lacking = [], [], {}
+        self.asked, self.said, self.lacking, self.off = [], [], {}, set()
         def problem(host, models, workspace):
             self.asked.append((host, tuple(models)))
             return f"{host} cannot build: no {self.lacking[host]}." if self.lacking.get(host) in models else None
         os.environ.pop("CODEX_HOME", None)
-        for p in (mock.patch.object(fc_turnhost, "problem", problem), mock.patch.object(fc_core, "say", self.said.append)):
+        os.environ.update(COMPOSE_HOST_WAIT="5", COMPOSE_HOST_POLL="0.1")  # no wait of a test goes on for hours
+        for p in (mock.patch.object(fc_turnhost, "problem", problem), mock.patch.object(fc_vhost, "reachable", lambda host: host not in self.off), mock.patch.object(fc_core, "say", self.said.append)):
             p.start(); self.addCleanup(p.stop)
 
     def manager(self, *machines, **more):
@@ -394,6 +395,10 @@ class Machines(unittest.TestCase):
 
     def codex_on_an_account(self):
         os.environ["CODEX_HOME"] = str(fc_accounts.home(ACCOUNT))
+
+
+def place(spread, tid, model="m1", installs=False, lost=None):
+    return spread.place({"id": tid}, model, installs, lost)
 
 
 class Spread(Machines):
@@ -410,11 +415,11 @@ class Spread(Machines):
         self.assertIsNone(s.start(Path("/none"), tasks, {"m1", "m2", "codex", None}))
         self.assertEqual(sorted(self.asked), [("box", ("m1", "m2")), ("me@air", ("m1", "m2"))])  # Codex's work never leaves this Mac
         self.assertEqual(len(self.said), 1); self.assertIn("box cannot build: no m2.", self.said[0])
-        self.assertEqual([s.take(t, "m1", False) for t in "12"], ["me@air"] * 2)
+        self.assertEqual([place(s, t)[0] for t in "12"], ["me@air"] * 2)
         self.assertEqual((len(self.asked), s.name("me@air"), s.name("here")), (2, "air", None))
         self.lacking["me@air"] = "m3"  # of a task that joined the run: it is asked for that model alone
-        with self.assertRaisesRegex(ValueError, "No machine"):
-            s.take("3", "m3", False)
+        for _ in range(2):
+            self.assertIn("No machine", place(s, "3", "m3")[1])
         self.assertEqual(self.asked[2:], [("me@air", ("m3",))])
 
     def test_a_run_no_task_of_which_may_run_anywhere_says_why(self):
@@ -430,10 +435,25 @@ class Spread(Machines):
 
     def test_a_task_counts_on_its_machine_until_it_ends_or_moves(self):
         s = self.manager("here", "air")
-        self.assertEqual([s.take(t, "m1", False) for t in "123"], ["here", "air", "here"])
+        self.assertEqual([place(s, t)[0] for t in "123"], ["here", "air", "here"])
         s.leave("1"); s.leave("1"); s.leave("3")
-        self.assertEqual(s.take("2", "m1", True), "here")  # what may install stays on this Mac
-        self.assertEqual(s.take("4", "m1", False), "air")
+        self.assertEqual(place(s, "2", installs=True)[0], "here")  # what may install stays on this Mac
+        self.assertEqual(place(s, "4")[0], "air")
+
+    def test_a_machine_known_to_be_away_gets_no_task_until_it_answers_again(self):
+        s, self.off = self.manager("air", "box"), {"air"}
+        self.assertEqual(place(s, "1", lost="air")[0], "box")
+        self.assertEqual(place(s, "2")[0], "box")  # air has fewer tasks, and is away
+        self.off.clear()
+        self.assertEqual(place(s, "3")[0], "air")
+        self.assertIn("machine    air answers again", self.said)
+        self.lacking, self.off = {"box": "m1"}, {"air"}
+        s = self.manager("air", "box")
+        with mock.patch.dict(os.environ, {"COMPOSE_HOST_WAIT": "0"}):
+            self.assertRegex(place(s, "1", lost="air")[1], "^air did not answer")  # box answers, but cannot run it: it is not waited for
+            answers, self.lacking = iter([True, False]), {"air": "m9"}
+            with mock.patch.object(fc_vhost, "reachable", lambda host: next(answers)):
+                self.assertRegex(place(self.manager("air"), "1", "m9")[1], "^air did not answer")  # it went away while it was asked
 
 
 class Task(Machines):
@@ -469,6 +489,9 @@ class Task(Machines):
         self.ends, self.green = list(ends), False
         (self.proj / "results" / "7.json").unlink(missing_ok=True)
         task = {"id": "7", "title": "T", "files": ["a.js"], "protected": ["a.test.js"], "model": model, "body": "Do it.", "test": "t"}
+        if spread:
+            off, self.off = self.off, set()
+            spread.start(Path("/none"), [task], {model, fallback}); self.off = off  # as the run does before any task
         with mock.patch.object(fc_models, "fallback_for", lambda m: fallback if m == model else None):
             got = fc_implement.run_task(self.proj.parent.parent, self.proj, task, attempts, **({"spread": spread} if spread else {}))
         self.assertEqual(json.loads((self.proj / "results" / "7.json").read_text()), json.loads(json.dumps(got)))
@@ -488,8 +511,7 @@ class Task(Machines):
         self.assertEqual(([t[:2] for t in self.turns], got["status"], got["model"]), ([("air", "m1")], "failed", "m1"))
         self.assertIn("Codex runs on the account", got["log"][-1]["stop"])
         self.turns.clear()
-        with mock.patch.object(fc_vhost, "reachable", lambda host: host == "air"), mock.patch.dict(os.environ, {"COMPOSE_HOST_WAIT": "0"}):  # this Mac is not waited for
-            got = self.go(self.manager("air", "here"), fc_turnhost.Lost("the line went"), limited, None)
+        got = self.go(self.manager("air", "here"), fc_turnhost.Lost("the line went"), limited, None)
         self.assertEqual(([t[:2] for t in self.turns], got["status"], "machine" in got), ([("air", "m1"), ("air", "m1"), ("here", "codex")], "passed", False))
 
     def test_a_task_that_may_install_ends_before_any_turn_when_this_mac_is_not_allowed(self):
@@ -499,13 +521,42 @@ class Task(Machines):
         self.assertIn("install", got["log"][-1]["stop"])
 
     def test_a_lost_connection_is_waited_out_and_spends_no_attempt(self):
-        answers, lost = iter([False, True, True]), fc_turnhost.Lost("the line went")
-        with mock.patch.object(fc_vhost, "reachable", lambda host: next(answers)), mock.patch.dict(os.environ, {"COMPOSE_HOST_POLL": "0"}):
+        answers, lost = iter([False, False, True, True]), fc_turnhost.Lost("the line went")
+        with mock.patch.object(fc_vhost, "reachable", lambda host: next(answers)), mock.patch.dict(os.environ, {"COMPOSE_HOST_POLL": "0", "COMPOSE_HOST_WAIT": "20"}):
             got = self.go(self.manager("air"), None, lost, lost, None, attempts=2)
         self.assertEqual((got["status"], got["attempts"], [t[2] for t in self.turns]), ("passed", 2, [None, "s1", None, None]))
         self.assertTrue(self.turns[2][3].startswith(self.turns[0][3]))  # the session may hold half a turn whose edits are gone: a fresh one, with the whole brief
         self.assertIn("The test still fails", self.turns[2][3])
         self.assertIn("7 waiting on air", self.said)
+        self.assertEqual([e["lost"] for e in got["log"] if "lost" in e], [{"machine": "air", "why": "the line went"}] * 2)  # a turn may have been billed there
+
+    def test_a_task_whose_machine_is_away_goes_on_at_another_that_answers_and_else_at_the_first_that_does(self):
+        lost = fc_turnhost.Lost("the line went")
+        self.off = {"air"}
+        got = self.go(self.manager("air", "box"), None, lost, None, attempts=2)
+        self.assertEqual(([t[0] for t in self.turns], self.turns[2][2], got["status"], got["attempts"], got["machine"]), (["air", "air", "box"], None, "passed", 2, "box"))
+        self.assertTrue(self.turns[2][3].startswith(self.turns[0][3]))
+        self.assertNotIn("machine", self.go(self.manager("air", "here"), lost, None))  # to this Mac, where it is allowed
+        self.turns.clear(); self.off = {"air", "box"}
+        with mock.patch.object(fc_proc, "rest", lambda seconds: self.off.discard("box")), mock.patch.dict(os.environ, {"COMPOSE_HOST_WAIT": "20"}):
+            self.go(self.manager("air", "box"), lost, None)
+        self.assertEqual([t[0] for t in self.turns], ["air", "box"])
+        self.assertIn("7 waiting on air and box", self.said)
+
+    def test_any_answer_of_the_machine_starts_the_count_of_lost_connections_again(self):
+        lost = [fc_turnhost.Lost("the line went")] * (fc_turnhost.LOSSES - 1)
+        for answer in (RuntimeError("x"), subprocess.TimeoutExpired("t", 1), fc_models.RateLimited({"cost": 0.0, "tokens_in": 0, "tokens_out": 0}, "rate-limited")):
+            with self.subTest(type(answer).__name__):
+                self.assertEqual(self.go(self.manager("air"), *lost, answer, *lost, None)["status"], "passed")
+
+    def test_no_fallback_is_placed_when_no_attempt_is_left_and_a_miss_stays_one(self):
+        self.codex_on_an_account()
+        with mock.patch.object(fc_config, "FALLBACK_AFTER", 1):
+            got = self.go(self.manager("air"), None, None, attempts=1)
+            self.assertEqual((got["status"], [e for e in got["log"] if "stop" in e]), ("failed", []))
+            got = self.go(self.manager("air"), None, None, attempts=2)
+        self.assertIn("m1 missed, and its fallback codex cannot take over: Codex", got["log"][-1]["stop"])
+        self.assertEqual((got["model"], fc_retro.kind_of(got)), ("m1", "code"))
 
     def test_a_machine_that_never_comes_back_ends_its_task_alone(self):
         for reachable, turns in ((False, 1), (True, fc_turnhost.LOSSES)):
@@ -518,14 +569,16 @@ class Task(Machines):
     def test_a_pause_and_a_stop_end_the_wait_at_once(self):
         self.addCleanup(fc_proc.resume_task, "7"); self.addCleanup(fc_proc.STOP.clear)
         for end in (lambda: fc_proc.pause_task("7"), fc_proc.STOP.set):
+            ending = threading.Timer(0.3, end)
             def unreachable(host):
-                threading.Timer(0.1, end).start()
+                if not ending.is_alive(): ending.start()
                 return False
             began = time.monotonic()
-            with mock.patch.object(fc_vhost, "reachable", unreachable), mock.patch.dict(os.environ, {"COMPOSE_HOST_POLL": "30"}), \
+            with mock.patch.object(fc_vhost, "reachable", unreachable), mock.patch.dict(os.environ, {"COMPOSE_HOST_POLL": "15", "COMPOSE_HOST_WAIT": "15"}), \
                     contextlib.suppress(fc_proc.Stopped):
                 got = self.go(self.manager("air"), fc_turnhost.Lost("the line went"))
                 self.assertEqual((got["status"], got["machine"]), ("paused", "air"))
+            ending.join()
             self.assertLess(time.monotonic() - began, 10)
             fc_proc.resume_task("7")
 
