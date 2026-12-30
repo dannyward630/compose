@@ -45,7 +45,7 @@ class Choice(unittest.TestCase):
         made = self.new("--account", f"claude={WORK}", "--machine", "here", "--machine", "air")
         self.assertRegex(made["id"], r"^m[0-9a-f]{16}$")
         self.assertEqual(made["env"], {"COMPOSE_MANAGER_ID": made["id"], "CLAUDE_CONFIG_DIR": str(fc_accounts.home(WORK))})
-        self.assertEqual(json.loads(self.run_cmd("manager", "show", made["id"], "--json")), {"id": made["id"], "choice": {"accounts": {"claude": {"id": WORK, "name": "Work"}}, "machines": ["here", "air"]}})
+        self.assertEqual(json.loads(self.run_cmd("manager", "show", made["id"], "--json")), {**made, "choice": {"accounts": {"claude": {"id": WORK, "name": "Work"}}, "machines": ["here", "air"]}})
         plain = self.new()
         self.assertEqual(plain["env"], {"COMPOSE_MANAGER_ID": plain["id"]})
         self.assertIsNone(fc_choice.choice(plain["id"]))
@@ -151,7 +151,7 @@ class Choice(unittest.TestCase):
         """What the agent of a session is told with a prompt; the hook is a process of its own, started with `env`."""
         said = {"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "go", "cwd": ".", "transcript_path": str(self.home / folder / "x" / f"{session}.jsonl")}
         with mock.patch.dict(os.environ, {**HERE, "HERDR_SESSION": "work", **env}), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(said))), \
-                mock.patch.object(fc_core, "all_projects", return_value={p.name: (p, p) for p in (self.proj.with_name("web"), self.proj)}):
+                mock.patch.object(fc_core, "all_projects", return_value={p.name: (p, p) for p in (self.proj.with_name("web"), self.proj)}) as self.listed:
             out = self.run_cmd("skillcheck")
         return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
 
@@ -160,7 +160,7 @@ class Choice(unittest.TestCase):
         for account in (WORK, OTHER): fc_accounts.prepare("claude", fc_accounts.home(account))
         fc_accounts.prepare("codex", fc_accounts.home(CODEX))
         on = lambda account: {"COMPOSE_MANAGER_ID": m, "CLAUDE_CONFIG_DIR": str(fc_accounts.home(account))}
-        self.assertEqual((self.prompted(), self.prompted(**on(WORK))), ("", ""))  # no manager of its own; the chosen account
+        self.assertEqual((self.prompted(), self.listed.call_count, self.prompted(**on(WORK))), ("", 1, ""))  # no manager of its own, and git asked once; the chosen account
         self.assertEqual(list(fc_config.CONFIG_PATH.parent.glob("account-told/*")), [])
         said = self.prompted(**on(OTHER))  # the choice changed while it runs
         self.assertRegex(said, f"Claude Code in this session runs on the account {OTHER}, but the account Work is chosen.*started again")
@@ -191,6 +191,19 @@ class Choice(unittest.TestCase):
         self.assertEqual((said(), said(CLAUDE_CODE_SESSION_ID="s2", CODEX_THREAD_ID="t"), self.prompted(COMPOSE_MANAGER_ID=m)), ("", "", ""))  # once; which of two programs runs here is not known; the hook of the same session
         fc_choice.file().write_text("{")
         self.assertEqual(self.prompted("s3", COMPOSE_MANAGER_ID=m), "")
+
+    def test_what_was_told_is_kept_through_no_link_and_where_it_cannot_be_kept_only_the_hook_says_it(self):
+        m = self.new("--account", f"claude={WORK}")["id"]
+        right, wrong = ({"COMPOSE_MANAGER_ID": m, "CLAUDE_CONFIG_DIR": str(fc_accounts.home(i))} for i in (WORK, OTHER))
+        told, theirs = fc_config.CONFIG_PATH.parent / "account-told", self.home / "theirs"
+        told.mkdir(parents=True); theirs.write_text("mine"); (told / "s1").symlink_to(theirs)
+        self.assertIn("the account Work is chosen", self.prompted(**wrong))
+        self.assertEqual((theirs.read_text(), (told / "s1").is_symlink()), ("mine", False))
+        told.chmod(0o500); self.addCleanup(told.chmod, 0o700)
+        self.assertEqual(self.prompted(**right), "")  # the file of before cannot go
+        self.assertTrue(all(self.prompted("s2", **wrong) for _ in range(2)))
+        with mock.patch.dict(os.environ, {**wrong, "CLAUDE_CODE_SESSION_ID": "s2"}), mock.patch("sys.stderr", io.StringIO()) as err: fc_choice.begin(); fc_choice.tell()
+        self.assertEqual(err.getvalue(), "")
 
     def test_a_teammate_uses_the_manager_that_holds_its_project_now(self):
         first, second = (self.new("--account", f"claude={i}")["id"] for i in (WORK, OTHER))

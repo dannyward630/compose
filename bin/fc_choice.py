@@ -170,9 +170,10 @@ def begin():
     global _began, _found
     _found, _began = None, None if LOOKED in os.environ else {v: os.environ.get(v) for v in fc_accounts.PROGRAMS.values()}
 
-def mismatch(program, session) -> str | None:
+def mismatch(program, session, hook=False) -> str | None:
     """What the agent of the conversation `session` is told, once, when its `program` runs on another account than the one chosen for it: a pane the terminal
-    host rebuilt after a restart of the Mac has lost its folder, and a running program never changes account. A teammate is judged by the manager that holds its project, also where apply() could not follow it."""
+    host rebuilt after a restart of the Mac has lost its folder, and a running program never changes account. A teammate is judged by the manager that holds its project, also where apply() could not follow it.
+    Where it cannot be kept that it was said, as in a sandbox, only the `hook` says it: a command would repeat it every time."""
     if _found and _found != {"agent": program, "value": session}:  # a hook has no conversation in its environment, so only its input says that the pane's number was given out again
         return None
     session = re.sub(r"[^\w-]", "", session or "")
@@ -185,17 +186,20 @@ def mismatch(program, session) -> str | None:
     told = fc_config.CONFIG_PATH.parent / "account-told" / session
     try:
         chosen = read(manager)["accounts"].get(program, "")
-        if ran == chosen:
+    except (ValueError, OSError):  # a damaged record: a command has stopped on it, and a hook never does
+        return None
+    if ran == chosen:
+        with contextlib.suppress(OSError):
             told.unlink(missing_ok=True)  # so that the same conversation hears it again after the next restart
-            return None
+        return None
+    try:
         if told.exists() and told.read_text() == f"{ran} {chosen}":
             return None
         told.parent.mkdir(parents=True, exist_ok=True)
-        told.write_text(f"{ran} {chosen}")
-    except ValueError:  # a damaged record: a command has stopped on it, and a hook never does
-        return None
-    except OSError:  # not kept, so it is said again
-        pass
+        fc_core.atomic_write(told, f"{ran} {chosen}")  # never through a link: agents can write there
+    except (ValueError, OSError):  # not kept, or what stands there is no text
+        if not hook:
+            return None
     on = lambda account: f"the account {fc_accounts.called(account)}" if account else "its own sign-in"
     return (f"compose: {fc_accounts.ROWS[program]['name']} in this session runs on {on(ran)}, but {on(chosen)} is chosen for it, so its work is billed to the wrong account. "
             "A running program cannot change its account: it must be started again from Compose, not by hand in this terminal. Tell the person.")
@@ -331,7 +335,7 @@ def cmd_manager(a):
             _find(managers(), a.id)
             got = choice(a.id)
             if a.json:
-                print(json.dumps({"id": a.id, "choice": got}))
+                print(json.dumps({"id": a.id, "env": env(a.id), "choice": got}))
             else:
                 got = got or {"accounts": {}, "machines": None}
                 print("\n".join([*(f"{p:<8}  {i['id']}  {i['name'] or ''}".rstrip() for p, i in got["accounts"].items()), f"machines  {', '.join(got['machines'] or ['this Mac'])}"]))

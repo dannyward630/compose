@@ -1,4 +1,4 @@
-import contextlib, hashlib, json, os, re, shlex, sys, time
+import hashlib, json, os, re, shlex, sys, time
 from datetime import datetime
 from pathlib import Path
 import fc_auth, fc_choice, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
@@ -30,14 +30,18 @@ def restore_crew_env(proj):
             os.environ.update(COMPOSE_ROLE=env_role(c["role"]), COMPOSE_TEAMMATE=c["name"], COMPOSE_PROJECT=Path(proj).name, COMPOSE_REPO=str(Path(proj).resolve().parents[1]))
             return
 
+_projects = ()  # the project folders restore_command_env found, so that a hook asks git once
+
 def restore_command_env(a, quiet=False):
     """For a command: restore_crew_env in the project it is about, and the choice of this session's manager when the terminal lost its id too. A command that names
     no project, such as the factory's, starts agents as well, so then every project is asked which manager this is."""
-    repo, name = Path(a.repo).expanduser().resolve(), getattr(a, "project", None)
+    global _projects
+    repo, name, _projects = Path(a.repo).expanduser().resolve(), getattr(a, "project", None), ()
     try:
         found = {n: proj for n, (_, proj) in fc_core.all_projects(repo).items()} if repo.is_dir() else {}
     except SystemExit:
         return
+    _projects = tuple(found.values())
     about = found.get(name) if name else next(iter(found.values())) if len(found) == 1 else None
     if about:
         restore_crew_env(about)
@@ -410,9 +414,9 @@ def account_note(ev, session):
     """fc_choice.mismatch for the session of a prompt hook. compose.py has put back what a restored pane lost, but no teammate's role where the repo has several projects."""
     path = ev.get("transcript_path")
     if path and fc_choice.VAR not in os.environ and fc_choice.file().exists():
-        with contextlib.suppress(SystemExit):  # a project that cannot be read
-            restore_pane_env(ev.get("cwd"))
-    return fc_choice.mismatch(transcript_program(path) or "claude", session) if path else None
+        for proj in _projects:
+            restore_crew_env(proj)
+    return fc_choice.mismatch(transcript_program(path) or "claude", session, hook=True) if path else None
 
 def hook_program():
     """The fc_harness row of the program this hook runs in, {} for Claude Code. The transcript in the hook's input tells it first: Codex gives
