@@ -181,6 +181,7 @@ class Key(unittest.TestCase):
         self.auth.write_text("{damaged")
         code, said = self.run_key("openrouter", answer=(200, {"data": {"label": "x"}}))
         self.assertEqual((code, said.startswith("The key works, but Compose could not save it"), self.auth.read_text()), (1, True, "{damaged"))
+        self.assertEqual(self.run_key("figma", answer=(404, {})), (0, "Saved. The token works."))  # it is stored elsewhere
 
     def test_the_real_command_leaves_the_key_in_the_store_alone(self):
         """In a process of its own, with a workspace whose OpenRouter key is empty: every command that applies the config stops there."""

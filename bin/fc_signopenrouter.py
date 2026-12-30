@@ -17,8 +17,10 @@ def left_there(workspace, sign_in="sign-in", which="it"):
 
 def left_by_pasting(path, workspace, kind, key):
     """left_there after a space, when storing the pasted `key` of `kind` takes the place of another one from a sign-in, else "". Ask before it is stored."""
+    if kind != "openrouter":  # nothing is read for it: a Figma token is saved beside a damaged auth.json too
+        return ""
     auth = fc_auth.read_auth(path)
-    signed_in = kind == "openrouter" and fc_auth.browser_key(auth, workspace, kind) == workspace
+    signed_in = fc_auth.browser_key(auth, workspace, kind) == workspace
     return " " + left_there(workspace) if signed_in and auth["workspaces"][workspace][kind] != key else ""
 
 def listed(auth, workspace):
