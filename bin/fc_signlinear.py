@@ -79,6 +79,11 @@ def post(authorization, query, variables, seconds=20):
     req.add_unredirected_header("Authorization", authorization)  # a redirect gets neither the credential nor the query
     return urllib.request.urlopen(req, timeout=seconds)
 
+def turned_away(status, out):
+    """Whether Linear did not take the key, by the reply's HTTP status and its parsed body: nothing of the call ran then."""
+    errors = out.get("errors") if isinstance(out, dict) else None
+    return status == 401 or any(isinstance(e, dict) and (e.get("extensions") or {}).get("code") == "AUTHENTICATION_ERROR" for e in (errors if isinstance(errors, list) else ()))
+
 def _ready(auth, holder, refused, spare):
     """The Authorization value `holder` itself holds in `auth`, or None when the token was refused or has `spare` seconds or less left."""
     how, found, value = fc_auth.held(auth, holder, "linear") or (None, None, None)

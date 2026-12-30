@@ -9,7 +9,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_auth, fc_config, fc_core, fc_hooks, fc_keys, fc_linear, fc_linearagent, fc_linearapi, fc_linearstore, fc_lineartools, fc_reroute, fc_signin, fc_signlinear
+import fc_auth, fc_config, fc_core, fc_hooks, fc_key, fc_keys, fc_linear, fc_linearagent, fc_linearapi, fc_linearstore, fc_lineartools, fc_reroute, fc_signin, fc_signlinear
 import linear_agent_kit, oauth_kit
 
 
@@ -495,6 +495,34 @@ class Linear(unittest.TestCase):
                     self.assertFalse(printed.exists())
                     self.assertEqual((len(held), old["access"] in held), (1, False))  # after auth.json was changed
                     self.assertEqual((stored("acme").exists(), stored("other").exists(), fc_signlinear.tools_file(self.path, "acme").exists()), (False, True, False))
+
+    def test_a_key_that_works_takes_a_sign_ins_place_and_is_asked_about_by_its_own_door(self):
+        config = self.path.with_name("config.json")
+        config.write_text('{"workspace": "acme", "workspaces": {"acme": {}}}')
+        stored = self.path.parent / "linear-issues" / f"{fc_linearstore._short('acme')}-p.json"
+        stored.parent.mkdir()
+        printed = Path.home() / ".compose" / "linear-get" / "a-b.json"
+        printed.parent.mkdir(parents=True, exist_ok=True)
+        def give(key):
+            stdin = io.TextIOWrapper(io.BytesIO(key.encode()))
+            with mock.patch.object(sys, "stdin", stdin), redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+                fc_key.cmd_key(SimpleNamespace(kind=["linear"]))
+        with mock.patch.object(fc_config, "CONFIG_PATH", config), mock.patch.dict(os.environ, {"COMPOSE_NO_PREFLIGHT": "1"}):
+            self.signed_in()
+            for f in (stored, printed):
+                f.write_text("{}")
+            for key, live in (("lin_bad", False), ("lin_new", True)):
+                self.kit.live |= {key} if live else set()
+                if not live:
+                    with self.assertRaisesRegex(SystemExit, "Linear turned this key away. Nothing was saved"):
+                        give(key)
+                else:
+                    give(key)
+                self.assertEqual([f.exists() for f in (stored, printed, fc_signlinear.tools_file(self.path, "acme"))], [not live] * 3)
+                self.assertEqual(bool(self.record()), not live)
+        self.assertEqual((self.kit.count("graphql"), self.kit.calls), (2, []))  # never through the sign-in's door
+        fc_config.LINEAR_KEY = fc_signlinear.token(fc_auth.read_auth(self.path), "acme")
+        self.assertEqual((self.viewer(), self.kit.count("graphql"), self.kit.calls), ("Ann Lee", 3, []))
 
     def test_a_key_in_a_keys_place_deletes_no_file(self):
         fc_signlinear.tools_file(self.path, "acme").unlink()
