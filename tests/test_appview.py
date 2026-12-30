@@ -302,6 +302,10 @@ class Asks(unittest.TestCase):
         (self.proj / "results" / "crew" / "shop-orchestrator.json").write_text(json.dumps({"role": "orchestrator"}))
         self.assertEqual(self.asked_by("report:shop-orchestrator:2026-12-25 10:37:00"), "lead")
 
+    def test_a_teammate_that_fits_no_role_of_the_app_asks_as_a_builder(self):
+        (self.proj / "results" / "crew" / "shop-explore.json").write_text(json.dumps({"role": "explore"}))
+        self.assertEqual(self.asked_by("report:shop-explore:2026-12-25 10:37:00"), "builder")
+
     def test_another_key_or_a_missing_or_unreadable_record_names_nobody(self):
         (self.proj / "results" / "crew" / "bad.json").write_text("{")
         for key in ("go:shop", "agent:shop-orchestrator", "report:gone:2026-12-25 10:37:00", "report:bad:"):
