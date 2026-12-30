@@ -142,19 +142,22 @@ class Choice(unittest.TestCase):
                     fc_hooks.restore_command_env(SimpleNamespace(repo=str(other), project=project))
                     self.assertEqual(os.environ.get("COMPOSE_MANAGER_ID"), found)
 
-    def test_a_damaged_record_stops_a_command_and_never_a_hook(self):
+    def test_a_damaged_record_stops_a_command_and_never_a_hook_or_the_fleet_report(self):
         m = self.new("--account", f"claude={WORK}")["id"]
         os.environ["COMPOSE_MANAGER_ID"] = m
         (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "w1:p1", "id": m}))
+        fleet = lambda: json.loads(self.run_cmd("fleet", "--json", "--state", "--repo", str(self.proj)))
         for text in ("{", "[]", json.dumps({"managers": {m: {"accounts": {"claude": "../x"}}}}), json.dumps({"managers": {m: {"accounts": {}, "machines": []}}})):
             fc_choice.file().write_text(text)
             with self.subTest(text):
                 self.assertIn("managers.json is not what compose wrote", self.refused("projects"))
                 with mock.patch.object(sys, "stdin", io.StringIO("{}")): self.assertEqual(self.run_cmd("guard"), "")
+                self.assertEqual(fleet(), {"projects": [], "left_out": []})
                 with mock.patch.dict(os.environ, HERE), mock.patch.object(fc_core, "all_projects", return_value={"shop": (self.proj, self.proj)}):  # a terminal that lost its environment
                     del os.environ["COMPOSE_MANAGER_ID"]
                     fc_hooks.restore_pane_env(".")
                     self.assertNotIn("COMPOSE_MANAGER_ID", os.environ)
+                    self.assertEqual(fleet(), {"projects": [], "left_out": []})
                     with self.assertRaises(SystemExit): fc_hooks.restore_command_env(SimpleNamespace(repo=str(self.proj), project="shop"))
                 self.assertIn("managers.json is not", self.refused("account", "remove", WORK))
                 self.assertEqual((fc_choice.file().read_text(), len(fc_accounts.accounts())), (text, 3))

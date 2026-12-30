@@ -30,7 +30,7 @@ def restore_crew_env(proj):
             os.environ.update(COMPOSE_ROLE=env_role(c["role"]), COMPOSE_TEAMMATE=c["name"], COMPOSE_PROJECT=Path(proj).name, COMPOSE_REPO=str(Path(proj).resolve().parents[1]))
             return
 
-def restore_command_env(a, hook=False):
+def restore_command_env(a, quiet=False):
     """For a command: restore_crew_env in the project it is about, and the choice of this session's manager when the terminal lost its id too. A command that names
     no project, such as the factory's, starts agents as well, so then every project is asked which manager this is."""
     repo, name = Path(a.repo).expanduser().resolve(), getattr(a, "project", None)
@@ -41,12 +41,12 @@ def restore_command_env(a, hook=False):
     about = found.get(name) if name else next(iter(found.values())) if len(found) == 1 else None
     if about:
         restore_crew_env(about)
-    restore_choice([about] if about else found.values(), hook)
+    restore_choice([about] if about else found.values(), quiet)
 
-def restore_choice(projects, hook):
+def restore_choice(projects, quiet):
     for proj in projects:
         if fc_choice.VAR not in os.environ:
-            fc_choice.inherit(proj, quiet=hook)
+            fc_choice.inherit(proj, quiet=quiet)
 
 def restore_pane_env(cwd):
     """restore_command_env for a hook: the project is found by the hook's cwd, over every worktree of its repo."""

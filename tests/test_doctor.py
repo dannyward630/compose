@@ -679,34 +679,40 @@ compose.main()"""
 
     def test_json_asks_each_account_with_its_own_folder_and_no_key_that_stands_in_for_its_sign_in(self):
         accounts = fc.fc_ready.fc_accounts
-        work, slow, spare = (f"a{n:016x}" for n in range(3))
-        for i, who in ((work, None), (slow, "hangs"), (spare, "in")):
+        work, slow, spare, third = (f"a{n:016x}" for n in range(4))
+        for i, who in ((work, None), (slow, "hangs"), (spare, "in"), (third, None)):
             accounts.home(i).mkdir(parents=True)
             if who:
                 (accounts.home(i) / "who").write_text(who)
         (self.home / "who").write_text(r"me\u001b@example.com")
         accounts.file().write_text(json.dumps({"accounts": [{"id": work, "program": "claude", "name": "Work"}, {"id": slow, "program": "claude", "name": None},
-                                                            {"id": spare, "program": "codex", "name": "Spare"}]}))
-        self.fake("claude", "", body=r"""[ "$*" = "auth --help" ] && { echo "Usage: claude auth [options]"; exit 0; }
-[ "$1" = mcp ] && exit 1
+                                                            {"id": spare, "program": "codex", "name": "Spare"}, {"id": third, "program": "grok", "name": "Third"}]}))
+        self.fake("claude", "", body=r"""[ "$1" = warm ] && exit 0
+[ "$*" = "auth --help" ] && { echo "Usage: claude auth [options]"; exit 0; }
+[ "$1" = mcp ] && { [ -z "$CLAUDE_CONFIG_DIR" ] && echo "  Status: ✔ Connected"; exit; }
 echo x >> "$HOME/asked"
 who=; read -r who < "${CLAUDE_CONFIG_DIR:-$HOME}/who"
 [ "$who" = hangs ] && exec /bin/sleep 5
 [ -n "$who$ANTHROPIC_API_KEY" ] && in=true || in=false
 printf '{"loggedIn": %s, "email": "%s"}' "$in" "$who"; exit""")
-        self.fake("codex", "", body='[ -e "$CODEX_HOME/who" ] && exit 0; echo "Not logged in" >&2; exit 1')
-        def agents():
+        self.fake("codex", "", body='[ "$1" = warm ] || [ -e "$CODEX_HOME/who" ] && exit 0; echo "Not logged in" >&2; exit 1')
+        self.fake("grok", "", body='[ "$1" = warm ] && exit 0; [ -n "$XAI_API_KEY" ] && echo "You are logged in." || echo "You are not authenticated."; exit 0')
+        for program in ("claude", "codex", "grok"):
+            subprocess.run([str(self.bin / program), "warm"])  # macOS scans a new executable on its first run, which can outlast the limit
+        def report():
             with mock.patch.object(fc.fc_ready, "SIGN_IN_LIMIT", 2), mock.patch.object(fc_steps, "STEPS", ()), self.serve(openrouter=Answer({}), linear=Answer({})):
-                return {a["id"]: a for a in fc.fc_ready.report()["agents"]}
+                out = fc.fc_ready.report()
+                return {a["id"]: a for a in out["agents"]}, out["figma"]
         shown = lambda i, name, signed_in, who=None: {"id": i, "name": name, "signed_in": signed_in, "as": who}
         # as under a manager on the account `work`, which must not pass for the person's own sign-in
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(accounts.home(work)), "CODEX_HOME": str(accounts.home(spare)), "ANTHROPIC_API_KEY": "k"}):
-            got = agents()
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(accounts.home(work)), "CODEX_HOME": str(accounts.home(spare)), "ANTHROPIC_API_KEY": "k", "XAI_API_KEY": "k"}):
+            got, figma = report()
             self.assertEqual(got["claude"]["accounts"], [shown("default", None, True, "me@example.com"), shown(work, "Work", False), shown(slow, None, None)])
             self.assertEqual((got["claude"]["signed_in"], (self.home / "asked").read_text().count("x")), (True, 3))  # `default` is asked once for both
             self.assertEqual(got["codex"]["accounts"], [shown("default", None, False), shown(spare, "Spare", True)])
+            self.assertEqual((got["grok"]["accounts"], figma), ([shown("default", None, True), shown(third, "Third", False)], "ok"))
             accounts.file().write_text('{"accounts": [{')
-            self.assertEqual([[r["id"] for r in agents()[k]["accounts"]] for k in ("claude", "codex", "grok")], [["default"], ["default"], []])
+            self.assertEqual([[r["id"] for r in a.get("accounts", ())] for a in report()[0].values()], [["default"]] * 3 + [[]])
 
     def test_json_still_answers_on_a_damaged_access_record_which_stops_every_other_command(self):
         record = fc.fc_config.access_file(); record.parent.mkdir(parents=True)

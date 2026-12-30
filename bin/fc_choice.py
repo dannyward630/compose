@@ -115,17 +115,17 @@ def apply(proj=None) -> None:
             del os.environ[var]
 
 def inherit(proj=None, quiet=False):
-    """apply() for a command, which stops on a damaged record, or with `quiet` for a hook, which never fails the session it runs in."""
+    """apply() for a command, which stops on a damaged record, or with `quiet` goes on, for a hook, which never fails the session it runs in, and for a report that starts no agent."""
     try:
         apply(proj)
     except (ValueError, OSError) as e:
         if not quiet:
             sys.exit(str(e))
 
-def for_command(a, hook):
+def for_command(a, quiet):
     """inherit() for the parsed command `a`; not for the ones that start no agent and are how a person looks at or repairs what is wrong."""
     if a.cmd not in ("access", "account", "manager") and not (a.cmd == "doctor" and a.json):
-        inherit(quiet=hook)
+        inherit(quiet=quiet)
 
 MARK = "compose-kept:"  # before the shell's answer, as startup files print text of their own
 

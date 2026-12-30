@@ -560,8 +560,8 @@ def main():
         sub.choices[a.cmd].error(f"unrecognized arguments: {' '.join(extra)}")
     if a.cmd == "tool-bug" and not a.body:
         sub.choices[a.cmd].error("tool-bug file needs --body")
-    hook = a.cmd in fc_manager.HOOKS  # it runs in every session, and never fails one
-    fc_choice.for_command(a, hook)  # before a program's folder is read or a process starts
+    quiet = a.cmd in fc_manager.HOOKS or a.cmd == "fleet"  # a hook never fails its session, and fleet starts no agent: a damaged managers.json stops neither
+    fc_choice.for_command(a, quiet)  # before a program's folder is read or a process starts
     fc_config.refuse_scratch(a.cmd, getattr(a, "action", None))  # before run, verify, or resume detaches and logs
     if a.cmd in fc_recover.CMDS:  # a result file lost in a move is rebuilt from the task branches and Linear, before anything reads it
         fc_recover.restore_cli(a)
@@ -588,7 +588,7 @@ def main():
         report = a.cmd == "doctor" and a.json  # for the app's setup screen
         read_only = getattr(a, "dry_run", False) or report
         ws = fc_config.apply_config(move=not read_only, harness=getattr(a, "harness", None), report=report, keyless=getattr(a, "no_keys", False))  # "default" when no workspace is chosen
-        fc_choice.for_command(a, hook)  # again: the config's `env` may name another account's folder or token
+        fc_choice.for_command(a, quiet)  # again: the config's `env` may name another account's folder or token
         sys.stdout, sys.stderr = fc_core.Scrubbed(sys.stdout), fc_core.Scrubbed(sys.stderr)
         if a.cmd in ("run", "verify", "review", "bench", "resume"):  # the commands that spend; `watch` output stays one line
             fc_core.say(f"workspace {ws}")
@@ -596,7 +596,7 @@ def main():
         fc_auth.refuse_damaged(fc_config.CONFIG_PATH)
     report_only = a.cmd == "doctor" and a.json  # no crew env to restore, and finding it asks git with no time limit
     if not report_only and fc_core.session_id() and not os.environ.get("COMPOSE_ROLE") and hasattr(a, "repo"):  # a restored teammate pane has lost its env: no role looks like an engineering manager
-        fc_hooks.restore_command_env(a, hook)
+        fc_hooks.restore_command_env(a, quiet)
         fc_manager.note_conversation(a.cmd, a.repo)
     try:
         a.fn(a)

@@ -102,8 +102,9 @@ def figma():
     """Whether Claude Code can draw in Figma: `ok`, `signed_out`, `missing` (no plugin and no claude.ai connector), or `unchecked`.
     The connector stands in for the plugin; it is asked about only when the plugin is not signed in, because that makes Claude Code look at
     every server it has."""
+    env = environment("claude", "default")
     states = lambda p: fc_mcp.server_states(line.strip() for line in p.stdout.splitlines())
-    p = ask(["claude", "mcp", "get", fc_figmaauth.PLUGIN])
+    p = ask(["claude", "mcp", "get", fc_figmaauth.PLUGIN], env)
     if p is None:
         return "unchecked"
     status = states(p).get("Status")
@@ -115,7 +116,7 @@ def figma():
         state = "missing"
     else:
         return "unchecked"
-    p = ask(["claude", "--settings", fc_figmaauth.DENY_PLUGIN, "mcp", "list"])
+    p = ask(["claude", "--settings", fc_figmaauth.DENY_PLUGIN, "mcp", "list"], env)
     return "ok" if p and states(p).get(fc_figmaauth.CONNECTOR) == "connected" else state
 
 def sign_ins(program):
