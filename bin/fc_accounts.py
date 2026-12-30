@@ -1,9 +1,9 @@
 """`compose account`: more than one Claude Code, Codex or Grok account, each a config folder of its own that the program's own variable names.
 The account a program is signed in to by itself is `default`: it is in no record and compose changes nothing about it."""
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
-import contextlib, fcntl, json, os, re, secrets, shutil, subprocess, sys
+import contextlib, fcntl, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
-import fc_accessfile, fc_core, fc_config, fc_harness
+import fc_accessfile, fc_core, fc_config, fc_harness, fc_mcp
 
 ROWS = {"claude": {"name": "Claude Code", "exe": "claude", "home_env": "CLAUDE_CONFIG_DIR", "home": "~/.claude", "login": ("auth", "login")},
         **{k: fc_harness.HARNESSES[k] for k in ("codex", "grok")}}
@@ -50,10 +50,26 @@ def program_of(model):
     """The program a model id runs in, None for one of pi's or OpenCode's."""
     return "claude" if model == "claude" or str(model).startswith("claude:") else fc_harness.harness_of(model)
 
-def in_use(program) -> str:
-    """The id of the added account `program` runs on here, "" on its own sign-in."""
-    folder = os.environ.get(PROGRAMS.get(program, ""))
+def in_use(program, env=None) -> str:
+    """The id of the added account `program` runs on here, or in the environment `env`, "" on its own sign-in."""
+    folder = (os.environ if env is None else env).get(PROGRAMS.get(program, ""))
     return Path(folder).name if holds(folder) else ""
+
+def called(account_id) -> str:
+    """What the person calls an added account: its name, else its id."""
+    with contextlib.suppress(ValueError):
+        return next((r["name"] for r in accounts() if r["id"] == account_id and r["name"]), account_id)
+    return account_id
+
+def named_in_use(program) -> str:
+    """`Claude Code account Work`, for a line that says what is started; "" on the program's own sign-in."""
+    return f"{ROWS[program]['name']} account {called(account)}" if (account := in_use(program)) else ""
+
+def leave(env, keys=True):
+    """Take the added accounts out of the environment `env`: their folders, and with `keys` the keys emptied for them. The person's own sign-in counts there again."""
+    held = [v for v in PROGRAMS.values() if holds(env.get(v))]
+    for name in (*held, *((v for v in READ_BY_OTHERS if env.get(v) == "") if held and keys else ())):
+        del env[name]
 
 def blanks(program) -> dict:
     """{variable: ""} for a start of `program` on an added account: a new pane's own environment may hold a key that would stand in for the account's sign-in.
@@ -101,8 +117,60 @@ def _first_state():
     return {**{k: own[k] for k in ("hasCompletedOnboarding", "theme") if k in own},
             "projects": {p: {"hasTrustDialogAccepted": True} for p, e in projects.items() if isinstance(e, dict) and e.get("hasTrustDialogAccepted") is True}}
 
+def edit_state(path, change):
+    """Change Claude Code's .claude.json `path` by `change(state)`, which returns whether there is anything to write. True when the file says so.
+    Running sessions rewrite the file, so this takes the lock they take, and writes nothing when it cannot get it or the file moved meanwhile."""
+    path = Path(path).resolve()
+    lock, tmp = path.with_name(path.name + ".lock"), None
+    for _ in range(50):
+        try:
+            lock.mkdir()
+            break
+        except FileExistsError:
+            time.sleep(0.1)
+        except OSError:
+            return False
+    else:
+        return False
+    try:
+        before = path.read_bytes()
+        state = json.loads(before)
+        if not change(state):
+            return True
+        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)  # mode 600: the file holds account details
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f, indent=2)
+        if path.read_bytes() != before:
+            return False
+        os.replace(tmp, path)
+        tmp = None
+        return True
+    except (OSError, ValueError, AttributeError, TypeError):  # the last two: a file of another shape
+        return False
+    finally:
+        if tmp:
+            os.unlink(tmp)
+        lock.rmdir()
+
+def _share_framelink(state):
+    """Put compose's own Framelink server, which every design role reads Figma through, into the account's .claude.json `state` when the person has it. What is
+    written is compose's text and never theirs: an entry of theirs with anything more in it may hold a token, and is left out."""
+    try:
+        if not fc_mcp.is_framelink(json.loads((Path.home() / ".claude.json").read_text())["mcpServers"][fc_mcp.FRAMELINK]):
+            return
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    def change(own):
+        servers = own.get("mcpServers") or {}
+        if fc_mcp.is_framelink(servers.get(fc_mcp.FRAMELINK)):
+            return False
+        own["mcpServers"] = {**servers, fc_mcp.FRAMELINK: fc_mcp.framelink_entry()}
+        return True
+    if not edit_state(state, change):
+        print(f"compose could not write {state}, so Framelink, which design roles read Figma through, may be missing in this account.", file=sys.stderr)
+
 def prepare(program, home):
-    """Make the account's folder `home`, or repair it: each SHARED name leads to the person's own. What the account holds itself is left alone:
+    """Make the account's folder `home`, or repair it: each SHARED name leads to the person's own, and a Claude account has compose's Framelink server. What the account holds itself is left alone:
     the names of those the person has too are returned."""
     kept = []
     home, own = Path(home), Path(os.path.expanduser(ROWS[program]["home"]))
@@ -111,7 +179,7 @@ def prepare(program, home):
     for name in SHARED[program]:
         link, target = home / name, own / name
         if name in HISTORY:
-            target.mkdir(parents=True, exist_ok=True)
+            target.mkdir(mode=0o700, parents=True, exist_ok=True)
         if not target.exists() or (link.is_symlink() and os.readlink(link) == str(target)):
             continue
         if link.is_symlink():
@@ -122,8 +190,10 @@ def prepare(program, home):
             kept.append(name)
             continue
         link.symlink_to(target)
-    if program == "claude" and not (state := home / ".claude.json").exists():
-        fc_core.atomic_write(state, json.dumps(_first_state(), indent=2), keep_secrets=True)  # a path is kept exactly
+    if program == "claude":
+        if not (state := home / ".claude.json").exists():
+            fc_core.atomic_write(state, json.dumps(_first_state(), indent=2), keep_secrets=True)  # a path is kept exactly
+        _share_framelink(state)
     return kept
 
 def env_of(program, account_id):
@@ -149,28 +219,33 @@ def _sign_out(account):
     if not done:
         print(f"{ROWS[account['program']]['name']} could not sign this account out: its sign-in may still be stored on this Mac.", file=sys.stderr)
 
-def _sign_in(account):
-    """Run the program's own sign-in against the account's folder, in this terminal. compose sees no token."""
+def _ready(account):
+    """Before a sign-in: the program is there, and so is the account's folder."""
     row = ROWS[account["program"]]
     if not shutil.which(row["exe"]):
         raise ValueError(f"{row['name']} is not installed: there is no `{row['exe']}` on PATH.")
     for name in prepare(account["program"], folder := home(account["id"])):
         print(f"{folder / name} is this account's own, so it does not share your {row['home']}/{name}. To share yours, move it away and sign in again.", file=sys.stderr)
+
+def _sign_in(account):
+    """Run the program's own sign-in against the account's folder, in this terminal. compose sees no token."""
+    row = ROWS[account["program"]]
     if _run(account, row["login"]):
         raise ValueError(f"The sign-in to {row['name']} did not finish.")
 
 def add(program, name=None):
     accounts()  # a damaged record stops here, before the person signs in
     account = {"id": f"a{secrets.token_hex(8)}", "program": program, "name": name}
-    signed_in = False
+    started = False
     try:
+        _ready(account)
+        started = True  # from here a sign-in may be stored, also when it is cut short or fails
         _sign_in(account)
-        signed_in = True
         with _changing() as records:
             records.append(account)
     except BaseException:  # a Ctrl-C in the sign-in too
         try:
-            if signed_in:
+            if started:
                 _sign_out(account)
         finally:
             shutil.rmtree(home(account["id"]), ignore_errors=True)
@@ -216,7 +291,8 @@ def cmd_account(a):
             a.signed_in(account)
             print(f"added: {account['id']}")
         elif a.action == "signin":
-            _sign_in(account := _find(accounts(), a.words[0]))
+            _ready(account := _find(accounts(), a.words[0]))
+            _sign_in(account)
             a.signed_in(account)
             print(f"signed in: {a.words[0]}")
         elif a.action == "rename":

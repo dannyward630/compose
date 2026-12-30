@@ -118,20 +118,25 @@ def trust_hooks(key, checkout, home=None):
     return [path]
 
 def trust_account(key, home=None):
-    """Bring the added account of `key` in `home` (default: the folder the program's variable names) up to date before the program starts there: its links, and
-    the trust of compose's hooks, which Codex records by folder. Nothing for a program without hooks or on its own sign-in. Exits as trust_hooks does."""
+    """Bring the added account of `key` in `home` (default: the folder the program's variable names) up to date before the program starts there: what it shares
+    (fc_accounts.prepare), and the trust of compose's hooks, which Codex records by folder. Nothing on the program's own sign-in. Exits as trust_hooks does."""
     home = home or os.environ.get(fc_accounts.PROGRAMS.get(key, ""))
-    row = fc_harness.HARNESSES.get(key, {})
-    if not row.get("hooks") or not fc_accounts.holds(home):
+    if not fc_accounts.holds(home):
         return
     try:
         fc_accounts.prepare(key, home)
+    except OSError as e:
+        raise SystemExit(f"compose could not bring the account in {home} up to date: {e}")
+    row = fc_harness.HARNESSES.get(key, {})
+    if not row.get("hooks"):
+        return
+    try:
         trust_hooks(key, fc_core.CLI_CHECKOUT, home)
     except (ValueError, OSError) as e:
         raise SystemExit(f"compose could not have its hooks trusted in {home} ({row['hooks_file']}, {row['trust_file']}): {e}")
 
 def ready_account(program):
-    """Before a teammate starts in `program` on an added account: its terminal keeps the account (fc_choice.check_shell) and compose's hooks run there. Exits saying why not."""
+    """Before a teammate starts in `program` on an added account: its terminal keeps the account (fc_choice.check_shell), and what it shares and compose's hooks are there. Exits saying why not."""
     if fc_accounts.in_use(program):
         try:
             fc_choice.check_shell({program: os.environ[fc_accounts.PROGRAMS[program]]})
@@ -144,7 +149,7 @@ def trust_signed_in(account):
     try:
         trust_account(account["program"], fc_accounts.home(account["id"]))
     except SystemExit as e:
-        print(f"compose's hooks are not trusted in this account yet: {e}", file=sys.stderr)
+        print(f"This account is signed in but not ready yet: {e}", file=sys.stderr)
 
 def relink_owned(checkout):
     """ensure_link for each fc_checks.owned_links(checkout), then the command copies of each installed harness row; one line

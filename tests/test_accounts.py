@@ -8,7 +8,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_accounts, fc_checks, fc_config, fc_core, fc_links
+import fc_accounts, fc_checks, fc_config, fc_core, fc_links, fc_mcp
 
 SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "XAI_API_KEY", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
 
@@ -62,6 +62,28 @@ class Accounts(unittest.TestCase):
         self.assertFalse((home / ".credentials.json").exists())
         fc_accounts.prepare("codex", self.home / "other")
         self.assertEqual([p.name for p in (self.home / "other").iterdir()], ["sessions"])
+        self.assertEqual([(self.home / p).stat().st_mode & 0o777 for p in (".claude/projects", ".codex/sessions")], [0o700] * 2)  # conversations, made here when missing
+
+    def test_a_claude_account_gets_composes_own_framelink_entry_and_nothing_else_of_the_persons_servers(self):
+        person, home = self.home / ".claude.json", self.home / "account"
+        own = {"type": "stdio", "command": "npx", "args": ["-y", "figma-developer-mcp", "--stdio", "--env", str(fc_mcp.FRAMELINK_ENV), "--no-telemetry"], "env": {}}
+        def servers(entry):
+            person.write_text(json.dumps({"mcpServers": {"framelink-figma": entry, "mine": {"command": "x", "env": {"KEY": "sEcret"}}}}))
+            fc_accounts.prepare("claude", home)
+            return json.loads((home / ".claude.json").read_text()).get("mcpServers")
+        for more in ({"env": {"FIGMA_API_KEY": "sEcret"}}, {"args": [*own["args"], "--figma-api-key=sEcret"]}, {"args": [*own["args"][:4], "/other/.env", "--no-telemetry"]}, {"command": "sh"}, {"type": "http"}, {"headers": {"X": "sEcret"}}):
+            with self.subTest(more): self.assertIsNone(servers({**own, **more}))
+        for other in ("x", None, []): self.assertIsNone(servers(other))
+        (home / ".claude.json").write_text(json.dumps({"oauthAccount": 1, "mcpServers": {"its-own": {"command": "y"}, "framelink-figma": {"command": "older"}}}))
+        self.assertEqual(servers(own), {"its-own": {"command": "y"}, "framelink-figma": own})
+        self.assertEqual(json.loads((home / ".claude.json").read_text())["oauthAccount"], 1)
+
+    def test_a_framelink_added_later_reaches_an_account_before_a_teammate_starts_there(self):
+        self.run_cmd("add", "claude")
+        home = fc_accounts.home(fc_accounts.accounts()[0]["id"])
+        (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"framelink-figma": {"command": "npx", "args": list(fc_mcp.FRAMELINK_COMMAND[1:])}}}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}), mock.patch.object(fc_links.fc_choice, "check_shell"): fc_links.ready_account("claude")
+        self.assertIn("framelink-figma", json.loads((home / ".claude.json").read_text())["mcpServers"])
 
     def test_prepare_repairs_links_and_leaves_what_the_account_holds_itself(self):
         own, home = self.home / ".claude", self.home / "account"
@@ -102,6 +124,8 @@ class Accounts(unittest.TestCase):
         self.run_cmd("add", "claude"); self.run_cmd("add", "claude", "--name", "Other")
         first, other = (x["id"] for x in fc_accounts.accounts())
         self.run_cmd("rename", first, "Work")
+        for home, said in ((fc_accounts.home(first), "Claude Code account Work"), (self.home / ".claude", "")):  # what `crew start` and `run` name
+            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}): self.assertEqual((fc_accounts.named_in_use("claude"), fc_accounts.named_in_use(None)), (said, ""))
         listed = lambda: [(x["id"], x["program"], x["name"]) for x in json.loads(self.run_cmd("list", "--json"))]
         self.assertEqual(listed(), [("default", "claude", None), (first, "claude", "Work"), (other, "claude", "Other"), ("default", "codex", None), ("default", "grok", None)])
         self.assertTrue((fc_accounts.home(first) / "skills" / "mine.md").exists())
@@ -177,6 +201,19 @@ class Accounts(unittest.TestCase):
     def test_an_account_that_cannot_be_recorded_is_signed_out_again(self):
         with mock.patch.object(fc_accounts, "_changing", side_effect=OSError("disk full")): self.assertEqual(self.refused("add", "codex"), "disk full")
         self.assertEqual(((self.home / "ran").read_text().splitlines()[0], list(fc_accounts.root().iterdir())), ("logout", []))
+
+    def test_a_sign_in_that_ends_badly_is_signed_out_again_when_its_program_was_started(self):
+        run, ran = fc_accounts.subprocess.run, []
+        def cut(argv, **k):
+            ran.append(argv[1:])
+            if argv[1:] == ["login"]: raise KeyboardInterrupt
+            return run(argv, **k)
+        with mock.patch.object(fc_accounts.subprocess, "run", cut): self.refused("add", "codex")
+        self.stand_in("claude", 1)  # it stores its sign-in, then fails
+        with mock.patch.object(fc_accounts.subprocess, "run", cut), mock.patch("sys.stderr", io.StringIO()): self.refused("add", "claude")
+        (self.programs / "grok").unlink()
+        with mock.patch.object(fc_accounts.subprocess, "run", cut), mock.patch.dict(os.environ, {"PATH": str(self.programs)}): self.refused("add", "grok")
+        self.assertEqual((ran, list(fc_accounts.root().iterdir())), ([["login"], ["logout"], ["auth", "login"], ["auth", "logout"]], []))
 
     def test_an_agent_can_change_no_account(self):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):

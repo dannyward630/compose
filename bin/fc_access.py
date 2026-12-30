@@ -128,10 +128,16 @@ def untrust(folder):
         key = next((k for k in (given, str(asked), str(main)) if k in records), None)
         if key is None:
             raise ValueError(f"compose has no record of trusting {main}.")
-        files = _files(records[key])  # where trust wrote it, whatever $CLAUDE_CONFIG_DIR says now
-        for file in dict.fromkeys(map(Path, files + [str(f) for f in _account_files()] * bool(files))):  # an account made since then began with a copy of it
+        files, later, damaged = _files(records[key]), [], None  # where trust wrote it, whatever $CLAUDE_CONFIG_DIR says now
+        try:
+            later = _account_files() if files else []  # an account made since then began with a copy of it
+        except ValueError as e:
+            damaged = e
+        for file in dict.fromkeys(map(Path, [*files, *later])):
             if _claude_file(key, file) and not fc_claude.keep_trust(key, yes=False, file=file):
                 raise ValueError(f"Claude Code's settings were busy, so {key} is still trusted. Try again.")
+        if damaged:  # the record stays, so that the same command can finish: an account it could not find may still hold the trust
+            raise ValueError(f"{key} is no longer trusted in {' and '.join(files)}, but an account you added may still trust it. {damaged} Then run the same command again.")
         del records[key]
         _save(record)
     return key

@@ -55,8 +55,8 @@ fc_retro
 fc_costevent
 fc_reviewfix
 fc_fast
-fc_figmaauth
 fc_accounts
+fc_figmaauth
 fc_claude
 fc_access
 fc_prd

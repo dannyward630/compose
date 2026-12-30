@@ -4,7 +4,11 @@ import re
 import subprocess
 from pathlib import Path
 
-DESIGNER = ("figma", "framelink-figma")
+FRAMELINK = "framelink-figma"
+FRAMELINK_ENV = Path.home() / ".config" / "figma-context-mcp" / ".env"  # the file with the token, which no command line or settings file holds
+FRAMELINK_COMMAND = ("npx", "-y", "figma-developer-mcp", "--stdio", "--env", str(FRAMELINK_ENV), "--no-telemetry")
+
+DESIGNER = ("figma", FRAMELINK)
 
 ROLE_MCP = {
     "toolsmith": (),
@@ -18,6 +22,16 @@ COVERS = {
     "figma": ("claude_ai_Figma", "plugin_figma_figma"),
     "framelink-figma": ("framelink-figma",),
 }
+
+
+def framelink_entry():
+    """What `claude mcp add` writes into .claude.json for compose's own Framelink server."""
+    return {"type": "stdio", "command": FRAMELINK_COMMAND[0], "args": list(FRAMELINK_COMMAND[1:]), "env": {}}
+
+
+def is_framelink(entry):
+    """Whether an MCP server entry is compose's own Framelink one and holds nothing else, such as a token in `env`."""
+    return isinstance(entry, dict) and {"type": "stdio", "env": {}, **entry} == framelink_entry()
 
 
 def reads_figma(role):

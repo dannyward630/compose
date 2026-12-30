@@ -6,7 +6,7 @@ os.environ["HERDR_ENV"] = ""
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
-import fc_mcp, fc_figmaauth, fc_config  # noqa: E402
+import fc_accounts, fc_mcp, fc_figmaauth, fc_config  # noqa: E402
 
 P = ["claude_ai_Claude_Docs", "claude_ai_Google_Calendar", "claude_ai_Linear", "claude_ai_Notion", "frame0", "framelink-figma", "graft", "plugin_product-management_figma", "trail"]
 LIST = """Checking MCP server health…
@@ -152,6 +152,15 @@ class FigmaSignIn(unittest.TestCase):
             self.assertEqual(fc_figmaauth.check("design-review", "/w"), ([], None))
             self.assertEqual(fc_figmaauth.check("planner", "/w"), ([], None))
         run.assert_not_called()
+
+    def test_a_pass_on_one_account_says_nothing_of_another(self):
+        with self.lists(SIGNED_IN): self.assertEqual(fc_figmaauth.check("design-591", "/w"), ([], None))
+        folder = str(fc_accounts.home("a" + "1" * 16))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": folder}), self.lists(NEEDS, denied=NO_PLUGIN):
+            for forget in (lambda: None, fc_figmaauth._ROUTE.clear):  # this process, then another with the file
+                forget()
+                self.assertRegex(fc_figmaauth.check("design-591", "/w")[1], "export CLAUDE_CONFIG_DIR=.*" + folder)  # or the sign-in would be the person's own
+        with self.lists(NEEDS): self.assertEqual((fc_figmaauth.check("design-591", "/w"), self.calls), (([], None), []))
 
     def test_an_old_pass_is_asked_again(self):
         self.cache.write_text(json.dumps({"figma-signin": {"at": time.time() - fc_figmaauth.TTL - 1, "deny": []}}))

@@ -5,11 +5,11 @@ manual (never run), write (compose's own writer; install is `compose setup`), ke
 written by fc_perms.offer only on the user's yes)."""
 import json, re, shutil, subprocess
 from pathlib import Path
-import fc_core, fc_auth, fc_config, fc_worktree, fc_checks, fc_harness, fc_host, fc_pi, fc_keys, fc_perms
+import fc_core, fc_auth, fc_config, fc_worktree, fc_checks, fc_harness, fc_host, fc_mcp, fc_pi, fc_keys, fc_perms
 
 
-FRAMELINK_ENV = Path.home() / ".config" / "figma-context-mcp" / ".env"
-FRAMELINK_ADD = f"claude mcp add framelink-figma --scope user -- npx -y figma-developer-mcp --stdio --env {FRAMELINK_ENV} --no-telemetry"
+FRAMELINK_ENV = fc_mcp.FRAMELINK_ENV
+FRAMELINK_ADD = f"claude mcp add {fc_mcp.FRAMELINK} --scope user -- {' '.join(fc_mcp.FRAMELINK_COMMAND)}"
 HERDR_MIN = "0.9.3"  # `herdr agent start` and `agent prompt` (herdr_start_crew, pi_herdr_turn): the version they were proven on
 TREEHOUSE_MIN = "3.1.2"  # `treehouse get --lease --json --lease-holder` (slot_on): the version it was proven on
 FLOORS = {"herdr": HERDR_MIN, "treehouse": TREEHOUSE_MIN}

@@ -1,4 +1,4 @@
-import json, os, shlex, tempfile, time
+import json, os, shlex, tempfile
 from pathlib import Path
 import fc_mcp, fc_accessfile, fc_accounts, fc_core, fc_config, fc_where, fc_proc, fc_readguard, fc_figmaauth
 
@@ -164,42 +164,15 @@ def claude_trusted(path, file=None):
 def keep_trust(folder, yes=True, file=None):
     """Record Claude Code's trust for `folder` in state_file(), or in the `file` it was written to, or with `yes` false take it back. True when the file says so. Trust is recorded for a repo
     compose has just made of an empty folder Claude Code trusted through a parent a moment before (git init ends that trust), and for a
-    folder the person trusts (`compose access`). This entry is what Claude Code's docs name for trusting a folder by hand.
-    Running sessions rewrite the file, so this takes the lock they take, and writes nothing when it cannot get it or the file moved meanwhile."""
-    path = Path(file or state_file()).resolve()
-    lock, tmp = path.with_name(path.name + ".lock"), None
-    for _ in range(50):
-        try:
-            lock.mkdir()
-            break
-        except FileExistsError:
-            time.sleep(0.1)
-        except OSError:
-            return False
-    else:
-        return False
-    try:
-        before = path.read_bytes()
-        state = json.loads(before)
+    folder the person trusts (`compose access`). This entry is what Claude Code's docs name for trusting a folder by hand."""
+    def change(state):
         projects = state.get("projects") or {}
         if not yes and str(folder) not in projects:
-            return True
+            return False
         state["projects"] = projects
         projects[str(folder)] = {**(projects.get(str(folder)) or {}), "hasTrustDialogAccepted": yes}
-        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)  # mode 600: the file holds account details
-        with os.fdopen(fd, "w") as f:
-            json.dump(state, f, indent=2)
-        if path.read_bytes() != before:
-            return False
-        os.replace(tmp, path)
-        tmp = None
         return True
-    except (OSError, ValueError, AttributeError, TypeError):  # the last two: a file of another shape
-        return False
-    finally:
-        if tmp:
-            os.unlink(tmp)
-        lock.rmdir()
+    return fc_accounts.edit_state(file or state_file(), change)
 
 def untrusted(path):
     """The refusal in words a person can act on. It names the one folder whose yes covers every worktree: the repo's main checkout."""

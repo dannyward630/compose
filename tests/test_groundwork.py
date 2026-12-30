@@ -362,7 +362,7 @@ class ClaudeTrust(unittest.TestCase):
             shutil.rmtree(folder / ".git", ignore_errors=True)
             made.clear(); claude.write_text(json.dumps({"oauthAccount": 1, "projects": {str(accepted): yes}}))
             with mock.patch.object(Path, "home", return_value=self.home), mock.patch.object(fc.fc_core, "checkout", found), mock.patch("builtins.print"), \
-                    mock.patch.object(fc.fc_core, "sh", lambda cmd, cwd, **k: made.append(cmd[1]) or cmd[1] == "init" and (cwd / ".git").mkdir() or SimpleNamespace(returncode=0)), mock.patch.object(fc.fc_claude.time, "sleep"):
+                    mock.patch.object(fc.fc_core, "sh", lambda cmd, cwd, **k: made.append(cmd[1]) or cmd[1] == "init" and (cwd / ".git").mkdir() or SimpleNamespace(returncode=0)), mock.patch.object(fc.fc_accounts.time, "sleep"):
                 fc.fc_init.new_repo(folder)
             return json.loads(claude.read_text())
         self.assertEqual(init(outer / "new", outer), {"oauthAccount": 1, "projects": {str(outer): yes, str(outer / "new"): yes}})

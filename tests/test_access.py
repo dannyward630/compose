@@ -116,7 +116,7 @@ class Access(unittest.TestCase):
         self.assertEqual(self.records(), [])
         fc_access.trust(self.shop)
         (self.home / ".claude.json.lock").mkdir()  # a running session holds the lock
-        with mock.patch.object(fc_claude.time, "sleep"), self.assertRaisesRegex(ValueError, "still trusted"):
+        with mock.patch.object(fc_accounts.time, "sleep"), self.assertRaisesRegex(ValueError, "still trusted"):
             fc_access.untrust(self.shop)
         self.assertEqual((self.entry(self.shop), self.records()), (True, [str(self.shop)]))
 
@@ -206,6 +206,15 @@ class Access(unittest.TestCase):
         self.assertEqual(given(), [True] * 3)
         fc_access.untrust(self.shop)
         self.assertEqual(given(), [False] * 3)
+
+    def test_a_damaged_accounts_record_is_named_after_the_recorded_files_are_taken_back(self):
+        fc_access.trust(self.shop)
+        fc_accounts.file().write_text("{")
+        with self.assertRaisesRegex(ValueError, "no longer trusted in .*claude.json.*accounts.json is not what compose wrote"): fc_access.untrust(self.shop)
+        self.assertEqual((self.entry(self.shop), self.records()), (False, [str(self.shop)]))  # the record stays: an account may still hold the trust
+        fc_accounts.file().unlink()
+        fc_access.untrust(self.shop)
+        self.assertEqual(self.records(), [])
 
     @unittest.skipUnless(sys.platform == "darwin", "a Mac's disk finds a name typed in any case")
     def test_a_folder_typed_in_the_wrong_case_is_recorded_as_the_disk_spells_it(self):

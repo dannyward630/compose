@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-import fc_limits
+import fc_accounts, fc_limits
 
 NOW = 1798300000
 SOON, ISO = NOW + 600, "2026-12-26T15:56:40.000+00:00"
@@ -64,6 +64,11 @@ class Read(unittest.TestCase):
 
     def programs(self, now):
         return {s["program"]: s for s in fc_limits.read(now)["subscriptions"]}
+
+    def test_under_a_manager_the_persons_own_sign_in_is_asked(self):
+        with mock.patch.dict(os.environ, {"COMPOSE_MANAGER_ID": "m" + "1" * 16, "CLAUDE_CONFIG_DIR": str(fc_accounts.home("a" + "1" * 16)), "CODEX_HOME": "/me/codex"}):
+            fc_limits.read(NOW)
+        self.assertEqual((self.env.get("CLAUDE_CONFIG_DIR"), self.env["CODEX_HOME"]), (None, "/me/codex"))
 
     def test_an_answer_stands_for_five_minutes_and_only_the_contracts_fields_are_kept(self):
         first = fc_limits.read(NOW)

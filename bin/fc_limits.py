@@ -4,7 +4,7 @@ The programs' other replies name the account: they are read past, and only the f
 
 import contextlib, datetime, json, os, pwd, select, shutil, subprocess, tempfile, threading, time
 
-import fc_claude, fc_config, fc_core, fc_credit, fc_proc
+import fc_accounts, fc_claude, fc_config, fc_core, fc_credit, fc_proc
 
 FRESH = 300  # seconds an answer stands before the programs are asked again
 DAY = 86400  # seconds after which an old answer says nothing
@@ -159,6 +159,7 @@ def ask_all(names):
     """{name: its answer} for these of "claude", "codex" and "openrouter", all asked at the same time; None for a program that is
     signed out or not installed, and no entry for one that gave no answer."""
     end, env, out = time.monotonic() + LIMIT, fc_claude.headless_env(), {}
+    fc_accounts.leave(env)  # these are the limits of the person's own sign-in, also when a manager on an added account asks
     with contextlib.suppress(KeyError):  # without them Claude Code finds no sign-in, and a cron job has none
         user = pwd.getpwuid(os.getuid()).pw_name
         env.update({k: env.get(k) or user for k in ("USER", "LOGNAME")})
