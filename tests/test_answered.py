@@ -151,6 +151,17 @@ class Answered(unittest.TestCase):
         self.assertEqual((last["state"], last["message"]), ("working", "answered in its own terminal"))
         self.assertEqual(last["answered"], {"to": "", "state": "working", "question": "Which database?", "reply": "SQLite", "ids": []})
 
+    def test_a_pick_with_questions_as_objects_records_their_question_text(self):
+        self.report()
+        self.crew()
+        self.box_item()
+        self.picked({"questions": [{"question": "Which database?"}, {"question": "Which cache?"}],
+                     "answers": {"Which database?": "SQLite", "Which cache?": "Redis"}})
+        self.assertEqual(self.rows()[-1]["answered"], {"to": AT, "state": "needs-user", "question": "Which database?; Which cache?", "reply": "SQLite; Redis", "ids": []})
+        self.assertEqual(fc_waiting.open_items(self.proj), [])
+        self.picked({"answers": {"Which cache?": "Redis"}})
+        self.assertEqual(self.rows()[-1]["answered"]["question"], "Which cache?")
+
     def test_a_pick_over_a_needs_user_report_adds_no_needs_user_report(self):
         (self.proj / "results" / "crew" / "hw-worker.json").write_text(json.dumps({"agent": self.AGENT, "reports_to": "manager"}))
         self.report()

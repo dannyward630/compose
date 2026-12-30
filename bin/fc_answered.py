@@ -65,7 +65,8 @@ def picked(proj, name, response):
         agent = (json.loads(crew.read_text()).get("agent") if crew.exists() else "") or name
         if any(r.get("kind") == "keys" and r.get("agent") == agent for r in fc_compactlog.read(since=time.time() - 120)):
             return False
-        question = fc_waiting._one_line(fc_core.scrub("; ".join(response.get("questions") or [])))
+        questions = [q if isinstance(q, str) else q["question"] for q in response.get("questions") or []]
+        question = fc_waiting._one_line(fc_core.scrub("; ".join(questions or answers)))
         words = fc_waiting._one_line(fc_core.scrub("; ".join(answers.values())))
         path = proj / "results" / "crew" / f"{name}.status"
         try:
