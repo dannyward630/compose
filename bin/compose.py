@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fc_cost, fc_mcp  # noqa: E402
-import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_auth, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_access, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_ready, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_taskbase, fc_briefs, fc_handtest, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview, fc_autoland, fc_wake, fc_hostrun, fc_usage  # noqa: E402
+import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_auth, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_access, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_ready, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_key, fc_taskbase, fc_briefs, fc_handtest, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview, fc_autoland, fc_wake, fc_hostrun, fc_usage  # noqa: E402
 
 DETACHED = fc_detach.DETACHED
 
@@ -159,6 +159,7 @@ def main():
                             ("compactions", fc_compactlog.cmd_compactions, "the week's compactions across every Claude Code session on this Mac by trigger, context before each, input per session per day, the where-were-we share, and the runs that ended before compacting: --days <n> (default 7) or --since <YYYY-MM-DD>"),
                             ("skillcheck", fc_hooks.cmd_skillcheck, "Claude Code UserPromptSubmit and PostToolUse(Skill) hook: tell a compose session the skill changed since it read it"),
                             ("shrink", fc_shrink.cmd_shrink, "make a small JPEG copy of each image so an LLM reads it for fewer tokens; prints its pixels and bytes before and after"),
+                            ("key", fc_key.cmd_key, "take the active workspace's OpenRouter or Linear key, or this Mac's Figma token, from stdin, check it with its service, and save it only when it works"),
                             ("workspace", fc_config.cmd_workspace, f"show workspaces, or switch: `workspace personal` (config: {fc_config.CONFIG_PATH})"),
                             ("access", fc_access.cmd_access, "how agents work on this Mac and the folders you trust: show [--json] [--folder <path>] | set full|checked | trust <folder> | untrust <folder>"),
                             ("browser", fc_browser.cmd_browser, "show, list, set up or turn off the Mac that shows hand-test browsers: `browser list`, `browser <machine>`, `browser off`")):
@@ -168,6 +169,10 @@ def main():
             s.add_argument("value", nargs="?", help="set: full or checked; trust, untrust: the folder")
             s.add_argument("--folder", help="show: also say whether this folder is trusted")
             s.add_argument("--json", action="store_true", help="show: one JSON object (show always prints it)")
+            s.set_defaults(fn=fn)
+            continue
+        if name == "key":  # nor for this one; no `choices`: argparse repeats what it refuses, and that may be a key
+            s.add_argument("kind", nargs="*", metavar="openrouter|linear|figma", help="whose key is on stdin")
             s.set_defaults(fn=fn)
             continue
         if name == "fleet":
@@ -188,6 +193,7 @@ def main():
         if name == "setup":
             s.add_argument("--yes", action="store_true", help="take every default, skip every key, never prompt")
             s.add_argument("--dry-run", action="store_true", help="walk the whole setup and change nothing: every change prints as a would line")
+            s.add_argument("--no-keys", action="store_true", help="ask for no key, and do not call a missing one a failure")
         if name == "reviews":
             s.add_argument("--once", action="store_true", help="poll once and exit")
         if name == "compactor":
@@ -546,6 +552,8 @@ def main():
         a.fn = fc_prove.cmd_prove if a.prove else fc_prove.cmd_prototype
     if extra and a.cmd in ("away", "yolo"):
         a.words += extra  # `yolo decided --project x "<q>: <a>"`: words after the flags are still words
+    elif extra and a.cmd == "key":
+        a.kind += extra  # refused by cmd_key, which does not repeat them
     elif extra:
         sub.choices[a.cmd].error(f"unrecognized arguments: {' '.join(extra)}")
     if a.cmd == "tool-bug" and not a.body:
@@ -572,14 +580,14 @@ def main():
         proj = fc_core.project_dir(ns)
         fc_update.hold(a.cmd, proj.name, ns.repo)
         fc_pin.pin(proj, ns.repo)
-    if a.fn not in (fc_access.cmd_access, fc_config.cmd_workspace, fc_hooks.cmd_guard, fc_rewake.cmd_rewake, fc_hooks.cmd_skillcheck):  # the hooks run in every session: no config, no output
+    if a.fn not in (fc_access.cmd_access, fc_config.cmd_workspace, fc_key.cmd_key, fc_hooks.cmd_guard, fc_rewake.cmd_rewake, fc_hooks.cmd_skillcheck):  # the hooks run in every session: no config, no output
         report = a.cmd == "doctor" and a.json  # for the app's setup screen
         read_only = getattr(a, "dry_run", False) or report
-        ws = fc_config.apply_config(move=not read_only, harness=getattr(a, "harness", None), report=report)  # "default" when no workspace is chosen
+        ws = fc_config.apply_config(move=not read_only, harness=getattr(a, "harness", None), report=report, keyless=getattr(a, "no_keys", False))  # "default" when no workspace is chosen
         sys.stdout, sys.stderr = fc_core.Scrubbed(sys.stdout), fc_core.Scrubbed(sys.stderr)
         if a.cmd in ("run", "verify", "review", "bench", "resume"):  # the commands that spend; `watch` output stays one line
             fc_core.say(f"workspace {ws}")
-    elif a.fn is fc_config.cmd_workspace:
+    elif a.fn in (fc_config.cmd_workspace, fc_key.cmd_key):  # they mend the keys apply_config stops at
         fc_auth.refuse_damaged(fc_config.CONFIG_PATH)
     report_only = a.cmd == "doctor" and a.json  # no crew env to restore, and finding it asks git with no time limit
     if not report_only and fc_core.session_id() and not os.environ.get("COMPOSE_ROLE") and hasattr(a, "repo"):  # a restored teammate pane has lost its env: no role looks like an engineering manager

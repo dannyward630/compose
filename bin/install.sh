@@ -3,6 +3,7 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/prodoxx/compose/main/bin/install.sh | sh
+#   ... | sh -s -- --no-keys   (every argument goes on to `compose setup`)
 #
 # macOS only. Clones https://github.com/prodoxx/compose into the checkout (or
 # pulls the one that already exists), links the CLI and the Claude skill into
@@ -71,7 +72,7 @@ fi
 
 if ( : < /dev/tty ) 2>/dev/null; then
   say "starting compose setup"
-  exec "$CHECKOUT/bin/compose" setup < /dev/tty
+  exec "$CHECKOUT/bin/compose" setup "$@" < /dev/tty
 fi
 say "no terminal; running compose setup with every default (compose setup --yes)"
-exec "$CHECKOUT/bin/compose" setup --yes
+exec "$CHECKOUT/bin/compose" setup --yes "$@"

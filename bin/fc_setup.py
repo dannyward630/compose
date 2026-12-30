@@ -43,7 +43,7 @@ def walk_steps(checkout, custom, yes, dry=False):
     return results, designer
 
 
-def run_setup(checkout, yes, dry=False):
+def run_setup(checkout, yes, dry=False, keys=True):
     fc_prompt.intro("compose setup" + (" (dry run)" if dry else ""))
     custom = False
     if not yes:
@@ -51,11 +51,12 @@ def run_setup(checkout, yes, dry=False):
     results, designer = walk_steps(checkout, custom, yes, dry)
     kinds, rules = [], fc_perms.offer(yes, dry)
     if not yes:
-        kinds = fc_keys.ask_keys(fc_config.settings(fc_config.read_config())[0], fc_steps.FRAMELINK_ENV, designer, dry)
+        if keys:
+            kinds = fc_keys.ask_keys(fc_config.settings(fc_config.read_config())[0], fc_steps.FRAMELINK_ENV, designer, dry)
         with fc_prompt.spin("checking your model"):
-            lines, code = fc_finish.finish(results, yes, dry)
+            lines, code = fc_finish.finish(results, yes, dry, keys)
     else:
-        lines, code = fc_finish.finish(results, yes, dry)
+        lines, code = fc_finish.finish(results, yes, dry, keys)
     lines = rules + lines
     if dry:
         changes = sum(state == "would" for _, state in results) + len(kinds) + sum(line.startswith("would ") for line in lines)
@@ -68,10 +69,10 @@ def run_setup(checkout, yes, dry=False):
 
 
 def cmd_setup(a):
-    """a.yes: take every default and never prompt. Stops on a fast-coding leftover; exits with setup's code."""
+    """a.yes: take every default and never prompt. a.no_keys: ask for no key, and a missing one is no failure. Stops on a fast-coding leftover; exits with setup's code."""
     checkout = Path(__file__).resolve().parents[1]
     if (Path.home() / ".fast-coding").exists() or any(
             "fast-coding" in str(Path(link).resolve()) for _, link, _ in fc_checks.owned_links(checkout)):
         print(f"a fast-coding install is still on this machine; run {checkout}/bin/migrate-to-compose.sh to move it to compose first")
         sys.exit(1)
-    sys.exit(run_setup(checkout, a.yes or not (sys.stdin.isatty() and sys.stdout.isatty()), a.dry_run))
+    sys.exit(run_setup(checkout, a.yes or not (sys.stdin.isatty() and sys.stdout.isatty()), a.dry_run, not a.no_keys))

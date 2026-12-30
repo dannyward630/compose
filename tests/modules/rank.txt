@@ -136,6 +136,7 @@ fc_setup
 fc_update
 fc_stages
 fc_figmaplan
+fc_key
 fc_figmanodes
 fc_figmashots
 fc_figmascope

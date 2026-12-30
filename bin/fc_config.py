@@ -256,10 +256,10 @@ def fleet_settings(fleet):
         sys.exit(f"{CONFIG_PATH}: fleet.foreground must be a list of role names, not {out['foreground']!r}")
     return out
 
-def apply_config(move=True, harness=None, report=False):
+def apply_config(move=True, harness=None, report=False, keyless=False):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it.
-    `report` (doctor --json) reads a damaged access record as none, and leaves out what `env` may not set, instead of exiting: the app's setup screen is where it gets repaired. It goes on with an empty OpenRouter key too."""
+    `report` (doctor --json) reads a damaged access record as none, and leaves out what `env` may not set, instead of exiting: the app's setup screen is where it gets repaired. It goes on with an empty OpenRouter key too, as `keyless` (setup --no-keys) does."""
     global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, REVIEW_EFFORT, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS, ACCESS
     fc_auth.refuse_damaged(CONFIG_PATH)  # before the old keys are looked for in it
     if move:
@@ -349,7 +349,7 @@ def apply_config(move=True, harness=None, report=False):
     auth = fc_auth.read_auth(AUTH_PATH)
     held = auth.get("workspaces", {})
     own = held.get(name, {}).get("openrouter")
-    if own is not None and not own and not report:  # the workspace's own empty key must not bill default's account
+    if own is not None and not own and not report and not keyless:  # the workspace's own empty key must not bill default's account
         sys.exit(f"{AUTH_PATH}: workspace {name!r} has an empty openrouter key")
     OPENROUTER_KEY = own if own is not None else held.get("default", {}).get("openrouter")
     LINEAR_KEY = fc_signlinear.token(auth, name)  # the CLI moves Linear states with it (full path only)

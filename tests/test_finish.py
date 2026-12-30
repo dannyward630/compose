@@ -35,9 +35,9 @@ class Finish(unittest.TestCase):
         p = mock.patch.dict(os.environ, {"PATH": f"{tmp}:{os.environ['PATH']}"}); p.start(); self.addCleanup(p.stop)
         return ran
 
-    def run_finish(self, auth, yes=False):
+    def run_finish(self, auth, yes=False, **kw):
         self.auth.write_text(json.dumps(auth))
-        lines, code = F.finish([("pi", "ok"), ("OpenRouter key", "skipped")], yes)
+        lines, code = F.finish([("pi", "ok"), ("OpenRouter key", "skipped")], yes, **kw)
         self.assertNotIn("sk-or-test", "\n".join(lines)); return lines, code
 
     def test_ready_merges_models_once_keeps_values_and_probes(self):
@@ -65,6 +65,14 @@ class Finish(unittest.TestCase):
         self.assertEqual((code, lines[-1], SKIPS(lines)), (1, NOT_DONE + ": missing Linear", ["skipped linear"]))
         self.assertEqual(self.run_finish(ALL)[0][-2:], READY)
         self.assertFalse(ran.exists(), "finish ran claude mcp list")
+
+    def test_without_keys_a_missing_or_empty_one_is_neither_named_nor_a_failure(self):
+        self.cfg.write_text(json.dumps({"workspace": "w", **json.loads(self.cfg.read_text())}))
+        for auth in ({}, {"workspaces": {"w": {"openrouter": ""}}}):
+            lines, code = self.run_finish(auth, keys=False)
+            self.assertEqual((code, lines[-2:], SKIPS(lines), [l for l in lines if "missing" in l]), (0, READY, [], []))
+        self.probe.return_value = (False, ["no endpoints"])  # what else is wrong still is
+        self.assertEqual(self.run_finish(ALL, keys=False)[1], 1)
 
     def test_probe_failure_and_missing_claude(self):
         self.probe.return_value = (False, ["provider: no endpoints", "make the preset"])

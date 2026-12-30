@@ -11,15 +11,16 @@ CLAUDE_MISSING = "Claude Code is missing: install it with curl -fsSL https://cla
 TERMINALS = {"written": "the terminals' settings", "edited": "the terminals' settings: no sounds and no notifications of their own"}
 LOUD = "the terminals' settings are a link or cannot be written, so they were left alone: their own sounds and notifications stay on (compose doctor says which)"
 
-def finish(results, yes, dry=False):
+def finish(results, yes, dry=False, keys=True):
     """(lines, code) from _finish, with ~/ for the home directory followed by / in every line; code 0 when compose is ready, else 1."""
-    lines, code = _finish(results, yes, dry)
+    lines, code = _finish(results, yes, dry, keys)
     return [fc_core.tilde(line) for line in lines], code
 
 
-def _finish(results, yes, dry=False):
-    """(lines, code) from results, the [(row name, state)] of run_step; code 0 when compose is ready, else 1."""
-    fc_config.apply_config(move=not dry)  # the keys auth.json holds now go into the env before anything reads them
+def _finish(results, yes, dry=False, keys=True):
+    """(lines, code) from results, the [(row name, state)] of run_step; code 0 when compose is ready, else 1.
+    Without `keys` a missing key is neither named nor a reason for 1."""
+    fc_config.apply_config(move=not dry, keyless=not keys)  # the keys auth.json holds now go into the env before anything reads them
     yes = yes or not sys.stdin.isatty()
     state = dict(results)
     groups = {s: [] for s in ("failed", "claude", "manual", "skipped")}
@@ -51,7 +52,7 @@ def _finish(results, yes, dry=False):
         lines += fc_defaults.PRESET_STEPS
     ws, _ = fc_config.settings(cfg)
     status = fc_keys.key_status(fc_auth.read_auth(fc_config.AUTH_PATH), ws, fc_steps.FRAMELINK_ENV)
-    missing = [k for k in ("openrouter", "linear") if not status[k]]
+    missing = [k for k in ("openrouter", "linear") if keys and not status[k]]
     if not yes:
         lines += [fc_keys.skipped_line(k, ws) for k in missing]
     ready = not missing

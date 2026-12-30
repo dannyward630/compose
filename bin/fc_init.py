@@ -124,16 +124,17 @@ def linear_sign_in():
     found = fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, "linear")
     return found[1:] if found and found[0] == "link" else None
 
-def check_key(kind):
+def check_key(kind, key=None):
     """(state, what was answered in words or None, the reply's JSON when it is `ok`, else {}) of the workspace's `openrouter` or `linear`
     connection, found with a call that costs nothing: OpenRouter's key-info endpoint and Linear's `viewer` query. state: `missing` (none
     set), `ok`, `rejected` (a sign-in that has ended too, without a call), `no_credit`, or `unchecked` (no answer, another status, a body
     of another shape, or COMPOSE_NO_PREFLIGHT=1, which makes no call). Asking with a sign-in may renew it, which writes auth.json."""
-    link = linear_sign_in() if kind == "linear" else None
+    given = key  # with one it asks about that one instead, whatever COMPOSE_NO_PREFLIGHT says
+    link = linear_sign_in() if kind == "linear" and not given else None
     if link and not link[1].get("access"):
         return "rejected", None, {}
-    key = link or (fc_config.OPENROUTER_KEY if kind == "openrouter" else fc_config.LINEAR_KEY)
-    if not key or os.environ.get("COMPOSE_NO_PREFLIGHT"):
+    key = given or link or (fc_config.OPENROUTER_KEY if kind == "openrouter" else fc_config.LINEAR_KEY)
+    if not key or not given and os.environ.get("COMPOSE_NO_PREFLIGHT"):
         return "unchecked" if key else "missing", None, {}
     def ask(refused=None):
         """(HTTP status or None, parsed JSON or {}, the Authorization value sent, what was answered in words) of one request."""

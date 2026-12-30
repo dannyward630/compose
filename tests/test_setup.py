@@ -20,7 +20,7 @@ class Flow(unittest.TestCase):
                   mock.patch.object(fc_setup.fc_checks, "owned_links", side_effect=lambda c: self.links)):
             p.start(); self.addCleanup(p.stop)
 
-    def run_setup(self, yes=False, stdin=True, stdout=True, mode=1, designer=True):
+    def run_setup(self, yes=False, stdin=True, stdout=True, mode=1, designer=True, no_keys=False):
         log, out = [], Out(); out.tty = stdout
         def fake(module, name, ret=None):
             sig = inspect.signature(getattr(module, name))
@@ -36,7 +36,7 @@ class Flow(unittest.TestCase):
              mock.patch.object(fc_prompt, "spin", spin), mock.patch.object(fc_steps, "STEPS", ()), mock.patch("shutil.which", return_value=None), \
              mock.patch("os.execvp", side_effect=AssertionError("exec")), mock.patch.object(sys, "stdin", SimpleNamespace(isatty=lambda: stdin)), \
              mock.patch.object(sys, "stdout", out), self.assertRaises(SystemExit) as r:
-            fc_setup.cmd_setup(SimpleNamespace(yes=yes, dry_run=False))
+            fc_setup.cmd_setup(SimpleNamespace(yes=yes, dry_run=False, no_keys=no_keys))
         return r.exception.code, out.getvalue(), log
 
     def assert_leftover(self):
@@ -59,13 +59,17 @@ class Flow(unittest.TestCase):
                 self.assertEqual(self.run_setup(mode=mode, designer=designer), (3, "", [
                     ("intro", "compose setup"), ("select", "How do you want to set up?", fc_setup.MODES, 0),
                     ("walk_steps", CHECKOUT, mode == 1, False, False), ("ask_keys", "acme", fc_steps.FRAMELINK_ENV, designer, False),
-                    ("spin", "checking your model"), ("finish", RESULTS, False, False), ("spun",), ("note", "Summary", ["a", "b"]), ("outro", "end")]))
+                    ("spin", "checking your model"), ("finish", RESULTS, False, False, True), ("spun",), ("note", "Summary", ["a", "b"]), ("outro", "end")]))
+
+    def test_no_keys_asks_for_none_and_finish_is_told(self):
+        log = self.run_setup(no_keys=True)[2]
+        self.assertEqual([c for c in log if c[0] in ("ask_keys", "finish")], [("finish", RESULTS, False, False, False)])
 
     def test_yes_or_no_terminal_asks_nothing_and_finish_gets_yes(self):
         for kw in ({"yes": True}, {"stdin": False}, {"stdout": False}):
             with self.subTest(**kw):
                 self.assertEqual(self.run_setup(**kw), (3, "", [("intro", "compose setup"), ("walk_steps", CHECKOUT, False, True, False),
-                                                                ("finish", RESULTS, True, False), ("note", "Summary", ["a", "b"]), ("outro", "end")]))
+                                                                ("finish", RESULTS, True, False, True), ("note", "Summary", ["a", "b"]), ("outro", "end")]))
 
 def row(name, level="default", mode="run", ok=False):
     return (name, lambda c: (ok, ""), f"install {name}", level, False, mode)

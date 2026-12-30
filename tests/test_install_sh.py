@@ -28,10 +28,10 @@ class InstallSh(unittest.TestCase):
         script(self.fake, COMPOSE); self.home.mkdir(); [script(self.bin / n, b) for n, b in FAKES.items()]
     def log(self, name):
         return (self.home / name).read_text() if (self.home / name).exists() else ""
-    def run_install(self, ok=True, tty=None, **env):  # no /dev/tty in a new session unless tty (a pty fd) becomes it
+    def run_install(self, ok=True, tty=None, args=(), **env):  # no /dev/tty in a new session unless tty (a pty fd) becomes it
         env = {"HOME": str(self.home), "PATH": f"{self.bin}:{self.sysbin}", "FAKE_COMPOSE": str(self.fake), **env}
         claim = None if tty is None else (lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
-        p = subprocess.run(["/bin/sh", str(SCRIPT)], env=env, stdin=subprocess.DEVNULL if tty is None else tty,
+        p = subprocess.run(["/bin/sh", str(SCRIPT), *args], env=env, stdin=subprocess.DEVNULL if tty is None else tty,
                            capture_output=True, text=True, start_new_session=True, preexec_fn=claim, timeout=60)
         self.assertEqual(p.returncode, 0 if ok else 1, p.stdout + p.stderr)
         return p.stdout + p.stderr, self.log("compose.log").strip().split("|")
@@ -109,3 +109,9 @@ class InstallMessages(unittest.TestCase):  # the InstallSh fakes, with a git who
         self.assertEqual(out.splitlines()[-1], "starting compose setup", out)
         for gone in ("no terminal", "guided", "plain"):
             self.assertNotIn(gone, out)
+
+    def test_arguments_go_on_to_compose_setup(self):
+        master, slave = pty.openpty(); self.addCleanup(os.close, master); self.addCleanup(os.close, slave)
+        for tty, ran in ((slave, "setup --no-keys"), (None, "setup --yes --no-keys")):
+            (self.home / "compose.log").unlink(missing_ok=True)
+            self.assertEqual(self.run_install(tty=tty, args=["--no-keys"])[1][1], ran)

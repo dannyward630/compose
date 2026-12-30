@@ -150,6 +150,7 @@ def report():
         checked = {k: get() for k, get in checks.items()}
         return {"workspace": fc_config.WORKSPACE,
                 "access": access(),
+                "key_forms": True,  # this compose has `compose key` and `compose setup --no-keys`
                 "steps": [get() for get in steps],
                 "keys": {k: state for k, (state, _, _) in checked.items()},
                 "accounts": {k: account(k, state, reply) for k, (state, _, reply) in checked.items()},
