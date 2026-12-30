@@ -511,15 +511,16 @@ class Linear(unittest.TestCase):
             self.signed_in()
             for f in (stored, printed):
                 f.write_text("{}")
-            for key, live in (("lin_bad", False), ("lin_new", True)):
-                self.kit.live |= {key} if live else set()
-                if not live:
-                    with self.assertRaisesRegex(SystemExit, "Linear turned this key away. Nothing was saved"):
-                        give(key)
-                else:
-                    give(key)
-                self.assertEqual([f.exists() for f in (stored, printed, fc_signlinear.tools_file(self.path, "acme"))], [not live] * 3)
-                self.assertEqual(bool(self.record()), not live)
+            left = lambda: [f.exists() for f in (stored, printed, fc_signlinear.tools_file(self.path, "acme"))] + [bool(self.record())]
+            with self.assertRaisesRegex(SystemExit, "Linear turned this key away. Nothing was saved"):
+                give("lin_bad")
+            self.assertEqual(left(), [True] * 4)
+            ended = fc_auth.read_auth(self.path)
+            ended["oauth"]["acme"]["linear"] = {"client_id": "c", "lost_at": 1}  # the likeliest moment to paste a key
+            fc_auth.write_auth(self.path, ended)
+            self.kit.live.add("lin_new")
+            give("lin_new")
+            self.assertEqual(left(), [False] * 4)
         self.assertEqual((self.kit.count("graphql"), self.kit.calls), (2, []))  # never through the sign-in's door
         fc_config.LINEAR_KEY = fc_signlinear.token(fc_auth.read_auth(self.path), "acme")
         self.assertEqual((self.viewer(), self.kit.count("graphql"), self.kit.calls), ("Ann Lee", 3, []))
