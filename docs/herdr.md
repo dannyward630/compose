@@ -141,6 +141,12 @@ An owner in another herdr session is looked for there, read only: `herdr session
 When it cannot say, the claim is refused as for a live owner, and `--takeover` still works; a takeover prompts the old owner in its own session.
 Two sessions that claim at once take turns (`results/manager.lock`), so the second finds the first.
 An owner whose pane is gone is replaced silently, and outside herdr nothing is claimed.
+A manager with an id (`COMPOSE_MANAGER_ID`) that is started again in a new pane, with the same conversation and in the same herdr session, gets its seat back by itself, in silence, once herdr says that its old pane holds no agent.
+That happens at the end of its first turn there (the Stop hook, which then parks its watches at once) or at its first compose command that reads the repository, whichever comes first.
+Every project of that repository whose record holds its id moves, with the teammates it started, the pane's label, the factory's seat, the handoff, and what its watches last saw, so its next watch still reports what happened meanwhile.
+While the old pane still holds an agent, or herdr does not answer, nothing moves: of two terminals with the same conversation, the one the record names stays the manager.
+A Codex manager has no Stop hook, so its seat moves at its first compose command; until it runs its own `compose watch`, nothing its team reports wakes it.
+Outside herdr (the Herdr app, Rex) the seat of a manager started again still moves only with a claim.
 A session is one engineering manager, so `--takeover` from a live session moves everything that session ran in the repository: every other project it held and the factory's seat (`manager_pane` and `manager_herdr` in `factory.json`) come with it.
 Splitting them would leave two half managers, each answering part of the same product owner's questions.
 Projects of other repositories are not visible from here and stay where they are.

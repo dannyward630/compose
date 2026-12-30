@@ -533,6 +533,7 @@ Every compose command and hook that finds the id points each program with a chos
 A folder an earlier choice left in the environment is taken out again.
 The id is also written to a project's `results/manager.json` when the manager claims the project, so the compose commands and hooks of a terminal that lost its environment, as after a restart of the Mac, find it there.
 The program that already runs in that terminal does not: it was started again without its account's folder, so it goes on with the program's own sign-in until it is started again from Compose.
+By that id a manager that is started again in a new terminal, with the same conversation, also gets its projects back ([herdr.md](herdr.md)).
 Start such a manager again before you clear its conversation: once cleared, it is no longer known as the manager of its project, its choice is lost, and its teammates run on the programs' own sign-ins.
 When a program runs on another account than the chosen one, after a restart or because the choice changed, compose tells its agent once, with its next prompt or on stderr of its next compose command, and the agent tells you.
 A teammate restored after its project was taken over from another terminal session is told the same.

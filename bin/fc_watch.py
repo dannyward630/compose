@@ -399,7 +399,7 @@ def watch_key():
     other's watch or has its events marked seen by it."""
     if role := os.environ.get("COMPOSE_ROLE"):
         return role
-    return "manager-" + re.sub(r"[^\w-]", "-", fc_core.session_id()) if fc_core.session_id() else "manager"
+    return fc_manager.watcher(fc_core.session_id()) if fc_core.session_id() else "manager"
 
 def watch_scope(proj, snap):
     """(direct, others) for an engineering manager's watch: the teammates this session started (crew_owners), plus every one that

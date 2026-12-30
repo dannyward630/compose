@@ -554,18 +554,18 @@ def owner_live(rec):
 def owner_pane(rec):
     return f"herdr pane {rec.get('session')} in the herdr session {other}" if (other := fc_herdr.herdr_elsewhere(rec)) else f"{pane_word()} {rec.get('session')}"
 
-def manager_claim(proj, takeover=False, hook=False):
+def manager_claim(proj, takeover=False, hook=False, gone=None):
     """One engineering manager session drives a project. The first `crew start`, `crew stop`, or continuous `watch` of a session with no
     crew role claims it; the same from another session while the owner's pane still holds a live agent, or cannot be asked in its own herdr session, refuses,
     naming it, unless `takeover`, which moves the claim and the owner's teammates (`started_by`) here. An owner whose pane is gone is replaced silently.
     Outside a host nothing is claimed. Returns None when nothing was claimed, else {"from": the live pane the claim was taken from, else None}, kept in manager.json for
-    fc_manager to tell that session. A `hook` runs in any agent's session, so it names no conversation."""
-    mine, proj = fc_core.session_id(), Path(proj)
-    if os.environ.get("COMPOSE_ROLE") or not mine or not inside():
+    fc_manager to tell that session. A `hook` runs in any agent's session, so it names no conversation. `gone` is the record of this same manager in a pane known to be gone (fc_manager.follow): only that record is taken, conversation and teammates with it."""
+    mine, proj, rec = fc_core.session_id(), Path(proj), manager_record(proj)
+    if os.environ.get("COMPOSE_ROLE") or not mine or not inside() or gone not in (None, rec):
         return None
-    rec, said = manager_record(proj), {} if hook else fc_herdr.herdr_conversation()
+    said = {k: v for k, v in gone.items() if k == "conversation"} if gone else {} if hook else fc_herdr.herdr_conversation()
     owner, ours = rec.get("session"), rec.get("session") == mine and not fc_herdr.herdr_elsewhere(rec)
-    live = owner_live(rec) if owner and not ours else False  # asked before the lock is taken: a host may be slow to answer
+    live = owner_live(rec) if owner and not ours and not gone else False  # asked before the lock is taken: a host may be slow to answer
     if live is not False and not takeover:
         sys.exit(f"{proj.name} is driven by another engineering manager session ({owner_pane(rec)}, since {rec.get('since', '?')}): two sessions on one project send prompts to "
                  "the same teammates and take each other's events. From here you may look (`compose status --digest`, `compose watch --now`). To drive it from this session instead, run the same command with --takeover." + (" Compose could not ask that herdr session whether it still runs." if live is None else ""))
@@ -574,11 +574,11 @@ def manager_claim(proj, takeover=False, hook=False):
             if ours:
                 fc_herdr.herdr_manager_write(proj, {**rec, **fc_choice.claimed(None if hook else rec), **said}, backfill=True)  # a record made before it named the herdr session gets the name
                 return None
-            if owner and (live is not False or fc_herdr.herdr_elsewhere(rec)):  # a gone pane's number in another herdr session may be a live stranger's here
+            if owner and (gone or live is not False or fc_herdr.herdr_elsewhere(rec)):  # a gone pane's number in another herdr session may be a live stranger's here
                 fc_herdr.herdr_move_crew(proj, owner, mine)
             taken = {"from": {k: rec.get(k) for k in ("session", "since", "herdr") if k != "herdr" or k in rec}} if live is not False else {}
             fc_herdr.herdr_manager_write(proj, {"session": mine, "since": time.strftime("%Y-%m-%d %H:%M:%S"), **fc_choice.claimed(), **said, **taken})
-    return {"from": owner if taken else None} if judged else manager_claim(proj, takeover, hook)  # another claim landed meanwhile
+    return {"from": owner if taken else None} if judged else manager_claim(proj, takeover, hook, gone)  # another claim landed meanwhile
 
 # ---------- bare `compose` ----------
 

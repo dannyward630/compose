@@ -88,9 +88,10 @@ def differs(then) -> str:
     return "; ".join(out + [f"{fc_accounts.ROWS[p]['name']} was on {on(then, p)} and is now on {on(now, p)}" for p in fc_accounts.PROGRAMS
                             if then.get("accounts", {}).get(p) != now["accounts"].get(p)])
 
-def same_conversation(held) -> bool:
-    """Whether the conversation a record holds can be this session's: a closed pane's number is given out again. Unknown on either side counts as yes."""
-    mine = fc_harness.conversations()
+def same_conversation(held, mine=None) -> bool:
+    """Whether the conversation a record holds can be this session's: a closed pane's number is given out again. Unknown on either side counts as yes.
+    `mine` is {program: id} as a hook's input tells it; else the environment does."""
+    mine = fc_harness.conversations() if mine is None else mine
     return not mine or not isinstance(held, dict) or not held.get("value") or mine.get(held.get("agent")) == held["value"]
 
 def claimed(record=None) -> dict:
@@ -98,6 +99,14 @@ def claimed(record=None) -> dict:
     if _is_id(os.environ.get(VAR)):
         return {"id": os.environ[VAR]}
     return {"id": None} if record and record.get("id") and not same_conversation(record.get("conversation")) else {}
+
+def teammate_in(proj, pane) -> bool:
+    """Whether a teammate of the project that was not closed has its record in the pane."""
+    for f in (Path(proj) / "results" / "crew").glob("*.json"):
+        with contextlib.suppress(OSError, ValueError):
+            if isinstance(mate := json.loads(f.read_text()), dict) and mate.get("pane") == pane and not mate.get("closed"):
+                return True
+    return False
 
 def _restored(proj):
     """The manager id in the project's record, for a terminal that record or a teammate's record of the project names; else None."""
@@ -111,11 +120,7 @@ def _restored(proj):
         global _found
         _found = record.get("conversation")
         return record["id"]
-    for f in (Path(proj) / "results" / "crew").glob("*.json"):
-        with contextlib.suppress(OSError, ValueError):
-            if isinstance(mate := json.loads(f.read_text()), dict) and mate.get("pane") == pane and not mate.get("closed"):
-                return record["id"]
-    return None
+    return record["id"] if teammate_in(proj, pane) else None
 
 def hand_over(manager_id, env):
     """Put the environment `env` under another manager, None for one without an id: its id alone, which the next compose command or apply() turns into its accounts."""

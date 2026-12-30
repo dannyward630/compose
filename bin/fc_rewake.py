@@ -6,10 +6,16 @@ import fc_config, fc_core, fc_herdr, fc_manager, fc_crew, fc_compact, fc_compact
 # detached compactor), then park the watches whose first event wakes the idle session. Nothing here types into a pane.
 
 
+def hook_conversation(ev):
+    """{program: id} of the conversation the hook's input names, {} when it names none."""
+    path, session = ev.get("transcript_path"), ev.get("session_id")
+    return {(fc_hooks.transcript_program(path) if path else None) or "claude": session} if session else {}
+
 def session_role(ev):
     """Which compaction-timed session the Stop hook runs in: ("lead", handoff or None, repo) for a team lead (COMPOSE_ROLE orchestrator
     with a project; handoff None when its project cannot be resolved), ("manager", handoff, repo) for an engineering manager (no
-    COMPOSE_ROLE, in a herdr pane, and the repository's records say that pane manages something), else None. A failing manager check is None."""
+    COMPOSE_ROLE, in a herdr pane, and the repository's records say that pane manages something, after the seat followed one that was started
+    again: fc_manager.follow), else None. A failing manager check is None."""
     role, project, repo = os.environ.get("COMPOSE_ROLE"), os.environ.get("COMPOSE_PROJECT"), os.environ.get("COMPOSE_REPO") or "."
     if role == "orchestrator" and project:
         try:
@@ -22,6 +28,7 @@ def session_role(ev):
         return None
     try:
         main = fc_core.main_checkout(Path(ev.get("cwd") or os.getcwd()))
+        fc_manager.follow(main, hook_conversation(ev))
         if fc_manager.is_manager(main, pane):
             return "manager", fc_manager.manager_handoff(main, pane), str(main)
     except Exception:

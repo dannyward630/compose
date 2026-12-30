@@ -92,6 +92,10 @@ def manager_handoff(repo, pane):
     """Where the manager session in pane `pane` writes the handoff its next window starts from, beside the repository's link file."""
     return fc_core.repo_link(repo).with_name(f"manager-{fc_compactlog.safe(pane)}-handoff.md")
 
+def watcher(pane):
+    """The name under which the watches of the manager session in pane `pane` keep what they last saw (fc_watch.watch_key)."""
+    return f"manager-{fc_compactlog.safe(pane)}"
+
 def take_factory(repo, old, other=None):
     """Move the factory's manager seat from pane `old` (of the herdr session `other`) to this session; whether `old` held it."""
     if not names(factory_seat(fc_factorystate.load_state(repo)), old, other):
@@ -101,15 +105,59 @@ def take_factory(repo, old, other=None):
             sit(state)
     return held
 
+def follow(repo, conversation=None):
+    """Move the seat after a manager that was started again: its terminal was opened with the same id and goes on with the same conversation in a new
+    pane, and the one its records name is gone. Every project of the repository moves as by a claim, with the factory's seat and what is kept by pane:
+    the handoff, and what its watches last saw, so that nothing reported meanwhile is lost. Only within one herdr session, and only when herdr says
+    the old pane holds no agent: no answer changes nothing. `conversation` is {program: id} from a hook's input. It is silent, and never a reason for a hook or command to fail."""
+    pane, own = fc_core.session_id(), fc_choice.claimed().get("id")
+    if not own or not pane or os.environ.get("COMPOSE_ROLE") or not fc_herdr.herdr_env():
+        return
+    try:
+        repo = fc_core.main_checkout(Path(repo))
+        projects = [p for _, p in fc_core.all_projects(repo, {}).values()]
+        def left(rec):
+            return (rec.get("id") == own and rec.get("session") not in (None, pane) and rec.get("herdr") == fc_herdr.herdr_name()
+                    and fc_choice.same_conversation(rec.get("conversation"), conversation))
+        held = {p: rec for p in projects if left(rec := fc_fleet.manager_record(p))}
+        def factory(state):
+            return {**factory_seat(state), "id": state["manager_id"], "conversation": state["manager_conversation"]}
+        seat = factory(fc_factorystate.load_state(repo))
+        if not (held or left(seat)) or any(fc_choice.teammate_in(p, pane) for p in projects):  # a teammate that lost its role got the manager's id back
+            return
+        live = {a.get("pane_id") for a in fc_herdr.herdr("agent", "list", timeout=5)["agents"]}
+        def carry(at, old):
+            with contextlib.suppress(OSError):  # there may be none
+                os.replace(at(old), at(pane))
+        moved = []
+        for p, rec in held.items():
+            if rec["session"] not in live and fc_fleet.manager_claim(p, gone=rec):
+                moved.append(p)
+                for kept in ("json", "base"):
+                    carry(lambda at: p / "results" / f"watch-{watcher(at)}.{kept}", rec["session"])
+                carry(lambda at: manager_handoff(repo, at), rec["session"])
+        if left(seat) and seat["session"] not in live:
+            with fc_factorystate.edit(repo) as state:
+                if factory(state) == seat:
+                    sit(state)
+                    state["manager_conversation"] = seat["conversation"]
+            carry(lambda at: fc_factorystate.state_path(repo).with_name(f"factory-watch-{watcher(at)}.json"), seat["session"])
+            carry(lambda at: manager_handoff(repo, at), seat["session"])
+        for p in moved:  # last: the host is asked again, and what it answers changes nothing above
+            fc_fleet.name_manager(p)
+    except (Exception, SystemExit):
+        pass
+
 HOOKS = ("guard", "skillcheck", "reenter", "rewake", "compactor")  # what hooks run, and what those start: they run in any agent's session, asked for or not
 
 def note_conversation(cmd, repo):
     """Bring the conversation in the record of every project this pane manages up to date: after a `/clear` and `/compose`, the manager's
     next compose command, whichever it is, names its new one. Only a conversation that loaded the compose skill (fc_hooks.loaded_skill)
     is taken for the manager here: another agent in its pane may look with compose. One whose program keeps no such record (pi, Grok) is
-    named by a claim alone. Never from a hook, a teammate, or another herdr session's pane of the same id, and never a reason for the command to fail."""
+    named by a claim alone. A manager that was started again in this pane gets its seat first (follow). Never from a hook, a teammate, or another herdr session's pane of the same id, and never a reason for the command to fail."""
     if cmd in HOOKS or os.environ.get("COMPOSE_ROLE") or not fc_herdr.herdr_env():
         return
+    follow(repo)
     try:
         mine = [{"agent": k, "value": v} for k, v in fc_harness.conversations().items() if fc_hooks.loaded_skill(v)]
         if not mine:

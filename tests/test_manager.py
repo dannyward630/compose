@@ -127,6 +127,77 @@ class Conversation(Seat):
         self.assertLessEqual(run, set(fc.fc_manager.HOOKS))
 
 
+class StartedAgain(Seat):
+    """The manager's conversation goes on in pane NEW, with the id its terminal was opened with, and the pane its records name is gone."""
+    ID, SAID = "m" + "1" * 16, {"agent": "claude", "value": "c1"}
+
+    def setUp(self):
+        super().setUp()
+        self.herdr.live, self.fake, self.asked = [NEW], self.herdr, []
+        self.herdr = lambda *a: self.asked.append(a[:2]) or self.fake(*a)
+        for name in ("chat-ui", "billing"):
+            self.record(name)
+        self.link = fc.fc_factorystate.state_path(self.repo)
+        with fc.fc_factorystate.edit(self.repo) as state:
+            state.update(manager_pane=OLD, manager_herdr="personal", manager_id=self.ID, manager_conversation=self.SAID)
+
+    def record(self, name, **over):
+        (self.proj(name) / "results" / "manager.json").write_text(json.dumps({"session": OLD, "since": "10:00", "herdr": "personal", "id": self.ID, "conversation": self.SAID, **over}))
+
+    def command(self, cmd="status", **env):
+        with self.as_session(NEW, **{"HERDR_SESSION": "personal", "COMPOSE_MANAGER_ID": self.ID, "CLAUDE_CODE_SESSION_ID": "c1", **env}):
+            fc.fc_manager.note_conversation(cmd, self.repo)
+        return self.owner("chat-ui"), self.asked.count(("agent", "list"))
+
+    def test_its_next_command_moves_all_it_held_and_says_nothing(self):
+        self.record("docs", id="m" + "2" * 16)
+        crew = self.proj("billing") / "results" / "crew" / "billing-x.json"
+        crew.parent.mkdir()
+        crew.write_text(json.dumps({"name": "billing-x", "started_by": OLD}))
+        kept = [(self.link.with_name("manager-{}-handoff.md"), "mine"), (self.link.with_name("factory-watch-manager-{}.json"), "seen"), (self.proj("billing") / "results" / "watch-manager-{}.base", "last look")]
+        for f, text in kept:
+            Path(str(f).format("w1-p1")).write_text(text)
+        self.assertEqual(self.command(), (NEW, 1))
+        self.assertEqual((self.owner("billing"), self.owner("docs")), (NEW, OLD))
+        rec = fc.fc_herdr.herdr_manager_record(self.proj("billing"))
+        self.assertEqual((rec["herdr"], rec["id"], rec["conversation"]), ("personal", self.ID, self.SAID))
+        self.assertEqual(json.loads(crew.read_text())["started_by"], NEW)
+        state = fc.fc_factorystate.load_state(self.repo)
+        self.assertEqual((state["manager_pane"], state["manager_id"], state["manager_conversation"]), (NEW, self.ID, self.SAID))
+        self.assertEqual([Path(str(f).format("w1-p2")).read_text() for f, _ in kept], [text for _, text in kept])
+        self.assertEqual((self.fake.labels, self.fake.prompts), ({NEW: "manager: chat-ui, billing"}, []))
+
+    def test_the_seat_stays_where_it_cannot_be_known_to_be_this_managers(self):
+        mate = self.proj("docs") / "results" / "crew" / "docs-x.json"
+        mate.parent.mkdir()
+        gone = self.fake
+        for why, asks, env, over, self.fake in (("the old pane is alive", 1, {}, {}, FakeHerdr([OLD, NEW])), ("herdr does not answer", 1, {}, {}, lambda *a: None),
+                                            ("another conversation", 0, {"CLAUDE_CODE_SESSION_ID": "c2"}, {}, gone), ("another manager's", 0, {"COMPOSE_MANAGER_ID": "m" + "2" * 16}, {}, gone),
+                                            ("no id", 0, {"COMPOSE_MANAGER_ID": ""}, {}, gone), ("another herdr session", 0, {"HERDR_SESSION": "work"}, {}, gone),
+                                            ("a teammate", 0, {"COMPOSE_ROLE": "crew"}, {}, gone), ("a teammate that lost its role", 0, {}, {"pane": NEW}, gone), ("a hook of any agent", 0, {"cmd": "guard"}, {}, gone)):
+            with self.subTest(why):
+                mate.write_text(json.dumps({"name": "docs-x", "started_by": OLD, **over}))
+                self.asked.clear()
+                self.assertEqual(self.command(**env), (OLD, asks))
+                self.assertEqual(fc.fc_factorystate.load_state(self.repo)["manager_pane"], OLD)
+
+    def test_a_record_that_changed_since_the_pane_was_found_gone_is_left_alone(self):
+        with self.as_session(NEW, HERDR_SESSION="personal", COMPOSE_MANAGER_ID=self.ID):
+            self.assertIsNone(fc.fc_fleet.manager_claim(self.proj("chat-ui"), gone={"session": OLD}))
+        self.assertEqual(self.owner("chat-ui"), OLD)
+
+    def test_the_stop_hook_of_its_first_turn_parks_its_watches(self):
+        def parked(session):
+            ev = {"session_id": session, "cwd": str(self.repo), "transcript_path": "/none/.claude/projects/x.jsonl"}  # the hook's environment names no conversation
+            with self.as_session(NEW, HERDR_SESSION="personal", COMPOSE_MANAGER_ID=self.ID), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(ev))), \
+                    mock.patch.object(fc.fc_rewake, "park") as park:
+                fc.fc_rewake.cmd_rewake(None)
+            return len(park.call_args.args[0]) if park.called else 0
+        self.assertEqual((parked("c2"), self.owner("chat-ui")), (0, OLD))
+        self.assertEqual((parked("c1"), self.owner("chat-ui")), (3, NEW))  # two projects and the factory
+        self.assertEqual(fc.fc_factorystate.load_state(self.repo)["manager_conversation"], self.SAID)
+
+
 class Takeover(Seat):
     def test_a_takeover_tells_the_old_session_naming_the_new_pane_and_what_moved(self):
         self.claim(OLD, "chat-ui")
