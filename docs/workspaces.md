@@ -226,6 +226,8 @@ The commands are the same either way, but a sign-in cannot do all of what a key 
 - It keeps one relation between two tickets, so a new blocker takes the place of a plain "related", which compose says; two tickets that are marked as duplicates stay so, and compose refuses to make one block the other.
   The "related" does not come back when the blocker is taken off.
 - A ticket that is merged into another one stays in Linear's Duplicate state.
+- It writes over a text only when that is still the text compose read, and when Linear shows where the text ends.
+  Otherwise nothing is written, and compose says whether to repeat the edit or to make it in Linear.
 - It cannot save a picture exactly as it was uploaded: open it in Linear to save the original.
 - A search finds tickets by the words in their title and text, and documents (`compose linear doc search`) by the words in their title only.
 
