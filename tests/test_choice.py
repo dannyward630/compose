@@ -204,6 +204,10 @@ class Choice(unittest.TestCase):
         self.assertTrue(all(self.prompted("s2", **wrong) for _ in range(2)))
         with mock.patch.dict(os.environ, {**wrong, "CLAUDE_CODE_SESSION_ID": "s2"}), mock.patch("sys.stderr", io.StringIO()) as err: fc_choice.begin(); fc_choice.tell()
         self.assertEqual(err.getvalue(), "")
+        told.chmod(0o700); shutil.rmtree(told); (self.home / "elsewhere").mkdir(); told.symlink_to(self.home / "elsewhere")
+        self.assertTrue(self.prompted("s3", **wrong))
+        self.assertEqual(list((self.home / "elsewhere").iterdir()), [])
+        told.unlink(); told.mkdir()
 
     def test_a_teammate_uses_the_manager_that_holds_its_project_now(self):
         first, second = (self.new("--account", f"claude={i}")["id"] for i in (WORK, OTHER))

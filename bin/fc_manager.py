@@ -108,41 +108,50 @@ def take_factory(repo, old, other=None):
 def follow(repo, conversation=None):
     """Move the seat after a manager that was started again: its terminal was opened with the same id and goes on with the same conversation in a new
     pane, and the one its records name is gone. Every project of the repository moves as by a claim, with the factory's seat and what is kept by pane:
-    the handoff, and what its watches last saw, so that nothing reported meanwhile is lost. Only within one herdr session, and only when herdr says
-    the old pane holds no agent: no answer changes nothing. `conversation` is {program: id} from a hook's input. It is silent, and never a reason for a hook or command to fail."""
+    the handoff, and what its watches last saw, so that nothing reported meanwhile is lost. Every pane compose opens inherits the id, an implementer's
+    and a plain shell too, so the conversation has to be known on both sides and the same, and herdr has to list an agent here and none in the old
+    pane. `conversation` is {program: id} from a hook's input. It is silent, and never a reason for a hook or command to fail."""
     pane, own = fc_core.session_id(), fc_choice.claimed().get("id")
     if not own or not pane or os.environ.get("COMPOSE_ROLE") or not fc_herdr.herdr_env():
         return
     try:
-        repo = fc_core.main_checkout(Path(repo))
-        projects = [p for _, p in fc_core.all_projects(repo, {}).values()]
+        repo, mine = fc_core.main_checkout(Path(repo)), conversation or fc_harness.conversations()
         def left(rec):
+            held = rec.get("conversation")
             return (rec.get("id") == own and rec.get("session") not in (None, pane) and rec.get("herdr") == fc_herdr.herdr_name()
-                    and fc_choice.same_conversation(rec.get("conversation"), conversation))
-        held = {p: rec for p in projects if left(rec := fc_fleet.manager_record(p))}
+                    and isinstance(held, dict) and bool(held.get("value")) and (not mine or mine.get(held.get("agent")) == held["value"]))
         def factory(state):
             return {**factory_seat(state), "id": state["manager_id"], "conversation": state["manager_conversation"]}
+        held = {p: rec for _, p in fc_core.all_projects(repo, {}).values() if left(rec := fc_fleet.manager_record(p))}
         seat = factory(fc_factorystate.load_state(repo))
-        if not (held or left(seat)) or any(fc_choice.teammate_in(p, pane) for p in projects):  # a teammate that lost its role got the manager's id back
+        if not (held or left(seat)):
             return
         live = {a.get("pane_id") for a in fc_herdr.herdr("agent", "list", timeout=5)["agents"]}
+        if pane not in live or all(rec["session"] in live for rec in (*held.values(), *([seat] if left(seat) else ()))):
+            return
+        if not mine:  # a program that names its conversation to no command, as pi: herdr may know it
+            said = fc_herdr.herdr_conversation()["conversation"]
+            mine = {said["agent"]: said["value"]}
         def carry(at, old):
+            """Before the seat moves, so that a move cut short is made whole by the next one."""
             with contextlib.suppress(OSError):  # there may be none
-                os.replace(at(old), at(pane))
+                if not at(pane).exists() or at(pane).stat().st_mtime < at(old).stat().st_mtime:
+                    os.replace(at(old), at(pane))
         moved = []
         for p, rec in held.items():
-            if rec["session"] not in live and fc_fleet.manager_claim(p, gone=rec):
-                moved.append(p)
+            if rec["session"] not in live and left(rec):
                 for kept in ("json", "base"):
                     carry(lambda at: p / "results" / f"watch-{watcher(at)}.{kept}", rec["session"])
                 carry(lambda at: manager_handoff(repo, at), rec["session"])
-        if left(seat) and seat["session"] not in live:
+                if fc_fleet.manager_claim(p, gone=rec):
+                    moved.append(p)
+        if seat["session"] not in live and left(seat):
             with fc_factorystate.edit(repo) as state:
-                if factory(state) == seat:
+                if factory(state) == seat:  # else another session took it meanwhile
+                    carry(lambda at: fc_factorystate.state_path(repo).with_name(f"factory-watch-{watcher(at)}.json"), seat["session"])
+                    carry(lambda at: manager_handoff(repo, at), seat["session"])
                     sit(state)
                     state["manager_conversation"] = seat["conversation"]
-            carry(lambda at: fc_factorystate.state_path(repo).with_name(f"factory-watch-{watcher(at)}.json"), seat["session"])
-            carry(lambda at: manager_handoff(repo, at), seat["session"])
         for p in moved:  # last: the host is asked again, and what it answers changes nothing above
             fc_fleet.name_manager(p)
     except (Exception, SystemExit):

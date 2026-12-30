@@ -184,15 +184,15 @@ class Accounts(unittest.TestCase):
         self.assertIn("hooks.json", err.getvalue())
 
     def test_an_account_whose_sign_out_fails_is_removed_and_the_person_is_told(self):
-        run = fc_accounts.subprocess.run
+        popen = fc_accounts.subprocess.Popen
         def slow(argv, **k):
-            if k.get("timeout"): raise fc_accounts.subprocess.TimeoutExpired(argv, k["timeout"])
-            return run(argv, **k)
+            if argv[1:] == ["logout"]: raise fc_accounts.subprocess.TimeoutExpired(argv, 30)
+            return popen(argv, **k)
         for how, broken in (("fails", lambda: self.stand_in("codex", 1)), ("missing", (self.programs / "codex").unlink), ("hangs", lambda: None)):
             self.stand_in("codex")
             self.run_cmd("add", "codex")
             broken()
-            with self.subTest(how), mock.patch.object(fc_accounts.subprocess, "run", slow if how == "hangs" else run), \
+            with self.subTest(how), mock.patch.object(fc_accounts.subprocess, "Popen", slow if how == "hangs" else popen), \
                     mock.patch.dict(os.environ, {"PATH": f"{self.programs}:/bin:/usr/bin"}), mock.patch("sys.stderr", io.StringIO()) as err:
                 self.run_cmd("remove", fc_accounts.accounts()[0]["id"])
                 self.assertIn("sign-in may still be stored on this Mac", err.getvalue())
@@ -203,42 +203,51 @@ class Accounts(unittest.TestCase):
         self.assertEqual(((self.home / "ran").read_text().splitlines()[0], list(fc_accounts.root().iterdir())), ("logout", []))
 
     def test_a_sign_in_that_ends_badly_is_signed_out_again_when_its_program_was_started(self):
-        run, ran = fc_accounts.subprocess.run, []
+        popen, ran, signals = fc_accounts.subprocess.Popen, [], (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        handlers = lambda: [signal.getsignal(s) for s in signals]
         def cut(argv, **k):
             ran.append(argv[1:])
             if argv[1:] == ["login"]: raise KeyboardInterrupt
-            return run(argv, **k)
-        with mock.patch.object(fc_accounts.subprocess, "run", cut): self.refused("add", "codex")
+            if argv[1:] == ["logout"]: self.assertEqual(handlers(), [signal.SIG_IGN] * 3)  # a second Ctrl-C does not cut the sign-out short
+            return popen(argv, **k)
+        with mock.patch.object(fc_accounts.subprocess, "Popen", cut), mock.patch("sys.stderr", io.StringIO()) as err: self.refused("add", "codex")
+        self.assertEqual((signal.SIG_IGN in handlers(), "Signing out" in err.getvalue()), (False, True))
         self.stand_in("claude", 1)  # it stores its sign-in, then fails
-        with mock.patch.object(fc_accounts.subprocess, "run", cut), mock.patch("sys.stderr", io.StringIO()): self.refused("add", "claude")
+        with mock.patch.object(fc_accounts.subprocess, "Popen", cut), mock.patch("sys.stderr", io.StringIO()): self.refused("add", "claude")
         (self.programs / "grok").unlink()
-        with mock.patch.object(fc_accounts.subprocess, "run", cut), mock.patch.dict(os.environ, {"PATH": str(self.programs)}): self.refused("add", "grok")
+        with mock.patch.object(fc_accounts.subprocess, "Popen", cut), mock.patch.dict(os.environ, {"PATH": str(self.programs)}): self.refused("add", "grok")
         self.assertEqual((ran, list(fc_accounts.root().iterdir())), ([["login"], ["logout"], ["auth", "login"], ["auth", "logout"]], []))
 
     def test_an_add_that_is_ended_by_a_signal_leaves_no_folder_and_no_sign_in(self):
         """Simulated in this process, which gets no signal and ends nothing: the handler `main` installed is called at the moment the signal would come, `ps` names
         made-up children, os.kill only writes down whom it would end, and os._exit keeps what is left at that moment and raises."""
         class Gone(BaseException): pass
-        me, run, write, did, left = os.getpid(), fc_accounts.subprocess.run, fc_core.atomic_write, [], []
+        pids = []
+        me, popen, write, did, left = os.getpid(), fc_accounts.subprocess.Popen, fc_core.atomic_write, [], []
         table = {me: (1, me, "s"), 7000001: (me, me, "s"), 7000002: (7000001, me, "s"), 7000003: (1, 7000003, "s")}  # the sign-in, what it started, a stranger
         def kill(pid, sig):
             if not sig: raise ProcessLookupError
             did.append((pid, sig))
         def gone(code):
             left.append((code, list(did), [p.name for p in fc_accounts.root().iterdir()])); raise Gone
-        def ended(moment, *args):
+        def ended(moment, *args, table=table):
             """What was done, and which account folders are left, when the signal comes at `moment` of the command."""
             come = lambda: signal.getsignal(sig)(sig, None)
             def program(argv, **k):
                 did.append((*argv[1:], signal.getsignal(sig) == signal.SIG_IGN))
-                done = run(argv, **k)
-                if moment == "sign-in" and argv[1:] == ["login"]: come()
-                return done
+                started = popen(argv, **k)
+                if moment == "sign-in" and argv[1:] == ["login"]:
+                    wait = started.wait
+                    def interrupted(*_):
+                        started.wait = wait
+                        wait(); pids.append(started.pid); come()
+                    started.wait = interrupted
+                return started
             def record(*a, **k):
                 write(*a, **k)
                 if moment == "recorded": come()
-            did.clear(); left.clear()
-            with mock.patch.object(fc_accounts.subprocess, "run", program), mock.patch.object(fc_core, "atomic_write", record), mock.patch.object(fc_proc, "_table", return_value=table), \
+            did.clear(); left.clear(); pids.clear()
+            with mock.patch.object(fc_accounts.subprocess, "Popen", program), mock.patch.object(fc_core, "atomic_write", record), mock.patch.object(fc_proc, "_table", return_value=table), \
                     mock.patch.object(os, "kill", kill), mock.patch.object(os, "_exit", gone), self.assertRaises(Gone): self.run_cmd(*args)
             return left[0]
         self.addCleanup(fc_proc.STOP.clear)
@@ -247,6 +256,7 @@ class Accounts(unittest.TestCase):
             with self.subTest(sig):
                 fc_accounts.file().unlink(missing_ok=True)
                 self.assertEqual(ended("sign-in", "add", "codex"), (128 + sig, [("login", False), (7000001, signal.SIGTERM), (7000002, signal.SIGTERM), ("logout", True)], []))  # True: a second signal is ignored
+                self.assertEqual(ended("sign-in", "add", "codex", table={})[1:], ([("login", False), (pids[0], signal.SIGTERM), ("logout", True)], []))  # `ps` did not answer: at least the sign-in itself
                 self.assertNotIn(("logout", True), ended("recorded", "add", "codex")[1])
                 listed = [x["id"] for x in fc_accounts.accounts()]
                 self.assertEqual((len(listed), left[0][2]), (1, listed))

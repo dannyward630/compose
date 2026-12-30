@@ -506,13 +506,13 @@ def manager_projects(text):
 def manager_label(pane):
     if (b := backend()):
         return b.manager_label(pane)
-    return ((fc_herdr.herdr("pane", "get", pane) or {}).get("pane") or {}).get("label")
+    return ((fc_herdr.herdr("pane", "get", pane, timeout=5) or {}).get("pane") or {}).get("label")  # a label is never worth a long wait
 
 def set_manager_label(pane, text):
     if (b := backend()):
         b.set_manager_label(pane, text)
     else:
-        fc_herdr.herdr("pane", "rename", pane, text or "--clear")
+        fc_herdr.herdr("pane", "rename", pane, text or "--clear", timeout=5)
 
 def manager_panes():
     """{pane: label} over the panes that carry a label."""

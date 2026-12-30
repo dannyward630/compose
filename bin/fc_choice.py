@@ -88,10 +88,9 @@ def differs(then) -> str:
     return "; ".join(out + [f"{fc_accounts.ROWS[p]['name']} was on {on(then, p)} and is now on {on(now, p)}" for p in fc_accounts.PROGRAMS
                             if then.get("accounts", {}).get(p) != now["accounts"].get(p)])
 
-def same_conversation(held, mine=None) -> bool:
-    """Whether the conversation a record holds can be this session's: a closed pane's number is given out again. Unknown on either side counts as yes.
-    `mine` is {program: id} as a hook's input tells it; else the environment does."""
-    mine = fc_harness.conversations() if mine is None else mine
+def same_conversation(held) -> bool:
+    """Whether the conversation a record holds can be this session's: a closed pane's number is given out again. Unknown on either side counts as yes."""
+    mine = fc_harness.conversations()
     return not mine or not isinstance(held, dict) or not held.get("value") or mine.get(held.get("agent")) == held["value"]
 
 def claimed(record=None) -> dict:
@@ -99,14 +98,6 @@ def claimed(record=None) -> dict:
     if _is_id(os.environ.get(VAR)):
         return {"id": os.environ[VAR]}
     return {"id": None} if record and record.get("id") and not same_conversation(record.get("conversation")) else {}
-
-def teammate_in(proj, pane) -> bool:
-    """Whether a teammate of the project that was not closed has its record in the pane."""
-    for f in (Path(proj) / "results" / "crew").glob("*.json"):
-        with contextlib.suppress(OSError, ValueError):
-            if isinstance(mate := json.loads(f.read_text()), dict) and mate.get("pane") == pane and not mate.get("closed"):
-                return True
-    return False
 
 def _restored(proj):
     """The manager id in the project's record, for a terminal that record or a teammate's record of the project names; else None."""
@@ -120,7 +111,11 @@ def _restored(proj):
         global _found
         _found = record.get("conversation")
         return record["id"]
-    return record["id"] if teammate_in(proj, pane) else None
+    for f in (Path(proj) / "results" / "crew").glob("*.json"):
+        with contextlib.suppress(OSError, ValueError):
+            if isinstance(mate := json.loads(f.read_text()), dict) and mate.get("pane") == pane and not mate.get("closed"):
+                return record["id"]
+    return None
 
 def hand_over(manager_id, env):
     """Put the environment `env` under another manager, None for one without an id: its id alone, which the next compose command or apply() turns into its accounts."""
@@ -189,15 +184,18 @@ def mismatch(program, session, hook=False) -> str | None:
     if not manager and not (project and ran):
         return None
     told = fc_config.CONFIG_PATH.parent / "account-told" / session
+    linked = told.parent.is_symlink()  # agents can write there: it may lead anywhere, so nothing is kept or removed through it
     try:
         chosen = read(manager)["accounts"].get(program, "")
     except (ValueError, OSError):  # a damaged record: a command has stopped on it, and a hook never does
         return None
     if ran == chosen:
         with contextlib.suppress(OSError):
-            told.unlink(missing_ok=True)  # so that the same conversation hears it again after the next restart
+            linked or told.unlink(missing_ok=True)  # so that the same conversation hears it again after the next restart
         return None
     try:
+        if linked:
+            raise OSError
         if told.exists() and told.read_text() == f"{ran} {chosen}":
             return None
         told.parent.mkdir(parents=True, exist_ok=True)

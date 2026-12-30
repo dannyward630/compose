@@ -134,12 +134,17 @@ class StartedAgain(Seat):
     def setUp(self):
         super().setUp()
         self.herdr.live, self.fake, self.asked = [NEW], self.herdr, []
-        self.herdr = lambda *a: self.asked.append(a[:2]) or self.fake(*a)
-        for name in ("chat-ui", "billing"):
-            self.record(name)
+        self.speaks = None  # the conversation herdr says pane NEW holds
+        self.herdr = lambda *a: self.asked.append(a[:2]) or ({"agent": {"agent_session": self.speaks}} if a[:2] == ("agent", "get") else self.fake(*a))
         self.link = fc.fc_factorystate.state_path(self.repo)
+        self.held_in(self.SAID)
+
+    def held_in(self, conversation):
+        """Pane OLD holds two projects and the factory, claimed in `conversation`."""
+        for name in ("chat-ui", "billing"):
+            self.record(name, conversation=conversation)
         with fc.fc_factorystate.edit(self.repo) as state:
-            state.update(manager_pane=OLD, manager_herdr="personal", manager_id=self.ID, manager_conversation=self.SAID)
+            state.update(manager_pane=OLD, manager_herdr="personal", manager_id=self.ID, manager_conversation=conversation)
 
     def record(self, name, **over):
         (self.proj(name) / "results" / "manager.json").write_text(json.dumps({"session": OLD, "since": "10:00", "herdr": "personal", "id": self.ID, "conversation": self.SAID, **over}))
@@ -168,18 +173,55 @@ class StartedAgain(Seat):
         self.assertEqual((self.fake.labels, self.fake.prompts), ({NEW: "manager: chat-ui, billing"}, []))
 
     def test_the_seat_stays_where_it_cannot_be_known_to_be_this_managers(self):
-        mate = self.proj("docs") / "results" / "crew" / "docs-x.json"
-        mate.parent.mkdir()
-        gone = self.fake
-        for why, asks, env, over, self.fake in (("the old pane is alive", 1, {}, {}, FakeHerdr([OLD, NEW])), ("herdr does not answer", 1, {}, {}, lambda *a: None),
-                                            ("another conversation", 0, {"CLAUDE_CODE_SESSION_ID": "c2"}, {}, gone), ("another manager's", 0, {"COMPOSE_MANAGER_ID": "m" + "2" * 16}, {}, gone),
-                                            ("no id", 0, {"COMPOSE_MANAGER_ID": ""}, {}, gone), ("another herdr session", 0, {"HERDR_SESSION": "work"}, {}, gone),
-                                            ("a teammate", 0, {"COMPOSE_ROLE": "crew"}, {}, gone), ("a teammate that lost its role", 0, {}, {"pane": NEW}, gone), ("a hook of any agent", 0, {"cmd": "guard"}, {}, gone)):
+        gone, said, no = self.fake, self.SAID, {"CLAUDE_CODE_SESSION_ID": ""}
+        pi = {"agent": "pi", "value": "/s/x.jsonl"}
+        for why, asks, env, conversation, speaks, self.fake in (
+                ("the old pane is alive", 1, {}, said, None, FakeHerdr([OLD, NEW])), ("herdr does not answer", 1, {}, said, None, lambda *a: None),
+                ("an empty list", 1, {}, said, None, FakeHerdr([])), ("a list without this pane", 1, {}, said, None, FakeHerdr(["w1:p3"])),
+                ("another conversation", 0, {"CLAUDE_CODE_SESSION_ID": "c2"}, said, None, gone), ("another manager's", 0, {"COMPOSE_MANAGER_ID": "m" + "2" * 16}, said, None, gone),
+                ("no id", 0, {"COMPOSE_MANAGER_ID": ""}, said, None, gone), ("another herdr session", 0, {"HERDR_SESSION": "work"}, said, None, gone),
+                ("a teammate", 0, {"COMPOSE_ROLE": "crew"}, said, None, gone), ("a hook of any agent", 0, {"cmd": "guard"}, said, None, gone),
+                ("an unknown conversation", 1, no, said, None, gone), ("a record without one", 0, {}, None, None, gone),
+                ("an implementer's pane, which inherits the id", 1, no, said, pi, gone), ("the project's shell tab, which does too", 1, no, said, None, FakeHerdr(["w1:p3"]))):
             with self.subTest(why):
-                mate.write_text(json.dumps({"name": "docs-x", "started_by": OLD, **over}))
                 self.asked.clear()
+                self.held_in(conversation)
+                self.speaks = speaks
                 self.assertEqual(self.command(**env), (OLD, asks))
                 self.assertEqual(fc.fc_factorystate.load_state(self.repo)["manager_pane"], OLD)
+        self.held_in(pi)
+        self.fake, self.speaks = gone, pi
+        self.assertEqual(self.command(**no)[0], NEW)  # a program that names no conversation of its own: herdr does
+
+    def handoffs(self, old, new):
+        """The handoffs of the old pane and the new one, each written at the time given; the new one's path."""
+        files = [self.link.with_name(f"manager-{p}-handoff.md") for p in ("w1-p1", "w1-p2")]
+        for f, at in zip(files, (old, new)):
+            if at: f.write_text(f"at {at}"); os.utime(f, (at, at))
+        return files[1]
+
+    def test_a_newer_handoff_of_the_new_pane_is_kept(self):
+        for old, new, want in ((100, 200, "at 200"), (300, 200, "at 300")):
+            with self.subTest(want):
+                self.held_in(self.SAID)
+                mine = self.handoffs(old, new)
+                self.assertEqual((self.command()[0], mine.read_text()), (NEW, want))
+
+    def test_a_move_that_was_cut_short_loses_nothing_kept(self):
+        mine = self.handoffs(100, None)
+        seen = []
+        with mock.patch.object(fc.fc_fleet, "manager_claim", side_effect=lambda *a, **k: seen.append(mine.exists())): self.command()  # ended right at the claim
+        self.assertEqual((seen[0], self.owner("chat-ui")), (True, OLD))
+        self.assertEqual((self.command()[0], mine.read_text()), (NEW, "at 100"))
+
+    def test_the_factorys_files_stay_when_its_seat_was_taken_meanwhile(self):
+        edit, theirs = fc.fc_factorystate.edit, self.link.with_name("factory-watch-manager-w1-p1.json")
+        theirs.write_text("seen")
+        def first(repo):
+            with edit(repo) as state: state.update(manager_pane="w1:p3")
+            return edit(repo)
+        with mock.patch.object(fc.fc_factorystate, "edit", first): self.command()
+        self.assertEqual((fc.fc_factorystate.load_state(self.repo)["manager_pane"], theirs.exists()), ("w1:p3", True))
 
     def test_a_record_that_changed_since_the_pane_was_found_gone_is_left_alone(self):
         with self.as_session(NEW, HERDR_SESSION="personal", COMPOSE_MANAGER_ID=self.ID):

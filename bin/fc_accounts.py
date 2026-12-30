@@ -203,10 +203,19 @@ def env_of(program, account_id):
     env = {k: v for k, v in os.environ.items() if not any(k in names for names in SIGN_IN_VARS.values())}
     return {**env, **row.get("env", {}), row["home_env"]: str(home(account_id))}
 
-def _run(account, words, **kw):
-    """The exit code of the account's program run with `words`. Every sign-in and sign-out goes through here, so none runs without the folder variable, which
+def _run(account, words, started=None, timeout=None, **kw):
+    """The exit code of the account's program run with `words`; its pid is in the list `started` while it runs. Every sign-in and sign-out goes through here, so none runs without the folder variable, which
     would reach the person's own sign-in."""
-    return subprocess.run([ROWS[account["program"]]["exe"], *words], env=env_of(account["program"], account["id"]), **kw).returncode
+    started = [] if started is None else started
+    with subprocess.Popen([ROWS[account["program"]]["exe"], *words], env=env_of(account["program"], account["id"]), **kw) as p:
+        started.append(p.pid)
+        try:
+            return p.wait(timeout)
+        except BaseException:
+            p.kill()
+            raise
+        finally:
+            started.remove(p.pid)
 
 def _sign_out(account):
     """Run the program's own sign-out before the account's folder goes: after that nothing can reach a sign-in kept in the keychain."""
@@ -227,38 +236,46 @@ def _ready(account):
     for name in prepare(account["program"], folder := home(account["id"])):
         print(f"{folder / name} is this account's own, so it does not share your {row['home']}/{name}. To share yours, move it away and sign in again.", file=sys.stderr)
 
-def _sign_in(account):
+def _sign_in(account, started=None):
     """Run the program's own sign-in against the account's folder, in this terminal. compose sees no token."""
     row = ROWS[account["program"]]
-    if _run(account, row["login"]):
+    if _run(account, row["login"], started):
         raise ValueError(f"The sign-in to {row['name']} did not finish.")
 
 def add(program, name=None):
     accounts()  # a damaged record stops here, before the person signs in
     account = {"id": f"a{secrets.token_hex(8)}", "program": program, "name": name}
-    started = False
+    started, running = False, []
     def undo():
-        """Leave nothing of the account, unless it was recorded: then it is the person's."""
-        with contextlib.suppress(ValueError):
-            if account in accounts():
-                return
+        """Leave nothing of the account, unless it was recorded: then it is the person's. No signal cuts it short: a sign-in whose folder is gone can never be signed out."""
+        before = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
         try:
-            if started:
+            with contextlib.suppress(ValueError):
+                if account in accounts():
+                    return
+            try:
+                if not started:
+                    return
+                with contextlib.suppress(OSError, ValueError):  # the terminal may be gone
+                    print(f"Signing out of {ROWS[program]['name']} again, which can take {LOGOUT_TIMEOUT} seconds.", file=sys.stderr, flush=True)
                 _sign_out(account)
+            finally:
+                shutil.rmtree(home(account["id"]), ignore_errors=True)
         finally:
-            shutil.rmtree(home(account["id"]), ignore_errors=True)
+            for sig, handler in before.items():
+                signal.signal(sig, handler or signal.SIG_DFL)
     def ended():
         """undo() where a SIGTERM or SIGHUP ends this process, such as a closed terminal: no `except` below runs then."""
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the sign-out short
-        fc_proc.end_children()  # else the sign-in, still running, could store one after the sign-out
+        fc_proc.end_children(running)  # else the sign-in, still running, could store one after the sign-out
         with contextlib.suppress(Exception):  # the terminal a warning goes to may be gone
             undo()
     fc_proc.HOOKS[account["id"]] = ended
     try:
         _ready(account)
         started = True  # from here a sign-in may be stored, also when it is cut short or fails
-        _sign_in(account)
+        _sign_in(account, running)
         with _changing() as records:
             records.append(account)
     except BaseException:  # a Ctrl-C in the sign-in too

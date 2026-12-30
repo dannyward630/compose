@@ -141,7 +141,9 @@ An owner in another herdr session is looked for there, read only: `herdr session
 When it cannot say, the claim is refused as for a live owner, and `--takeover` still works; a takeover prompts the old owner in its own session.
 Two sessions that claim at once take turns (`results/manager.lock`), so the second finds the first.
 An owner whose pane is gone is replaced silently, and outside herdr nothing is claimed.
-A manager with an id (`COMPOSE_MANAGER_ID`) that is started again in a new pane, with the same conversation and in the same herdr session, gets its seat back by itself, in silence, once herdr says that its old pane holds no agent.
+A manager with an id (`COMPOSE_MANAGER_ID`) that is started again in a new pane, with the same conversation and in the same herdr session, gets its seat back by itself, in silence, once herdr lists an agent in the new pane and none in the old one.
+The conversation has to be known on both sides: every terminal compose opens inherits the id, an implementer's and a plain shell too, and none of them is the manager.
+A record that names no conversation moves only with a claim.
 That happens at the end of its first turn there (the Stop hook, which then parks its watches at once) or at its first compose command that reads the repository, whichever comes first.
 Every project of that repository whose record holds its id moves, with the teammates it started, the pane's label, the factory's seat, the handoff, and what its watches last saw, so its next watch still reports what happened meanwhile.
 While the old pane still holds an agent, or herdr does not answer, nothing moves: of two terminals with the same conversation, the one the record names stays the manager.

@@ -267,12 +267,12 @@ class _Reaper:
                 pass
 
 
-def end_children():
+def end_children(started=()):
     """For a hook in HOOKS: end every process this one started, at any depth, also one in this process's own group, as a program that needs the terminal
-    is, SIGKILL after 5 s. It reaps them, so this process must be ending."""
+    is, SIGKILL after 5 s. It reaps them, so this process must be ending. Without an answer from `ps` it ends
+    those in `started`, the pids of children not yet waited for, alone."""
     table, me = _table(), os.getpid()
-    if me in table:
-        _end(me, [pid for pid in outside(table, 0, {me: table[me][2]}, leader=False) if pid != me], _Reaper, group=False)
+    _end(me, [pid for pid in outside(table, 0, {me: table[me][2]}, leader=False) if pid != me] if me in table else list(started), _Reaper, group=False)
 
 
 def stop():
