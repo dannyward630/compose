@@ -166,6 +166,8 @@ fc_ground
 fc_pause
 fc_attempt
 fc_reader
+fc_vhost
+fc_turnhost
 fc_implement
 fc_shrink
 fc_jev
@@ -176,7 +178,6 @@ fc_depth
 fc_detach
 fc_fixround
 fc_layergate
-fc_vhost
 fc_machines
 fc_increview
 fc_e2e

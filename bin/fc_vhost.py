@@ -130,7 +130,7 @@ def moved(value, olds, dest):
         return [moved(v, olds, dest) for v in value]
     if not olds or not isinstance(value, str):
         return value
-    return re.sub(r"(?<![\w.~-])(?:" + "|".join(map(re.escape, olds)) + r")(?=/|$|[\s\"'`;:&|()<>,=])", lambda m: dest, value)
+    return re.sub(r"(?<![\w.~-])(?:" + "|".join(map(re.escape, olds)) + r")(?=/|$|[\s\"'`;:&|()<>,=\]}]|\.(?:\s|$))", lambda m: dest, value)
 
 
 def tracked(repo):

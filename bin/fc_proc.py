@@ -23,16 +23,16 @@ class Paused(Exception):
     """Raised by `run` in the thread of a paused task, instead of starting a command or after its group was killed."""
 
 
-def run(cmd, cwd=None, env=None, timeout=None, input=None, keep=None):
+def run(cmd, cwd=None, env=None, timeout=None, input=None, keep=None, stdin=None):
     """Like subprocess.run(cmd, capture_output=True, text=True, stdin=DEVNULL), but in a session of its own and tracked in
-    RUNNING while it runs. `input` goes in on stdin instead. What the command leaves behind ends with it (settle), unless `keep`
+    RUNNING while it runs. `input` goes in on stdin instead, or `stdin` is the open file it reads. What the command leaves behind ends with it (settle), unless `keep`
     (a `keep()` context) is given: then it lives until that context ends. Returns a subprocess.CompletedProcess; raises Stopped after the stop, Paused when the calling thread's task (TASK.id) is paused, TimeoutExpired past `timeout`."""
     tid = getattr(TASK, "id", None)
     if STOP.is_set():
         raise Stopped
     if tid is not None and tid in PAUSED:
         raise Paused
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=stdin if stdin is not None else subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, start_new_session=True)
     RUNNING.add(p.pid)
     watch(p.pid)

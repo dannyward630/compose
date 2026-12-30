@@ -127,8 +127,9 @@ def check_effort(where, model, effort):
         sys.exit(f"{CONFIG_PATH}: {where} effort must be " + (", ".join(levels) if levels else "a non-empty string") + f" for {model}, not {effort!r}")
 
 
+PICKED = {}  # {"workspace": name}: the one this process works under, whichever is active (fc_hostrun)
 def read_config():
-    return fc_auth.read_config(CONFIG_PATH)
+    return {**fc_auth.read_config(CONFIG_PATH), **PICKED}
 
 BROWSER_HOST_NAME = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.@:%+-]*")  # what ssh takes as a host: never a leading "-", which it reads as an option
 
