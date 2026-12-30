@@ -72,25 +72,29 @@ REMARK = 40  # characters of a remark at most
 
 def _whole(part, text):
     """Whether the window of the lines of `text` from its last one on, asked for as `part`, proves that Linear showed that text to its end. It is a plain
-    string: that line, then on a line of its own a remark with three numbers, the line it begins with (counted from 1, or from 0 as it was asked for) and
-    twice the number of lines there are, as in "[Lines 7-7 of 7]". Only the numbers are looked at: the words are not proven. A thing without a text
-    has a window without one."""
+    string: that line, and on a line of its own after or before it, with a blank line between at most, a remark with three numbers: the line it begins with
+    (counted from 1, or from 0 as it was asked for) and twice the number of lines there are, as in "[Lines 7-7 of 7]". Only the numbers are looked at:
+    its words and its place are not proven. A thing without a text has a window without one."""
     if not text and part == text:
         return True
-    lines = (text or "").split("\n")
-    if text is None or not isinstance(part, str) or not part.startswith(lines[-1] + "\n"):
+    if text is None or not isinstance(part, str):
         return False
-    remark, count = part[len(lines[-1]) + 1:], len(lines)
-    return len(remark) <= REMARK and not re.search(r"[\r\n]", remark) and [int(n) for n in re.findall(r"[0-9]+", remark)] in ([count] * 3, [count - 1, count, count])
+    lines = text.split("\n")
+    last, remark, count = re.escape(lines[-1]), r"([^\r\n]{1,%d})" % REMARK, len(lines)
+    found = re.fullmatch(rf"{last}\n\n?{remark}|{remark}\n\n?{last}", part)
+    return bool(found) and [int(n) for n in re.findall(r"[0-9]+", found[1] or found[2])] in ([count] * 3, [count - 1, count, count])
 
 def _form(part, text):
-    """For the sentence that refuses an edit: what Linear put beside the last line of `text`, its letters as x and its digits as 9, never a word of a text."""
+    """For the sentence that refuses an edit: what Linear put after or before the last line of `text`, its letters as x and its digits as 9, never a word of a text."""
     last = (text or "").split("\n")[-1]
-    if not isinstance(part, str) or text is None or not last.strip() and not part.startswith(last + "\n"):  # beside a blank line anything may be a person's
+    if text is None or not isinstance(part, str):
         return ""
-    beside = part[len(last):] if part.startswith(last) else part[:-len(last)] if part.endswith(last) else ""
-    form = "".join("\\n" if c == "\n" else "9" if c.isdigit() else "x" if c.isalpha() else c if " " <= c <= "~" else "?" for c in beside[:REMARK + 20])
-    return f" Beside its last line Linear wrote, with x for each letter and 9 for each digit: {form}" if form else ""
+    line = "" if last.strip() else "\n"  # beside a blank line anything may be a person's, so only what is on a line of its own is told
+    mask = lambda beside: "".join("\\n" if c == "\n" else "9" if c.isdigit() else "x" if c.isalpha() else c if " " <= c <= "~" else "?" for c in beside)
+    if part == last:
+        return ""
+    form = f"<the last line>{mask(part[len(last):][:REMARK + 20])}" if part.startswith(last + line) else f"{mask(part[:len(part) - len(last)][-REMARK - 20:])}<the last line>" if part.endswith(line + last) else ""
+    return f" Linear wrote, with x for each letter and 9 for each digit: {form}" if form else ""
 
 def _holds(new, old, now):
     """Whether `new` keeps what is different between the readings `old` and `now`, line by line: then it loses nothing, whichever it was made from."""

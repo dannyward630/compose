@@ -389,10 +389,13 @@ class Doors(unittest.TestCase):
                 ("a\nb", "b\n[Lines 2-2 of 2]", True), ("a\nb", "b\n(from 1: 2 of 2 lines)", True), ("a", "a\n[Lines 1-1 of 1]", True), ("a\r\nb", "b\n[Lines 2-2 of 2]", True),
                 ("a\n\n", "\n[Lines 3-3 of 3]", True), ("a\r\n", "\n[Lines 2-2 of 2]", True), (look_alike, "[Lines 2-2 of 2]\n[Lines 2-2 of 2]", True),
                 ("", "", True), ("", "\n[Lines 1-1 of 1]", True), (None, None, True),
+                ("a\nb", "[Lines 2-2 of 2]\nb", True), ("a\nb", "[Lines 1-2 of 2]\n\nb", True), ("a\nb", "b\n\n[Lines 2-2 of 2]", True), ("a\n", "[Lines 2-2 of 2]\n", True), (look_alike, "[Lines 2-2 of 2]\n\n[Lines 2-2 of 2]", True),
+                ("a\nb", "A person's\nb", False), ("a\nb", "b\nA person's", False), ("a\nb", "[Lines 2-3 of 3]\nb", False), ("a\nb", "[Lines 2-2 of 2]\nb\nc", False), ("a\nb", "c\n[Lines 2-2 of 2]\nb", False),
+                ("a\nb", "[Lines 2-2 of 2]\n\n\nb", False), ("a\nb", "b\n\n\n[Lines 2-2 of 2]", False), ("a\nb", "[Lines 2-2 of 2] b", False), ("a\nb", "[Lines 2-2 of 2]\nab", False), ("a\nb", "[Lines 2-2 of 2]\nb\n[Lines 2-2 of 2]", False),
                 ("a\nb", "b", False), ("a\nb", "b\n", False), (look_alike, "[Lines 2-2 of 2]", False), ("a\n", "", False), ("a", "A\n[Lines 1-1 of 1]", False),  # no remark, or another line
                 ("a\nb", "b\n[Lines 2-3 of 3]", False), ("a\nb", "b\n[Lines 2-2 of 3]", False), ("a\nb", "b\n[Lines 3-2 of 2]", False), ("a\nb", "b\n[Lines 2 of 2]", False), ("a\nb", "b\n[Lines 2-2 of 2, 1 page]", False),
                 ("a\nb", "b\n[Lines 2-2 of 2]\n[Lines 2-3 of 3]", False),  # the first of them is a person's, in a text that was cut
-                ("a\nb", "b\nc\n[Lines 2-2 of 2]", False), ("a\nb", "b\n\n[Lines 2-2 of 2]", False), ("a\nb", "b [Lines 2-2 of 2]", False), ("a\nb", "b\r\n[Lines 2-2 of 2]", False),
+                ("a\nb", "b\nc\n[Lines 2-2 of 2]", False), ("a\nb", "b [Lines 2-2 of 2]", False), ("a\nb", "b\r\n[Lines 2-2 of 2]", False),
                 ("a\nb", "b\n[Lines 2-2 of 2]" + " " * 25, False), ("a\n", "c\n[Lines 2-2 of 2]", False),
                 ("", "a", False), ("", None, False), (None, "", False), (None, "\n[Lines 1-1 of 1]", False), ("a", None, False), ("a", {"text": "a\n[Lines 1-1 of 1]"}, False)):
             with self.subTest(text=text, window=window):
@@ -401,7 +404,7 @@ class Doors(unittest.TestCase):
     def test_a_remark_in_another_form_is_told_by_its_form_alone(self):
         whole = linear_world.TOOLS["RetrieveEntities"]
         linear_world.ISSUES[1]["description"] = "One\nA secret"
-        for window, form in (("A secret\n<!-- Rows 2 to 2, \u00e9nd -->", "\\n<!-- xxxx 9 xx 9, xxx -->"), ("[Lines 2-2 of 2]\nA secret", "[xxxxx 9-9 xx 9]\\n"), ("A secret", None), ("Their secret", None)):
+        for window, form in (("A secret\n<!-- Rows 2 to 2, \u00e9nd -->", "<the last line>\\n<!-- xxxx 9 xx 9, xxx -->"), ("Rows 2 to 2\nA secret", "xxxx 9 xx 9\\n<the last line>"), ("A secret", None), ("Their secret", None)):
             def answer(a):
                 out = whole(a)
                 if a["selectByType"]["Issue"].get("description") is not True:
@@ -411,7 +414,7 @@ class Doors(unittest.TestCase):
             self.gave(2)
             with self.subTest(window):
                 self.refused("^Compose cannot tell whether Linear showed it the whole text of ENG-2, so nothing was written. Change it in Linear."
-                             + (re.escape(f" Beside its last line Linear wrote, with x for each letter and 9 for each digit: {form}") if form else "") + "$")
+                             + (re.escape(f" Linear wrote, with x for each letter and 9 for each digit: {form}") if form else "") + "$")
 
     def test_a_persons_edit_while_the_end_of_the_text_is_looked_at_is_kept(self):
         real = self.ask.kit.mcp
