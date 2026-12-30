@@ -3,7 +3,7 @@ makes no paid call. It names the person and the Linear workspace of the Linear c
 file but one: checking a Linear sign-in may renew it, or find it ended, which writes auth.json."""
 import json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
-import fc_access, fc_auth, fc_browser, fc_config, fc_core, fc_figmaauth, fc_harness, fc_init, fc_mcp, fc_pi, fc_signin, fc_steps
+import fc_access, fc_accounts, fc_auth, fc_browser, fc_config, fc_core, fc_figmaauth, fc_harness, fc_init, fc_mcp, fc_pi, fc_signin, fc_steps
 
 SIGN_IN_LIMIT = 10  # seconds a program gets to say whether it is signed in
 LIMIT = 30  # seconds for the whole report: the app gives up at 45
@@ -65,7 +65,7 @@ def codex_signed_in():
     return False if "not logged in" in (p.stdout + p.stderr).lower() else None  # any other failure says nothing about the sign-in
 
 def grok_signed_in():
-    env = {**os.environ, **fc_harness.env("grok"), "GROK_HOME": str(fc_harness.home_dir("grok"))}
+    env = {**os.environ, **fc_harness.env("grok"), **fc_accounts.blanks("grok"), "GROK_HOME": str(fc_harness.home_dir("grok"))}
     for _ in range(2):  # it exits 0 either way, and an expired token says signed out once while it is refreshed
         p = ask(["grok", "models"], env)
         if p is None:

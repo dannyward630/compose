@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 import fc_accounts
 import fc_checks
+import fc_choice
 import fc_core
 import fc_harness
 
@@ -45,10 +46,7 @@ def write_commands(key, checkout):
 def _write(path, text):
     """Write a file of the person's own as it is, through a link to it: an added account's leads to theirs, and replacing the link would cut the two apart."""
     path = path.resolve()
-    mode = path.stat().st_mode & 0o777 if path.exists() else None
-    fc_core.atomic_write(path, text, keep_secrets=True)
-    if mode is not None:
-        path.chmod(mode)
+    fc_core.atomic_write(path, text, keep_secrets=True, mode=path.stat().st_mode & 0o777 if path.exists() else None)
 
 def write_hooks(key, checkout):
     """Write compose's hook groups (fc_harness.hook_groups) into the row's hooks file, merged into what is there, never replaced:
@@ -131,6 +129,15 @@ def trust_account(key, home=None):
         trust_hooks(key, fc_core.CLI_CHECKOUT, home)
     except (ValueError, OSError) as e:
         raise SystemExit(f"compose could not have its hooks trusted in {home} ({row['hooks_file']}, {row['trust_file']}): {e}")
+
+def ready_account(program):
+    """Before a teammate starts in `program` on an added account: its terminal keeps the account (fc_choice.check_shell) and compose's hooks run there. Exits saying why not."""
+    if fc_accounts.in_use(program):
+        try:
+            fc_choice.check_shell({program: os.environ[fc_accounts.PROGRAMS[program]]})
+        except ValueError as e:
+            raise SystemExit(str(e))
+        trust_account(program)
 
 def trust_signed_in(account):
     """trust_account after a sign-in, which stands whatever happens here: the start of a teammate tries again."""

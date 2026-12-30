@@ -147,6 +147,9 @@ class Accounts(unittest.TestCase):
         self.assertEqual((trusted(), (home / "config.toml").is_symlink(), (own / "config.toml").stat().st_mode & 0o777), ((True, ""), True, 0o600))
         self.assertTrue(config.startswith('experimental_bearer_token = "sk-or-v1-0123456789abcdef0123456789abcdef"\n'))
         self.assertIn(f"{home.resolve()}/hooks.json:pre_tool_use:0:0", config)
+        seen, replace = [], os.replace
+        with mock.patch.object(os, "replace", lambda a, b: (seen.append(os.stat(a).st_mode & 0o777), replace(a, b))): fc_links._write(home / "config.toml", config + "\n")
+        self.assertEqual(seen, [0o600])  # never open to others, not even for a moment
         (own / "config.toml").write_text(""); (home / "hooks.json").unlink()  # before a teammate starts: links and trust are put back
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}): fc_links.trust_account("codex")
         self.assertEqual((trusted(), (home / "hooks.json").is_symlink()), ((True, ""), True))

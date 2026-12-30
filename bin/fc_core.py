@@ -285,12 +285,16 @@ def project_dir(a):
     return proj
 
 
-def atomic_write(path, text, keep_secrets=False):
+def atomic_write(path, text, keep_secrets=False, mode=None):
     """Write a state file so a reader sees the old file or the new one, never a half-written or empty one. Secrets are
-    scrubbed unless the file is the one that holds them (keep_secrets)."""
+    scrubbed unless the file is the one that holds them (keep_secrets). With `mode` the file has it before it takes the old one's place, and nobody else reads it meanwhile."""
     path = Path(path)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    if mode is not None:
+        tmp.touch(mode=0o600)
     tmp.write_text(text if keep_secrets else scrub(text))
+    if mode is not None:
+        tmp.chmod(mode)
     note_home_write(path, tmp)
     os.replace(tmp, path)
 
@@ -302,10 +306,14 @@ SECRET_VARS = {"OPENROUTER_API_KEY", "TEXT_MODEL_API_KEY", "OPENCODE_CONFIG_CONT
 SECRET_VALUES = set()  # apply_config adds the workspace's keys and those in ~/.compose/.env
 REDACTED = "<redacted>"
 
+# Claude Code, Codex and Grok read these in place of a sign-in, and pi, OpenCode and a project's own tests read them too: a teammate on an added account has them empty (fc_accounts.blanks).
+READ_BY_OTHERS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "XAI_API_KEY")
+
 def clean_env(env=None):
     """`env` (the process env by default) without the secret vars, and with a scratch COMPOSE_CONFIG: for every process that
-    runs project code, a model's tools included."""
-    return {**{k: v for k, v in (os.environ if env is None else env).items() if k not in SECRET_VARS}, "COMPOSE_CONFIG": scratch_config()}
+    runs project code, a model's tools included. Under a manager a key compose emptied is left out: empty, it would count as set."""
+    env = os.environ if env is None else env
+    return {**{k: v for k, v in env.items() if k not in SECRET_VARS and (v or k not in READ_BY_OTHERS or "COMPOSE_MANAGER_ID" not in env)}, "COMPOSE_CONFIG": scratch_config()}
 
 # ---------- the user's ~/.compose: project code gets its own, and a write to the user's is flagged ----------
 # When the project is compose itself, the code under test is a compose that reads and writes its config, keys, and caches.

@@ -334,14 +334,14 @@ def model_available(model):
         ok, why = fc_providers.reach(local[0])
         if not ok:
             return False, why
+    mid += f"@{account}" if (account := fc_accounts.in_use(fc_accounts.program_of(model))) else ""  # a pass on one account says nothing of another
     if mid in _PROBED:
         return _PROBED[mid]
     try:
         cache = json.loads(fc_config.PROBE_CACHE.read_text()) if fc_config.PROBE_CACHE.exists() else {}
     except (OSError, json.JSONDecodeError):
         cache = {}
-    hit = cache.get(mid)
-    if hit and hit.get("date") == today and hit.get("ok"):  # only a pass is trusted: an old failing entry is probed again
+    if (hit := cache.get(mid)) and hit.get("date") == today and hit.get("ok"):  # only a pass is trusted: an old failing entry is probed again
         _PROBED[mid] = (hit["ok"], hit["why"])
         return _PROBED[mid]
     ok, why, transient = probe_once(model, 60)

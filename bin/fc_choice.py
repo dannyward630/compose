@@ -3,7 +3,7 @@ the id in its environment (VAR) and applied to the environment of every compose 
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import contextlib, fcntl, json, os, re, secrets, sys
 from pathlib import Path
-import fc_accounts, fc_config, fc_core, fc_herdr, fc_host
+import fc_accounts, fc_config, fc_core, fc_herdr, fc_host, fc_limits
 
 VAR = fc_host.MANAGER_VAR
 ID = re.compile(r"m[0-9a-f]{16}")
@@ -65,23 +65,42 @@ def claimed() -> dict:
 
 def _restored(proj):
     """The manager id in the project's record, for a terminal that record or a teammate's record of the project names; else None."""
-    pane = fc_core.session_id()
-    if not pane or not file().exists():  # no manager on this Mac has a record: hooks ask this in every session
+    pane = fc_core.session_id()  # each herdr session numbers its panes from w1:p1, and a closed teammate's number is given out again
+    if not pane:
         return None
     record = fc_herdr.herdr_manager_record(proj)
-    if not _is_id(record.get("id")):
+    if not _is_id(record.get("id")) or fc_herdr.herdr_elsewhere(record):
         return None
-    if record.get("session") == pane and not fc_herdr.herdr_elsewhere(record):
+    if record.get("session") == pane:
         return record["id"]
     for f in (Path(proj) / "results" / "crew").glob("*.json"):
         with contextlib.suppress(OSError, ValueError):
-            if isinstance(mate := json.loads(f.read_text()), dict) and mate.get("pane") == pane:
+            if isinstance(mate := json.loads(f.read_text()), dict) and mate.get("pane") == pane and not mate.get("closed"):
                 return record["id"]
     return None
 
+def hand_over(manager_id, env):
+    """Put the environment `env` under another manager, None for one without an id: its id alone, which the next compose command or apply() turns into its accounts."""
+    held = [v for v in fc_accounts.PROGRAMS.values() if fc_accounts.holds(env.get(v))]
+    for name in (*held, *((v for v in fc_accounts.READ_BY_OTHERS if env.get(v) == "") if held and not manager_id else ())):  # the emptied keys were the account's
+        del env[name]
+    env.pop(VAR, None)
+    if _is_id(manager_id):
+        env[VAR] = manager_id
+
+def _teammates_project():
+    """The manager record of the project a session with a role works for, by the variables its terminal was given; {} for any other session."""
+    role, repo, project = (os.environ.get(k) for k in ("COMPOSE_ROLE", "COMPOSE_REPO", "COMPOSE_PROJECT"))
+    return fc_herdr.herdr_manager_record(Path(repo) / ".compose" / project) if role and repo and project else {}
+
 def apply(proj=None) -> None:
     """Put the choice of this session's manager into the environment. An account's folder left there by an earlier choice goes when its program is back on `default`.
-    A terminal that lost its environment, as after a restart of the Mac, finds its manager in the project `proj`. Without a manager nothing changes."""
+    A terminal that lost its environment, as after a restart of the Mac, finds its manager in the project `proj`. Without a manager nothing changes.
+    A teammate goes by the manager that holds its project now, whichever one it was started under: that one pays."""
+    if VAR not in os.environ and not file().exists():  # hooks ask this in every session
+        return
+    if not proj and (record := _teammates_project()) and record.get("id") != os.environ.get(VAR):
+        hand_over(record.get("id"), os.environ)
     manager = os.environ.get(VAR) or (_restored(proj) if proj else None)
     if not manager:
         return
@@ -108,7 +127,31 @@ def for_command(a, hook):
     if a.cmd not in ("access", "account", "manager") and not (a.cmd == "doctor" and a.json):
         inherit(quiet=hook)
 
-def _change(record, accounts, machines, any_machine=False):
+MARK = "compose-kept:"  # before the shell's answer, as startup files print text of their own
+
+def check_shell(homes):
+    """Raise ValueError when a new terminal would not keep the accounts in `homes` ({program: folder}): the shell reads its startup files after compose set
+    the variables, and one they export wins. The shell is started as a terminal starts it and answers with the NAMES of the variables that changed, never a
+    value. One that does not answer in time is said, and holds nothing up."""
+    want = {}
+    for program, folder in homes.items():
+        want.update({fc_accounts.PROGRAMS[program]: str(folder), **dict.fromkeys(fc_accounts.SIGN_IN_VARS[program], "")})
+    if not want:
+        return
+    given = {k: os.environ[k] for k in ("USER", "LOGNAME", "SHELL", "TERM", "LANG", "TMPDIR", "ZDOTDIR", "XDG_CONFIG_HOME") if k in os.environ}
+    asks = "; ".join(f'[ "${v}" = "$COMPOSE_WANT_{v}" ] || printf " %s" {v}' for v in want)
+    def found(line):
+        said = line.decode(errors="replace").partition(MARK)[2].split()
+        return [v for v in want if v in said] if said[-1:] == ["end"] else None
+    changed = fc_limits.talk([os.environ.get("SHELL") or "/bin/zsh", "-l", "-i", "-c", f"printf '\\n{MARK}'; {asks}; printf ' end\\n'"], b"", found,
+                             {**given, **fc_host.pane_env(), **want, **{f"COMPOSE_WANT_{v}": to for v, to in want.items()}}, fc_limits.SHELL + fc_limits.GRACE, watched=False)
+    names = " and ".join(fc_accounts.ROWS[p]["name"] for p in homes)
+    if changed is None:
+        print(f"Your shell did not answer in {fc_limits.SHELL} seconds, so compose could not check that its startup files leave the account of {names} as chosen.", file=sys.stderr)
+    elif changed:
+        raise ValueError(f"Your shell's startup files set {', '.join(changed)}, so {names} would not run on the chosen account in a new terminal. Take that out of them, such as ~/.zshrc, then try again.")
+
+def _change(record, accounts, machines):
     """Change `record` by the `<program>=<id>` words and the machine names given."""
     held = {r["id"]: r["program"] for r in fc_accounts.accounts()} if accounts else {}
     for word in accounts:
@@ -125,8 +168,9 @@ def _change(record, accounts, machines, any_machine=False):
         raise ValueError(f"{bad[0]!r} is not a machine: use `here` for this Mac, or a name ssh takes as a host.")
     if machines:
         record["machines"] = list(dict.fromkeys(machines))
-    elif any_machine:
-        record.pop("machines", None)
+        if record["machines"] == ["here"]:  # this Mac alone is what no list means
+            del record["machines"]
+    check_shell({p: fc_accounts.home(i) for p, i in record["accounts"].items() if f"{p}={i}" in accounts})
 
 def new(accounts=(), machines=()):
     with _locked():
@@ -135,10 +179,10 @@ def new(accounts=(), machines=()):
         _save({**records, manager_id: record})
     return manager_id
 
-def change(manager_id, accounts=(), machines=(), any_machine=False):
+def change(manager_id, accounts=(), machines=()):
     with _locked():
         records = managers()
-        _change(_find(records, manager_id), accounts, machines, any_machine)
+        _change(_find(records, manager_id), accounts, machines)
         _save(records)
 
 def _find(records, manager_id):
@@ -163,21 +207,20 @@ def remove_account(account_id):
             raise
     return moved
 
-USAGE = "new [--account <program>=<id>]... [--machine <name>]... | set <id> [--account <program>=<id>|<program>=default]... [--machine <name>]... [--any-machine] | show <id> [--json]"
+USAGE = "new [--account <program>=<id>]... [--machine <name>]... | set <id> [--account <program>=<id>|<program>=default]... [--machine <name>]... | show <id> [--json]"
 
 def add_command(sub):
     s = sub.add_parser("manager", help="the accounts and machines one manager and its team use: " + USAGE)
     s.add_argument("action", choices=("new", "set", "show"))
     s.add_argument("id", nargs="?", help="set, show: the manager's id")
     s.add_argument("--account", action="append", default=[], metavar="PROGRAM=ID", help="new, set: the account a program runs on, by its id in `compose account list`, or `default` for the program's own sign-in (repeatable)")
-    s.add_argument("--machine", action="append", default=[], metavar="NAME", help="new, set: a machine implementers may run on, `here` for this Mac; the ones named replace the list (repeatable)")
-    s.add_argument("--any-machine", action="store_true", help="set: clear the list of machines")
+    s.add_argument("--machine", action="append", default=[], metavar="NAME", help="new, set: a machine implementers may run on, `here` for this Mac; the ones named replace the list, and `here` alone clears it (repeatable)")
     s.add_argument("--json", action="store_true", help="show: one JSON object (new prints one always)")
     s.set_defaults(fn=cmd_manager)
 
 def cmd_manager(a):
-    changes = bool(a.account or a.machine or a.any_machine)
-    if (a.action == "new") != (a.id is None) or (a.action == "set") > changes or (a.action == "show" and changes) or (a.any_machine and (a.machine or a.action == "new")):
+    changes = bool(a.account or a.machine)
+    if (a.action == "new") != (a.id is None) or (a.action == "set") > changes or (a.action == "show" and changes):
         sys.exit("usage: compose manager " + USAGE)
     try:
         if a.action != "show":
@@ -186,7 +229,7 @@ def cmd_manager(a):
             made = new(a.account, a.machine)
             print(json.dumps({"id": made, "env": env(made)}))
         elif a.action == "set":
-            change(a.id, a.account, a.machine, a.any_machine)
+            change(a.id, a.account, a.machine)
             print(f"changed: {a.id}. It counts from the next command; the manager itself changes account when it is started again.")
         else:
             _find(managers(), a.id)

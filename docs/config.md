@@ -509,7 +509,12 @@ The program's own variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME`) le
 What you set up for the program, and its conversations, are links from there to `~/.claude`, `~/.codex` or `~/.grok`; the sign-in and the program's own state stay in the folder.
 Change them through `compose account`, never by hand.
 A key or token in your own shared settings, such as the `env` of `~/.claude/settings.json`, reaches every account and takes the place of its sign-in.
-So does one your shell profile exports, in each terminal compose opens: compose empties the variable for a teammate on an added account, but the profile runs after that and sets it again.
+What your shell's startup files export wins over what compose sets in a terminal it opens: a key or token there takes the place of the account's sign-in, and a `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME` there leads the program to another folder.
+So `compose manager new` and `set`, and the start of a teammate on an added account, start your shell as a new terminal does and refuse when it changes one of these variables.
+The refusal names the variable, never its value; take it out of the startup file, such as `~/.zshrc`, and try again.
+A shell that does not answer in 5 seconds is said on stderr and holds nothing up.
+Codex records the trust of a hook by the folder `hooks.json` is in, with links in the folder's path followed but not one at `hooks.json` itself.
+If your own `~/.codex/hooks.json` is a link, run `compose setup` once more after this update: an older compose recorded the trust under the file it leads to, which Codex does not read.
 
 ## The managers
 
@@ -517,9 +522,12 @@ The choice of each manager made with `compose manager new` is in `managers.json`
 It holds `{"managers": {"m<16 hex>": {"accounts": {"claude": "a<16 hex>"}, "machines": ["here", "<name>"]}}}`: a program that is not named uses its own sign-in, and no `machines` means this Mac.
 A manager's terminal carries its id in `COMPOSE_MANAGER_ID`, and each terminal compose opens for its team gets it too.
 Every compose command and hook that finds the id points each program with a chosen account at that account's folder, and takes out the variables that only that program reads for a sign-in: `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` for Claude Code, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for Codex.
-`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and `XAI_API_KEY` stay for pi, OpenCode and your project's own tests, and are emptied only for the program itself when it starts on an added account.
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and `XAI_API_KEY` stay for pi, OpenCode and your project's own tests, and are emptied only for the program itself when it starts on an added account; compose leaves the emptied ones out again when it starts pi, OpenCode or a project's tests from there.
 A folder an earlier choice left in the environment is taken out again.
 The id is also written to a project's `results/manager.json` when the manager claims the project, so a terminal that lost its environment finds it there.
+A teammate goes by the manager that holds its project now: after a takeover its next commands use the new manager's accounts, or none when that one has no id.
+The factory does the same with the manager that holds its seat.
+A restored terminal is matched by its pane only in the terminal session the project was claimed from, and never by a teammate that was closed.
 A manager with no id, and an id that is in no record, works as if nothing was chosen.
 Change the choice through `compose manager`, never by hand.
 

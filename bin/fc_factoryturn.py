@@ -1,7 +1,7 @@
 """The build loop's decision step: what is in flight, and which ready stories to start next."""
 import copy, hashlib, json, os, re, subprocess, sys, time, traceback
 from pathlib import Path
-import fc_change, fc_config, fc_core, fc_crew, fc_delivery, fc_harness, fc_linearapi, fc_herdr, fc_fleet, fc_linear, fc_load, fc_plan, fc_prd, fc_readiness, fc_reconcile, fc_repos, fc_tasks
+import fc_change, fc_choice, fc_config, fc_core, fc_crew, fc_delivery, fc_harness, fc_linearapi, fc_herdr, fc_fleet, fc_linear, fc_load, fc_plan, fc_prd, fc_readiness, fc_reconcile, fc_repos, fc_tasks
 import fc_factorystate, fc_lead, fc_openstacks
 
 JUDGE_LIMIT = 6
@@ -170,13 +170,14 @@ def after_project(repo, plan, feature):
                 return got[0]
     return None
 
-def compose_cli(args, stdin=None, pane=None, herdr=None):
+def compose_cli(args, stdin=None, pane=None, herdr=None, manager=None):
     """Run one compose command as the engineering manager, from its pane when given (the loop's own may be stale) and
-    named by the herdr session `herdr` that pane is in, which its claim is judged by; herdr itself is still reached at the loop's HERDR_SOCKET_PATH, which outranks
+    under the manager id `manager` (None: that one has no accounts of its own), named by the herdr session `herdr` that pane is in, which its claim is judged by; herdr itself is still reached at the loop's HERDR_SOCKET_PATH, which outranks
     that name. Its stdout, or RuntimeError with its stderr."""
     env = {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}
     if pane:
         env[fc_fleet.session_var()] = pane
+        fc_choice.hand_over(manager, env)
         if herdr:
             env["HERDR_SESSION"] = herdr
             if herdr != fc_herdr.herdr_name():  # the loop's own conversation is not that manager's
@@ -210,7 +211,7 @@ def _add_story(proj, story):
         meta["stories"].append(story)
         fc_core.atomic_write(proj / "linear.json", json.dumps(meta, indent=2) + "\n")
 
-def _new_project(repo, plan, feature, title, story, pane=None, herdr=None):
+def _new_project(repo, plan, feature, title, story, **seat):
     """The feature's project as (slug, worktree, project dir): an `init` that died before linking is taken up, else a new one is made.
     With no story the project is not scoped to stories: a labeled ticket is its own feature, and its tasks sit directly under it."""
     projects = fc_core.all_projects(Path(repo))
@@ -220,7 +221,7 @@ def _new_project(repo, plan, feature, title, story, pane=None, herdr=None):
     else:
         slug = slug_for(title, _Taken(repo, projects))
         after = after_project(repo, plan, feature)
-        compose_cli(["init", "--repo", str(repo), "--project", slug] + (["--after", after] if after else []), pane=pane, herdr=herdr)
+        compose_cli(["init", "--repo", str(repo), "--project", slug] + (["--after", after] if after else []), **seat)
         got = fc_core.all_projects(Path(repo)).get(slug)
         if not got:
             raise RuntimeError(f"compose init made no project {slug}")
@@ -253,7 +254,7 @@ def dispatch(repo, plan, entry, kind, state, now):
     leads = leads_or_none(repo)
     if leads is None:
         raise HerdrDown(f"{HERDR_DOWN}; the next turn tries again")
-    seat = {"pane": state.get("manager_pane"), "herdr": state.get("manager_herdr")}
+    seat = {"pane": state.get("manager_pane"), "herdr": state.get("manager_herdr"), "manager": state.get("manager_id")}
     slug, wt, proj = project_for(repo, feature) or _new_project(repo, plan, feature, title, None if kind == TICKET else story, **seat)
     prompt = lead_prompt(story, feature, title, kind)
     lead, how, why = leads.get(slug), "", ""

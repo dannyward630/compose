@@ -5,7 +5,7 @@ fc_crew.handoff_path), so at a story boundary compose closes it and starts a new
 with work in flight."""
 import argparse, json, shutil, sys, time
 from pathlib import Path
-import fc_core, fc_herdr, fc_fleet, fc_tasks, fc_screens, fc_crew, fc_update
+import fc_accounts, fc_links, fc_core, fc_herdr, fc_fleet, fc_tasks, fc_screens, fc_crew, fc_update
 
 # Only the core up front: every section read stays in the lead's context and is paid again on each later turn (#634).
 LEAD_READS = ("SKILL.md, sections/0h.md and sections/0f.md (the factory), then each other section only when you reach its step (SKILL.md names the file at each step's heading), "
@@ -138,6 +138,7 @@ def restart(a):
     if not first.exists() and brief_file.exists():
         first.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(brief_file, first)
+    fc_links.ready_account(fc_accounts.program_of(c.get("model")))  # what would stop the fresh one stops here, while there still is a lead
     if not gone:
         fc_fleet.close_teammate(c)
     fc_crew.crew_closed(proj, name, "crew restart" + (" --force" if why else ""))

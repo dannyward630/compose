@@ -46,6 +46,7 @@ class State(unittest.TestCase):
 
 
 import fc_factoryturn as ft
+import fc_accounts
 
 
 def story(id, state="Todo", *labels):
@@ -160,7 +161,7 @@ class Dispatch(unittest.TestCase):
         self.proj = self.wt / ".compose" / slug; self.proj.mkdir(parents=True, exist_ok=True)
         (self.proj / "linear.json").write_text(json.dumps(linear)); self.projects[slug] = (self.wt, self.proj)
 
-    def fake_cli(self, args, stdin=None, pane=None, herdr=None):
+    def fake_cli(self, args, stdin=None, pane=None, herdr=None, manager=None):
         if args[0] == "init":
             self.make_project(args[args.index("--project") + 1], {})
             (self.proj / "linear.json").unlink()
@@ -259,7 +260,7 @@ class Dispatch(unittest.TestCase):
 
     def test_the_turn_after_a_failed_start_retries_with_only_crew_start(self):
         real = self.cli.side_effect
-        def boom(args, stdin=None, pane=None, herdr=None):
+        def boom(args, stdin=None, pane=None, herdr=None, manager=None):
             if args[0] == "crew":
                 raise RuntimeError("herdr is not running")
             return real(args, stdin, pane)
@@ -310,6 +311,15 @@ class ComposeCli(unittest.TestCase):
                          [("p9", "personal", "/s/work.sock"), ("p9", "work", "/s/work.sock"), ("old", "work", "/s/work.sock")])
         self.assertFalse(any("COMPOSE_ROLE" in e for e in envs))
         self.assertEqual([[k in e for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")] for e in envs], [[False] * 2, [True] * 2, [True] * 2])  # the loop's own is not another session's manager's
+
+    def test_a_command_runs_under_the_manager_that_holds_the_seat_and_not_the_one_that_started_the_loop(self):
+        first, second = "m" + "1" * 16, "m" + "2" * 16
+        folder = str(fc_accounts.home("a" + "1" * 16))
+        with unittest.mock.patch.dict(os.environ, {"COMPOSE_MANAGER_ID": first, "CLAUDE_CONFIG_DIR": folder, "CODEX_HOME": "/me/codex"}), \
+             unittest.mock.patch.object(ft.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "ok", "")) as run:
+            ft.compose_cli(["status"], pane="p9", manager=second)
+            ft.compose_cli(["status"], pane="p9")
+        self.assertEqual([[c.kwargs["env"].get(k) for k in ("COMPOSE_MANAGER_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME")] for c in run.call_args_list], [[second, None, "/me/codex"], [None, None, "/me/codex"]])
 
 
 FEATURE = "## Decisions so far\n\n- D1: Google only (product owner)\n- D2: 30 day sessions\n"
@@ -883,6 +893,17 @@ class Verbs(unittest.TestCase):
         self.assertEqual(out, "factory: started (pid 4242), day pace 2 tickets at once; compose factory watch wakes you on its events\n")
         s = st.load_state(self.repo)
         self.assertEqual((s["pid"], s["stopped"], s["manager_pane"]), (None, None, "p9"))
+
+    def test_each_turn_runs_under_the_manager_that_holds_the_seat(self):
+        ids, seen = ["m" + "1" * 16, "m" + "2" * 16, None], []
+        def tick(repo, state, now, **kw):
+            seen.append(os.environ.get("COMPOSE_MANAGER_ID"))
+            with st.edit(repo) as s: s["manager_id"] = ids[len(seen)] if len(seen) < 3 else None  # a takeover while the turn runs
+            return []
+        self.save(manager_pane="p9", manager_id=ids[0])
+        with self.mock.patch.object(fc.fc_factory.fc_night, "tick", tick), self.mock.patch.object(fc.fc_factory, "_sleep"), self.mock.patch.dict(os.environ, {"COMPOSE_MANAGER_ID": ids[0]}):
+            fc.fc_factory.run_loop(self.repo, turns=3)
+        self.assertEqual(seen, ids)
 
     def test_start_says_so_when_the_loop_dies_at_once(self):
         mock = self.mock

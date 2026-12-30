@@ -4,7 +4,7 @@ fc_herdr keeps the record of one project (results/manager.json); a session is on
 old session held in the repo, and tells it, instead of leaving two half managers."""
 import contextlib, json, os, sys, time
 from pathlib import Path
-import fc_core, fc_harness, fc_herdr, fc_fleet, fc_factorystate, fc_compactlog, fc_hooks
+import fc_choice, fc_core, fc_harness, fc_herdr, fc_fleet, fc_factorystate, fc_compactlog, fc_hooks
 
 TOLD = ("compose: the engineering manager session in {where} {new} took over {what} at {at}. You no longer manage {them}: the hook "
         "parks no watch for {them} any more. Start no teammate there again, and drop any question you "
@@ -76,7 +76,7 @@ def factory_seat(state):
 
 def sit(state):
     """Give the factory's seat in `state` to this session."""
-    state.update(manager_pane=fc_core.session_id(), manager_herdr=fc_herdr.herdr_name() if fc_herdr.herdr_env() else None)
+    state.update(manager_pane=fc_core.session_id(), manager_herdr=fc_herdr.herdr_name() if fc_herdr.herdr_env() else None, manager_id=fc_choice.claimed().get("id"))
 
 def holds_factory(repo, pane):
     """Whether pane `pane` holds the factory's manager seat."""
@@ -174,7 +174,8 @@ def factory_claim(repo, takeover=False):
     if not mine:
         return
     if names(seat, mine):
-        if fc_herdr.herdr_env() and not other and not seat["herdr"]:  # a seat taken before it named the herdr session gets the name
+        named = fc_choice.claimed().get("id") not in (None, fc_factorystate.load_state(repo)["manager_id"])
+        if named or (fc_herdr.herdr_env() and not other and not seat["herdr"]):  # a seat taken before it named the herdr session, or this manager's id, gets it
             with fc_factorystate.edit(repo) as disk:
                 if factory_seat(disk) == seat:
                     sit(disk)

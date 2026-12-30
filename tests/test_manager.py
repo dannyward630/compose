@@ -376,6 +376,13 @@ class FactorySeat(Seat):
     def seat(self):
         return fc.fc_factorystate.load_state(self.repo)["manager_pane"]
 
+    def test_the_seat_keeps_the_id_of_the_manager_that_took_it(self):
+        first, second = "m" + "1" * 16, "m" + "2" * 16
+        got = lambda: fc.fc_factorystate.load_state(self.repo)["manager_id"]
+        for pane, env, takeover, want in ((OLD, {}, False, None), (OLD, {"COMPOSE_MANAGER_ID": first}, False, first), (OLD, {}, False, first), (NEW, {"COMPOSE_MANAGER_ID": second}, True, second), (OLD, {}, True, None)):
+            with self.as_session(pane, **env), redirect_stderr(io.StringIO()): fc.fc_manager.factory_claim(self.repo, takeover)
+            self.assertEqual(got(), want)
+
     def test_the_first_watcher_takes_the_seat_and_the_same_one_again_changes_nothing(self):
         self.claim(OLD)
         self.claim(OLD)

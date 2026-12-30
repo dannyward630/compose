@@ -2,7 +2,7 @@
 import copy, fcntl, json, os, signal, subprocess, sys, time, traceback
 from pathlib import Path
 
-import fc_core, fc_config, fc_herdr, fc_fleet, fc_change, fc_watch, fc_factorystate, fc_factoryturn, fc_night, fc_prd, fc_manager, fc_wake
+import fc_choice, fc_core, fc_config, fc_herdr, fc_fleet, fc_change, fc_watch, fc_factorystate, fc_factoryturn, fc_night, fc_prd, fc_manager, fc_wake
 import fc_factorylabel  # sets fc_factoryturn.BY_LABEL as it loads
 
 POLL = 2.0  # seconds between looks at the event log in one watch
@@ -65,7 +65,7 @@ def running(repo):
         fcntl.flock(f, fcntl.LOCK_UN)
     return False
 
-HUMAN_KEYS = ("stopped", "day_tickets", "planning", "declined_until", "manager_pane", "manager_herdr", "mode")  # set by verbs while a turn runs: the disk's value wins
+HUMAN_KEYS = ("stopped", "day_tickets", "planning", "declined_until", "manager_pane", "manager_herdr", "manager_id", "mode")  # set by verbs while a turn runs: the disk's value wins
 
 def _night(turn, before, disk):
     """The night record both the loop and the verbs write. A night the verbs started, ended or lifted meanwhile (another `since`) is the disk's;
@@ -122,6 +122,9 @@ def run_loop(repo, turns=None):
                 state = fc_factorystate.load_state(repo)
                 before = copy.deepcopy(state)
                 try:
+                    if state["manager_pane"]:  # the manager that holds the seat pays, not the one that started this loop
+                        fc_choice.hand_over(state["manager_id"], os.environ)
+                        fc_choice.apply()
                     lines = fc_night.tick(repo, state, time.time(), stopping=lambda: bool(stop), saved=lambda story, record: _saved(repo, story, record))
                 except Exception as e:  # turn keeps its own lines on a failure; this is the last guard
                     traceback.print_exc()

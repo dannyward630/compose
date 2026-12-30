@@ -21,8 +21,7 @@ KEYCHAIN_VAR = "CLAUDE_SECURESTORAGE_CONFIG_DIR"  # leads Claude Code to another
 # By program: each would stand in for the account's own sign-in.
 SIGN_IN_VARS = {"claude": ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", KEYCHAIN_VAR),
                 "codex": ("CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY"), "grok": ("XAI_API_KEY",)}
-# pi, OpenCode and a project's own tests read these too, so they stay in compose's environment and are emptied only where the program starts (blanks).
-READ_BY_OTHERS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "XAI_API_KEY")
+READ_BY_OTHERS = fc_core.READ_BY_OTHERS  # so they stay in compose's environment and are emptied only where the program starts (blanks)
 LOGOUT = {"claude": ("auth", "logout"), "codex": ("logout",), "grok": ("logout",)}
 LOGOUT_TIMEOUT = 30  # seconds
 
@@ -47,12 +46,21 @@ def holds(folder) -> bool:
     """Whether `folder`, what a program's variable names, is an added account's."""
     return bool(folder) and (root() in Path(folder).absolute().parents or root().resolve() in Path(folder).resolve().parents)
 
+def program_of(model):
+    """The program a model id runs in, None for one of pi's or OpenCode's."""
+    return "claude" if model == "claude" or str(model).startswith("claude:") else fc_harness.harness_of(model)
+
+def in_use(program) -> str:
+    """The id of the added account `program` runs on here, "" on its own sign-in."""
+    folder = os.environ.get(PROGRAMS.get(program, ""))
+    return Path(folder).name if holds(folder) else ""
+
 def blanks(program) -> dict:
     """{variable: ""} for a start of `program` on an added account: a new pane's own environment may hold a key that would stand in for the account's sign-in.
     A key others read too is emptied only when it is set here: an empty one would keep a project's .env from giving its tests theirs."""
-    if program not in PROGRAMS or not holds(os.environ.get(PROGRAMS[program])):
+    if not in_use(program):
         return {}
-    return {v: "" for v in SIGN_IN_VARS[program] if v != KEYCHAIN_VAR and (v not in READ_BY_OTHERS or os.environ.get(v))}
+    return {v: "" for v in SIGN_IN_VARS[program] if v != KEYCHAIN_VAR and (v not in READ_BY_OTHERS or v in os.environ)}
 
 def accounts() -> list[dict]:
     """[{"id", "program", "name"}], the name None until the person gives one. A damaged record raises ValueError: it is never read as none."""

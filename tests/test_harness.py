@@ -6,7 +6,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_checks, fc_config, fc_core, fc_harness, fc_links, fc_models, fc_steprun, fc_steps
+import fc_accounts, fc_checks, fc_config, fc_core, fc_harness, fc_links, fc_models, fc_steprun, fc_steps
 _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoader("fc", str(Path(__file__).resolve().parents[1] / "bin" / "compose.py")))
 fc = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(fc)
 
@@ -328,6 +328,13 @@ class CodexProbe(unittest.TestCase):
         fc_models._PROBED.clear()  # a new process still finds the day's cache file
         self.assertEqual(fc_models.model_available(f"codex:{self.ID}"), (True, "answered"))
         self.assertEqual(self.calls, [self.command(self.ID)])
+
+    def test_a_pass_on_one_account_says_nothing_of_another(self):
+        for name in ("a" + "1" * 16, "a" + "2" * 16, "a" + "1" * 16):
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(fc_accounts.home(name))}): fc_models.model_available(f"codex:{self.ID}")
+        self.assertEqual(len(self.calls), 2)
+        fc_models.model_available(f"codex:{self.ID}")
+        self.assertEqual((len(self.calls), self.ID in json.loads(fc_config.PROBE_CACHE.read_text())), (3, True))
 
     def test_a_refusal_is_returned_and_probed_again(self):
         for _ in range(2): self.assertEqual(fc_models.model_available("codex:bad"), (False, "m"))
@@ -750,6 +757,11 @@ class GrokSignIn(unittest.TestCase):
             self.answers.write_text("".join(a + "\n" for a in answers)); self.log.write_text("")
             self.assertIs(fc_harness.signed_in("grok"), want, answers)
             self.assertEqual(self.log.read_text(), f"{self.tmp / 'gh'}|1|models\n" * runs, answers)
+
+    def test_a_key_in_the_environment_is_kept_from_the_check_of_an_added_account(self):
+        exe = self.tmp / "grok"; exe.unlink(); exe.write_text(f'#!/bin/sh\n[ -n "$XAI_API_KEY" ] && echo "{self.IN}" || echo "{self.OUT}"\n'); exe.chmod(stat.S_IRWXU)
+        with mock.patch.dict(os.environ, {"XAI_API_KEY": "x", "GROK_HOME": str(fc_accounts.home("a" + "1" * 16))}):
+            self.assertIs(fc_harness.signed_in("grok", fc_accounts.blanks("grok")), False)
 
     def test_the_message_says_not_installed_without_an_executable_and_else_names_the_command_to_run(self):
         with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "none")}):

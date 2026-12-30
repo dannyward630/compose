@@ -8,7 +8,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_accounts, fc_choice, fc_claude, fc_core, fc_hooks
+import fc_accounts, fc_choice, fc_claude, fc_core, fc_hooks, fc_links
 
 WORK, OTHER, CODEX = "a" + "1" * 16, "a" + "2" * 16, "a" + "3" * 16
 HERE = {"HERDR_ENV": "1", "HERDR_SOCKET_PATH": "/s", "HERDR_PANE_ID": "w1:p1"}
@@ -20,6 +20,10 @@ class Choice(unittest.TestCase):
                   *fc_accounts.PROGRAMS.values(), *(v for names in fc_accounts.SIGN_IN_VARS.values() for v in names)): os.environ.pop(k, None)
         fc_accounts.file().parent.mkdir(parents=True)
         fc_accounts.file().write_text(json.dumps({"accounts": [{"id": i, "program": p, "name": n} for i, p, n in ((WORK, "claude", "Work"), (OTHER, "claude", None), (CODEX, "codex", None))]}))
+        self.home = Path(os.environ["HOME"])
+        shell = self.home / "shell"  # the person's: it reads its startup file, then runs what `-c` gives it
+        shell.write_text('#!/bin/sh\ntouch "$HOME/asked"\n[ -f "$HOME/profile" ] && . "$HOME/profile"\neval "$4"\n'); shell.chmod(0o755)
+        os.environ["SHELL"] = str(shell)
         self.proj = Path(tempfile.mkdtemp()) / "shop"; (self.proj / "results" / "crew").mkdir(parents=True)
 
     def run_cmd(self, *args):
@@ -45,8 +49,10 @@ class Choice(unittest.TestCase):
         m = self.new("--account", f"claude={WORK}", "--machine", "air")["id"]
         self.run_cmd("manager", "set", m, "--account", f"codex={CODEX}")
         self.assertEqual(fc_choice.read(m), {"accounts": {"claude": WORK, "codex": CODEX}, "machines": ["air"]})
-        self.run_cmd("manager", "set", m, "--account", "claude=default", "--any-machine")
-        self.assertEqual(fc_choice.read(m), {"accounts": {"codex": CODEX}, "machines": None})
+        self.run_cmd("manager", "set", m, "--account", "claude=default", "--machine", "here", "--machine", "air")
+        self.assertEqual(fc_choice.read(m), {"accounts": {"codex": CODEX}, "machines": ["here", "air"]})
+        self.run_cmd("manager", "set", m, "--account", "codex=default", "--machine", "here")  # this Mac alone is no list
+        self.assertEqual((fc_choice.read(m), fc_choice.choice(m)), ({"accounts": {}, "machines": None}, None))
 
     def test_what_cannot_be_chosen_is_refused_and_changes_nothing(self):
         m = self.new("--account", f"claude={WORK}")["id"]
@@ -54,9 +60,9 @@ class Choice(unittest.TestCase):
         for bad in (("--account", f"codex={WORK}"), ("--account", "claude=a" + "9" * 16), ("--account", "pi=default"), ("--account", "claude"), ("--machine", ""), ("--machine", "-oProxyCommand=x"), ("--machine", "two words")):
             for verb in (("new",), ("set", m)):
                 with self.subTest(verb=verb[0], bad=bad): self.assertTrue(self.refused("manager", *verb, *bad))
-        for args in (("set", m), ("set", "m" + "0" * 16, "--any-machine"), ("set", m, "--machine", "air", "--any-machine"), ("new", m), ("show",)): self.assertTrue(self.refused("manager", *args), args)
+        for args in (("set", m), ("set", "m" + "0" * 16, "--machine", "here"), ("set", m, "--any-machine"), ("new", m), ("show",)): self.assertTrue(self.refused("manager", *args), args)
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
-            for args in (("new",), ("set", m, "--any-machine")): self.assertTrue(self.refused("manager", *args).startswith("This is the person's to decide"))
+            for args in (("new",), ("set", m, "--machine", "here")): self.assertTrue(self.refused("manager", *args).startswith("This is the person's to decide"))
         self.assertEqual(fc_choice.file().read_text(), before)
 
     def test_apply_sets_a_chosen_accounts_folder_and_takes_out_only_the_tokens_nothing_else_reads(self):
@@ -70,6 +76,8 @@ class Choice(unittest.TestCase):
         del os.environ["ANTHROPIC_API_KEY"]
         self.assertNotIn("ANTHROPIC_API_KEY", fc_accounts.blanks("claude"))
         self.assertEqual(fc_accounts.blanks("codex"), {})
+        os.environ["ANTHROPIC_AUTH_TOKEN"] = ""  # emptied for a team lead: its own teammates get it emptied too, and what is not Claude Code does not see it
+        self.assertIn("ANTHROPIC_AUTH_TOKEN", fc_accounts.blanks("claude")); self.assertNotIn("ANTHROPIC_AUTH_TOKEN", fc_core.clean_env())
 
     def test_apply_on_default_takes_out_an_accounts_folder_and_leaves_the_persons_own(self):
         m = self.new()["id"]
@@ -87,10 +95,39 @@ class Choice(unittest.TestCase):
         m = self.new("--account", f"claude={WORK}")["id"]
         (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "w1:p1", "herdr": "work", "id": m}))
         (self.proj / "results" / "crew" / "shop-tests.json").write_text(json.dumps({"name": "shop-tests", "role": "tests", "pane": "w1:p2"}))
-        for pane, session, found in (("w1:p1", "work", m), ("w1:p1", "another", None), ("w1:p2", "work", m), ("w1:p3", "work", None)):
+        (self.proj / "results" / "crew" / "shop-old.json").write_text(json.dumps({"name": "shop-old", "role": "old", "pane": "w1:p3", "closed": {"at": "", "why": ""}}))
+        for pane, session, found in (("w1:p1", "work", m), ("w1:p1", "another", None), ("w1:p2", "work", m), ("w1:p2", "another", None), ("w1:p3", "work", None), ("w1:p4", "work", None)):
             with self.subTest(pane=pane, session=session), mock.patch.dict(os.environ, {**HERE, "HERDR_PANE_ID": pane, "HERDR_SESSION": session}):
                 fc_choice.apply(self.proj)
                 self.assertEqual((os.environ.get("COMPOSE_MANAGER_ID"), "CLAUDE_CONFIG_DIR" in os.environ), (found, bool(found)))
+
+    def test_a_teammate_uses_the_manager_that_holds_its_project_now(self):
+        first, second = (self.new("--account", f"claude={i}")["id"] for i in (WORK, OTHER))
+        repo = self.proj.parent; (repo / ".compose").mkdir(); proj = self.proj.rename(repo / ".compose" / "shop")
+        mate = {"COMPOSE_ROLE": "orchestrator", "COMPOSE_REPO": str(repo), "COMPOSE_PROJECT": "shop"}
+        for record, inherited, manager, account in (({"id": second}, first, second, OTHER), ({"session": "w1:p9"}, first, None, None), ({"id": second}, None, second, OTHER), (None, first, first, WORK)):
+            with self.subTest(record=record, inherited=inherited), mock.patch.dict(os.environ, mate):
+                (proj / "results" / "manager.json").unlink(missing_ok=True)
+                if record: (proj / "results" / "manager.json").write_text(json.dumps(record))
+                if inherited: os.environ.update(COMPOSE_MANAGER_ID=inherited, CLAUDE_CONFIG_DIR=str(fc_accounts.home(WORK)))
+                fc_choice.apply()
+                self.assertEqual((os.environ.get("COMPOSE_MANAGER_ID"), os.environ.get("CLAUDE_CONFIG_DIR")), (manager, account and str(fc_accounts.home(account))))
+
+    def test_a_shell_whose_startup_files_undo_the_choice_is_refused_by_name_and_never_by_value(self):
+        for line, name in (("export CLAUDE_CODE_OAUTH_TOKEN=sEcret", "CLAUDE_CODE_OAUTH_TOKEN"), ("export CLAUDE_CONFIG_DIR=/sEcret", "CLAUDE_CONFIG_DIR"), ("ANTHROPIC_API_KEY=sEcret; echo $ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY")):
+            (self.home / "profile").write_text(line + "\n")
+            with self.subTest(name), mock.patch("sys.stderr", io.StringIO()) as err:
+                said = self.refused("manager", "new", "--account", f"claude={WORK}")
+                self.assertIn(f"startup files set {name},", said); self.assertNotIn("sEcret", said + err.getvalue())
+                with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(fc_accounts.home(WORK))}), self.assertRaises(SystemExit) as c: fc_links.ready_account("claude")
+                self.assertIn(name, str(c.exception.code))
+        self.assertFalse(fc_choice.file().exists())
+        self.new("--account", f"codex={CODEX}")  # nothing of Codex's is set there
+        (self.home / "asked").unlink()
+        m = self.new("--machine", "air")["id"]; self.run_cmd("manager", "set", m, "--account", "claude=default"); fc_links.ready_account("claude"); fc_links.ready_account(None)
+        self.assertFalse((self.home / "asked").exists())  # no chosen account, no shell
+        with mock.patch.object(fc_choice.fc_limits, "talk", return_value=None), mock.patch("sys.stderr", io.StringIO()) as err: self.new("--account", f"claude={WORK}")
+        self.assertIn("did not answer", err.getvalue())
 
     def test_a_command_that_names_no_project_finds_the_manager_over_all_of_them(self):
         m = self.new()["id"]

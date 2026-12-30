@@ -251,9 +251,9 @@ def cmd_crew(a):
     if repo and getattr(a, "cwd", None):
         sys.exit("crew start takes --cwd or --work-repo, not both")
     h = fc_harness.HARNESSES.get(key := fc_harness.harness_of(model))
-    if h and (why := fc_harness.start_refusal(key, None, fc_config.ACCESS, crew_dir(proj).parent) if fc_harness.signed_in(key) else fc_harness.login_message(key)):  # before a worktree or slot is made
+    if h and (why := fc_harness.start_refusal(key, None, fc_config.ACCESS, crew_dir(proj).parent) if fc_harness.signed_in(key, fc_accounts.blanks(key)) else fc_harness.login_message(key)):  # before a worktree or slot is made
         sys.exit(why)
-    fc_links.trust_account(key)
+    fc_links.ready_account(fc_accounts.program_of(model))
     release_ended_slots(proj, live)  # a full pool is mostly the slots of teammates that ended
     cwd, branch = (wt, None) if repo else crew_workdir(fc_crewbrief.folder(getattr(a, "cwd", None), "--cwd"), wt, name, getattr(a, "leased", False), proj)
     theirs = fc_worktree.common_dir(repo) if repo else None
@@ -269,7 +269,7 @@ def cmd_crew(a):
     space = fc_fleet.space(proj)
     role = fc_hooks.env_role(a.role)
     env = {"COMPOSE_ROLE": role, "COMPOSE_TEAMMATE": name, "COMPOSE_PROJECT": slug, "COMPOSE_REPO": str(wt), "GRAFT_NO_GITIGNORE": "1", "GRAFT_NO_IGNORE": "1",
-           **(fc_providers.pi_env(fc_models.pi_id(model)) if model.startswith("pi:") else {}), **({"COMPOSE_HARNESS": fc_config.HARNESS} if fc_config.HARNESS else {}), **fc_where.bp_env(proj), **fc_harness.env(model), **fc_accounts.blanks("claude" if fc_claude.is_claude(model) else key)}  # bp reads the project's browser host and local_runs from here
+           **(fc_providers.pi_env(fc_models.pi_id(model)) if model.startswith("pi:") else {}), **({"COMPOSE_HARNESS": fc_config.HARNESS} if fc_config.HARNESS else {}), **fc_where.bp_env(proj), **fc_harness.env(model), **fc_accounts.blanks(fc_accounts.program_of(model))}  # bp reads the project's browser host and local_runs from here
     reports_to = getattr(a, "reports_to", None) or os.environ.get("COMPOSE_ROLE") or "manager"  # who started it is who it reports to: the engineering manager has no role (a restart the lead asked for keeps the lead's own)
     started_by = getattr(a, "started_by", None) or fc_core.session_id()  # and which session of that role: two engineering managers on one project are told apart by it
     brief_file.write_text(fc_core.scrub(crew_preamble(proj, name, title, reports_to, work or (Path(cwd) if Path(cwd).resolve() != Path(wt).resolve() else None)) + brief))

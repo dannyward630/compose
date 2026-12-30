@@ -268,14 +268,15 @@ def home_dir(key):
     row = HARNESSES[key]
     return Path(os.environ.get(row["home_env"]) or os.path.expanduser(row["home"]))
 
-def signed_in(key):
+def signed_in(key, env=None):
+    """Whether the row's program says it is signed in, asked with `env` over this environment."""
     row = HARNESSES[key]
     text = row.get("login_text")  # a check that exits 0 either way is read, asked twice (it can miss once), and unknown text is not signed in
     kw = {"capture_output": True, "text": True, "errors": "replace"} if text else {}
     for _ in range(2 if text else 1):
         try:
             p = subprocess.run([row["exe"], *row["login_check"]], stdin=subprocess.DEVNULL, timeout=30,
-                               env={**os.environ, **row.get("env", {}), row["home_env"]: str(home_dir(key))}, **kw)
+                               env={**os.environ, **row.get("env", {}), **(env or {}), row["home_env"]: str(home_dir(key))}, **kw)
         except (OSError, subprocess.TimeoutExpired):
             continue
         if p.returncode == 0 and (not text or text in (p.stdout + p.stderr).lower()):
