@@ -50,8 +50,9 @@ def answer(proj, name, pane, prompt):
         text = (prompt or "").strip()
         if not text or SLASH_COMMAND.match(text) or text.startswith(tuple(fc_transcript.MACHINE_PREFIXES)):
             return False
+        record = _record(proj, name)
         # before the question is looked for: each prompt uses up its own entry, and one may have queued since before the question
-        if fc_compactlog.take_typed(pane, text, _record(proj, name).get("started_at")):
+        if fc_compactlog.take_typed((pane, record.get("agent") or name), text, record.get("started_at")):
             return False
         path = proj / "results" / "crew" / f"{name}.status"
         last = _last(path)
@@ -72,6 +73,7 @@ def answer(proj, name, pane, prompt):
         with path.open("a") as f:
             f.write(json.dumps(row) + "\n")
         fc_waiting.close_item(proj, prefix + to, NOTE)
+        fc_ask.answered_directly(proj, question, record.get("reports_to", ""), ids)
         return True
     except Exception:
         return False
@@ -83,7 +85,8 @@ def picked(proj, name, response):
         answers = response.get("answers")
         if not isinstance(answers, dict) or not answers:
             return False
-        agent = _record(proj, name).get("agent") or name
+        record = _record(proj, name)
+        agent = record.get("agent") or name
         if any(r.get("kind") == "keys" and r.get("agent") == agent for r in fc_compactlog.read(since=time.time() - KEYS_SECONDS)):
             return False
         _learn_secrets()
@@ -101,6 +104,7 @@ def picked(proj, name, response):
             f.write(json.dumps(row) + "\n")
         fc_waiting.close_item(proj, f"agent:{agent}", NOTE)
         fc_waiting.close_item(proj, f"report:{name}:{last['at']}", NOTE)
+        fc_ask.answered_directly(proj, last.get("message", ""), record.get("reports_to", ""), ids)
         return True
     except Exception:
         return False

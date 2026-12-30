@@ -28,11 +28,11 @@ class Answerline(unittest.TestCase):
                          "It asked: 'Which database?'. They said: 'use SQLite'. "
                          "hw-worker has the answer and goes on: do not send it again and do not ask them again. "
                          "If their words do not answer it, the question is still open but off the waiting list: "
-                         "hw-worker has to ask it again, in a line that starts `reminder:`.)")
+                         "hw-worker has to ask it again.)")
 
     def test_ids_add_the_compose_decide_sentence_and_blocked_says_it_was_stopped_by(self):
         line = fc_answerline.line("hw-worker", row(AT, answered=answered(AT, ids=["Q1", "Q2"])))
-        self.assertTrue(line.endswith("in a line that starts `reminder:`. If they do, record it for Q1, Q2 with compose decide, quoting their words.)"))
+        self.assertTrue(line.endswith("has to ask it again. If they do, record it for Q1, Q2 with compose decide, quoting their words.)"))
         blocked = fc_answerline.line("hw-worker", row(AT, state="blocked", answered=answered(AT, state="blocked", ids=["Q1"])))
         self.assertIn("It was stopped by: 'Which database?'.", blocked)
         self.assertNotIn("It asked:", blocked)
@@ -59,7 +59,7 @@ class Answerline(unittest.TestCase):
                          "It asked: 'Which database?'. They said: 'use SQLite'. "
                          "hw-worker has the answer and goes on: do not send it again and do not ask them again. "
                          "If their words do not answer it, the question is still open but off the waiting list: "
-                         "hw-worker has to ask it again, in a line that starts `reminder:`.)")
+                         "hw-worker has to ask it again.)")
         self.assertEqual(fc_answerline.news([q, bare]), [q, bare])
 
 

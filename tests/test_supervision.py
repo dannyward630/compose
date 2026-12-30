@@ -312,7 +312,7 @@ class WatchMemory(unittest.TestCase):
         a = {"at": at(20), "state": "working", "message": "answered", "answered": {"to": q["at"], "question": q["message"], "reply": "the small one", "ids": [], "state": "needs-user"}}
         w = {"at": at(10), "state": "working", "message": "on it"}
         told = lambda *rows: ["the small one" in line for line in self.watch({**wsnap(), "crew": {"hw-tests": list(rows)}}, role="orchestrator", now=True) if "crew=" in line]
-        self.assertEqual([told(q), told(q, a, w), told(q, a, w)], [[False], [True, False], [False]])
+        self.assertEqual([told(q), told(q, a, w), told(q, a, w), told(q, a, w, {**w, "answered": a["answered"]})], [[False], [True, False], [False], [False, True]])
 
     def test_a_wake_whose_only_event_is_a_load_line_still_prints_it_after_the_settle(self):
         """The load log hands each line out once: a watch that waits for the rest of its burst must not look again and find nothing to print."""

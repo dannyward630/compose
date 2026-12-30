@@ -94,16 +94,17 @@ def was_typed(pane, text, since):
     kinds = [r["kind"] for r in read(since=epoch(since)) if r.get("kind") in ("typed", "untyped") and r.get("pane") == pane and r.get("sha") == sha]
     return kinds[-1:] == ["typed"]
 
-def take_typed(pane, text, since=None):
+def take_typed(names, text, since=None):
     """Whether compose typed this prompt, which the pane's program has just taken: an entry on it that no earlier prompt used up, now used
     up. So a prompt that queued for a whole turn is still compose's, and a person's own copy of it is not. `since` is a local report time
-    (a pane id comes back with a new terminal server, so older entries are another session's)."""
+    (a pane id comes back with a new terminal server, so older entries are another session's), `names` the pane and the agent in it: a prompt
+    whose pane the host could not say is logged under the agent."""
     sha, left = digest(text), 0
     for r in read(since=fc_core.report_time(since) if since else None):
-        if r.get("pane") == pane and r.get("sha") == sha:
+        if r.get("pane") in names and r.get("sha") == sha:
             left = max(0, left + {"typed": 1, "untyped": -1, "taken": -1}.get(r.get("kind"), 0))
     if left:
-        append("taken", pane=pane, sha=sha)
+        append("taken", pane=names[0], sha=sha)
     return bool(left)
 
 

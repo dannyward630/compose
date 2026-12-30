@@ -65,11 +65,22 @@ class Answered(unittest.TestCase):
         self.assertEqual(len(self.rows()), 1)
         self.assertTrue(self.answer())  # the same words again are the person's
 
+    def test_an_answered_question_may_be_asked_again_and_the_reminder_is_not_spent(self):
+        ask = "HW-1: 1 question Q1; recommendation SQLite"
+        with mock.patch.object(fc_answered.fc_ask, "map_bodies", return_value={}):
+            for reply in ("one sec", "still looking"):
+                self.report(message=fc_answered.fc_ask.ask_gate(self.proj, ask))
+                self.assertTrue(self.answer(reply))
+            fc_answered.fc_ask.ask_gate(self.proj, ask)
+            self.assertRaises(fc_answered.fc_ask.Refused, fc_answered.fc_ask.ask_gate, self.proj, ask)  # not answered since
+
     def test_a_prompt_taken_while_nothing_waits_does_not_hide_a_later_reply(self):
         self.report(state="working")
         fc_answered.fc_compactlog.typed("w1:p1", "yes")
         self.assertFalse(self.answer("yes"))
         self.report()
+        fc_answered.fc_compactlog.typed("hw-worker", "yes")  # the host could not say its pane
+        self.assertFalse(self.answer("yes"))
         self.assertTrue(self.answer("yes"))
 
     def test_a_reply_that_starts_with_a_path_counts_a_cut_one_says_so_and_a_configured_key_is_not_kept(self):
