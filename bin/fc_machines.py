@@ -3,10 +3,11 @@
 This Mac comes with what compose decides about it: the load marks, whether it holds new work now, the sessions the shed keeps paused, and
 the busiest program compose did not start. The others are read over ssh, with one short limit, and never when
 Tailscale says they are offline; compose keeps no guard there, so those fields are null. Every step has a limit and trouble on one machine,
-this one included, costs only what could not be read. Writes no file and moves no hold (fc_load.look)."""
+this one included, costs only what could not be read. Writes no file and moves no hold (fc_load.look).
+`chosen` is for `compose manager`: which of these machines a name means, and whether it can build."""
 import contextlib, ipaddress, json, os, re, subprocess
 from concurrent.futures import ThreadPoolExecutor
-import fc_browser, fc_choice, fc_load, fc_shed, fc_started, fc_vhost, fc_where
+import fc_accounts, fc_browser, fc_choice, fc_config, fc_load, fc_models, fc_shed, fc_started, fc_turnhost, fc_vhost, fc_where
 
 LIMIT = 6  # seconds for one machine's answer, the kill included
 QUICK = 2  # seconds for a command that only looks at this Mac: one `ps`, one `ssh -G`
@@ -120,32 +121,55 @@ def machine_of(host, status):
     return entry
 
 
-def hosts():
-    """[(host as the config or a manager names it, what compose sends there, its Tailscale entry or None)], each machine once and never this Mac."""
+def hosts(names=()):
+    """[(host as the config or a manager names it, its id, what compose sends there, its Tailscale entry or None)], each machine once and never this Mac. The id is
+    the one a manager's record holds, so that it stays when the config changes, else the host without its user. `names` are looked up too: each is in a tuple of its own beside what is sent."""
     named = []
     with contextlib.suppress(SystemExit):  # a name ssh would misread: `compose status` tells it, and it is never contacted
         where = fc_where.resolve()
-        named += [(host, use) for host, use in ((where.browser_host, "browser"), (where.verify_host, "verify")) if host]
+        named += [(host, None, use) for host, use in ((where.browser_host, "browser"), (where.verify_host, "verify")) if host]
     with contextlib.suppress(ValueError):  # a damaged record: every command of a manager tells it
-        named += dict.fromkeys((m, "build") for record in fc_choice.managers().values() for m in record.get("machines", ()) if m != "here")
+        named += dict.fromkeys((h, i, "build") for record in fc_choice.managers().values() for h, i in fc_choice.named(record).items() if h != "here")
+    named += [(n, None, (n,)) for n in names]
     if not named:
         return []
     status, found = fc_browser.tailscale_status(), {}
     with ThreadPoolExecutor() as pool:
         entries = list(pool.map(lambda n: machine_of(n[0], status), named))
-    for (host, use), entry in zip(named, entries):
+    for (host, known, use), entry in zip(named, entries):
         if entry is None or entry is not status.get("Self"):
-            uses = found.setdefault(id(entry) if entry else host.rsplit("@", 1)[-1], (host, [], entry))[1]
-            if use not in uses:  # two managers may name one machine in two ways
-                uses.append(use)
-    return list(found.values())
+            machine = found.setdefault(id(entry) if entry else host.rsplit("@", 1)[-1], {"host": host, "id": None, "uses": [], "entry": entry})
+            machine["id"] = machine["id"] or known
+            if use not in machine["uses"]:  # two managers may name one machine in two ways
+                machine["uses"].append(use)
+    return [(m["host"], m["id"] or m["host"].rsplit("@", 1)[-1], m["uses"], m["entry"]) for m in found.values()]
+
+
+def chosen(names, accounts):
+    """{host: id} of the machines a person names for a manager, each once, `here` for this Mac. A name without a user becomes the host the config, or else a manager,
+    names that machine by, since the app offers machines by their ids. Raises ValueError saying why when one cannot build with the models this config gives
+    implementers, those of a program in `accounts` left out: that work stays on this Mac."""
+    if set(names) == {"here"}:
+        return {"here": "here"}
+    fc_config.apply_config(move=False)
+    known = hosts([n for n in names if n != "here"])
+    out = {}
+    for n in names:
+        host, name = next(((n if "@" in n else host, name) for host, name, uses, _ in known if (n,) in uses), ("here", "here"))  # in none: another name of this Mac
+        if name not in out.values():
+            out[host] = name
+    models = sorted({m for m in (fc_config.DEFAULT_MODEL, fc_models.fallback_for(fc_config.DEFAULT_MODEL)) if m and fc_accounts.program_of(m) not in accounts})
+    others = [h for h in out if h != "here"] if models else []
+    with ThreadPoolExecutor() as pool:
+        if why := [w for w in pool.map(lambda h: fc_turnhost.problem(h, models, fc_config.WORKSPACE), others) if w]:
+            raise ValueError(" ".join(why))
+    return out
 
 
 def other(machine):
-    host, uses, entry = machine
+    host, name, uses, entry = machine
     offline = entry is not None and not entry.get("Online")
     got = None if offline else read(fc_vhost.ssh_argv(host, SCRIPT))
-    name = host.rsplit("@", 1)[-1]
     return {"id": name, "here": False, "name": name, "state": "offline" if offline else "online" if got else "silent",
             "last_seen": fc_browser.last_seen(entry) if offline else None, "uses": uses, **(got or facts("")), "marks": None, "guard": None, "busiest": None}
 

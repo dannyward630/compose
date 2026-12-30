@@ -1,20 +1,117 @@
-"""One turn of an implementer on another Mac, reached over ssh. This side sends the task's files, gets back the ones the turn changed, and keeps the
+"""Which machine each task of a run is worked on (Spread), and one turn of an implementer on another Mac, reached over ssh. This side sends the task's files, gets back the ones the turn changed, and keeps the
 rest: the tests, the commits, the board and the cost. `compose hostrun turn` (fc_hostrun) is the other side.
 
 What goes: the files git knows, the files the read guard lets the model read, the guard itself, the prompt, the model id with its effort and time limit,
 and the workspace's name. Never a key, a token or an environment: the programs, the sign-ins and the keys are that machine's own.
 What comes back is one line: how the turn ended, what it cost, and the clone's files it created, changed or deleted. They are checked whole before the
 first one is touched. The standard input of the turn's ssh stays open for as long as this side waits, and that side ends the turn once it closes."""
-import base64, hashlib, io, json, os, re, shlex, shutil, subprocess, tarfile, tempfile, threading, unicodedata, uuid
+import base64, collections, hashlib, io, json, os, re, shlex, shutil, subprocess, tarfile, tempfile, threading, unicodedata, uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_proc, fc_providers, fc_readguard, fc_vhost
+import fc_accounts, fc_attempt, fc_choice, fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_proc, fc_providers, fc_readguard, fc_vhost
 
+HERE = "here"  # this Mac in a manager's list of machines
 ANSWER = "compose-hostrun-answer "  # starts the one line that is an answer: a login shell may print a greeting, and an older compose its usage
 BEAT, SILENCE = 5, 30  # seconds between two signs of life sent to the host, and without one until it takes the connection for dead
 SEND_LIMIT = 1800  # seconds the copy may take
 LONGEST = 900  # seconds: Claude Code's turn has this limit of its own, whatever the task's is
 OPENCODE = ("opencode.json", "opencode.jsonc")  # the person's own, which a run copies into the clone (fc_implement.run_task), may hold a key
+LOSSES = 5  # connections lost in the turns of one task before it ends: each of those turns may have been billed there
 SPARE = 600  # seconds past the turn's own limit, which the host keeps, before this side gives up on the answer
+
+
+class Lost(RuntimeError):
+    """The connection to the machine died, or never came about (ssh exits 255): it says nothing of the turn."""
+
+
+def pick(machines, live, own_account):
+    """The one of `machines` a task is worked on: the one with the fewest `live` tasks ({machine: how many}), the first named on a tie. `own_account` says why
+    its turns run on this Mac alone, "" when they may leave it. Raises ValueError with the sentence to show when none is allowed."""
+    allowed = [m for m in machines if m == HERE or not own_account]
+    if not allowed:
+        raise ValueError(f"{own_account}, and this manager's implementers may not run on this Mac: allow this Mac for them, then run the task again." if own_account
+                         else "No machine this manager's implementers may run on is ready for it: make one ready or allow another, then run the task again.")
+    return min(allowed, key=lambda m: live.get(m, 0))
+
+
+def stays(model, installs):
+    """Why a task's turns with `model` run on this Mac alone, or "": a chosen account's sign-in is here, and so is the clone a package is installed in."""
+    program = fc_accounts.program_of(model)
+    if fc_accounts.in_use(program):
+        return f"{fc_accounts.ROWS[program]['name']} runs on the account chosen for this manager, which is on this Mac alone"
+    return "The task may install packages, which is done on this Mac alone" if installs else ""
+
+
+class Spread:
+    """Where one run's tasks are worked on: `machines` is {host as ssh takes it: the id the app knows it by}, HERE for this Mac. A task has one machine from
+    `take` to `leave`. Nothing runs on a machine that is not named."""
+    def __init__(self, machines):
+        self.ids, self.machines = machines, list(machines)
+        self.can = {h: set() for h in machines}  # the models each said it can run
+        self.on, self.lock = {}, threading.Lock()  # task id -> the machine it is worked on now
+
+    def name(self, host):
+        """The id of a machine for a result file, None for this Mac."""
+        return None if host == HERE else self.ids[host]
+
+    def able(self, models, loses):
+        """The machines that can run `models`. The other ones are asked, all at once, for those they were not asked for yet; one that cannot is said, with why and what it `loses`."""
+        new = {h: sorted(set(models) - self.can[h]) for h in self.machines if h != HERE}
+        with ThreadPoolExecutor(max_workers=len(new) or 1) as pool:
+            why = dict(zip(new, pool.map(lambda h: problem(h, new[h], fc_config.WORKSPACE) if new[h] else None, new)))
+        for h in new:
+            if why[h]:
+                fc_core.say(f"machine    {why[h]} It gets {loses}.")
+            else:
+                self.can[h].update(new[h])
+        return [h for h in self.machines if not why.get(h)]
+
+    def start(self, repo, tasks, models):
+        """Ask each machine once, for all the `models` that may leave this Mac, and leave out for the whole run the ones that cannot. Why none of the `tasks` can be worked on
+        anywhere, or None."""
+        self.machines = self.able([m for m in models if m and not stays(m, False)], "no task of this run")
+        whys = []
+        for t in tasks:
+            files = t.get("files") or []
+            if fc_attempt.only_delete(t.get("delete"), files):  # it takes no turn
+                return None
+            try:
+                pick(self.machines, {}, stays(t["model"], fc_readguard.installers(repo, files)))
+                return None
+            except ValueError as e:
+                whys.append(str(e))
+        return " ".join(dict.fromkeys(whys)) or None
+
+    def take(self, tid, model, installs):
+        """The machine the task is worked on with `model` from now on. Raises pick's ValueError."""
+        stay = stays(model, installs)
+        free = self.machines if stay else self.able([model], f"no task on {model}")  # asked here only for a model of a task that joined, or of a second fallback
+        with self.lock:
+            self.on.pop(tid, None)
+            self.on[tid] = pick(free, collections.Counter(self.on.values()), stay)
+            return self.on[tid]
+
+    def place(self, meta, model, installs):
+        """take() for a task that is being built: (its machine, ""), with the machine's name in `meta` for its results, or (None, the sentence) and `meta` as it was."""
+        try:
+            machine = self.take(meta["id"], model, installs)
+        except ValueError as e:
+            return None, str(e)
+        meta["machine"] = self.name(machine)
+        return machine, ""
+
+    def leave(self, tid):
+        with self.lock:
+            self.on.pop(tid, None)
+
+
+def spread():
+    """The Spread of this session's manager, None when its implementers run on this Mac alone: no manager, or one that named no machines."""
+    try:
+        machines = fc_choice.named(fc_choice.read(os.environ.get(fc_choice.VAR)))
+    except ValueError as e:
+        raise SystemExit(str(e))
+    return Spread(machines) if machines else None
 
 
 def copy_name(wt):
@@ -80,7 +177,7 @@ def pack(wt, request, allow, into):
 
 def turn(host, wt, model, prompt, session, task, timeout):
     """fc_implement.implementer's turn, on `host`: the same (session, reply, tools, usage), the same RateLimited, PaymentRequired, TimeoutExpired and
-    RuntimeError, and the same edits in the clone, whichever way it ended. When the connection dies it is a RuntimeError and the clone is as it was.
+    RuntimeError, and the same edits in the clone, whichever way it ended. When the connection dies it is Lost and the clone is as it was.
     `task` is not needed there: a turn on another machine has no terminal."""
     root, file = Path(wt).resolve(), fc_readguard.guard_file(wt)
     guard = json.loads(file.read_text()) if file.exists() else None
@@ -95,11 +192,11 @@ def turn(host, wt, model, prompt, session, task, timeout):
         names = pack(wt, request, allow, archive)
         p = fc_proc.run(fc_vhost.ssh_argv(host, f'set -e; umask 077; mkdir -p "{sent_to}"; cd "{sent_to}"; tar -xzf -'), stdin=archive, timeout=SEND_LIMIT)
     if p.returncode:
-        raise RuntimeError(f"copying the task to {host} failed: {said(p)}")
+        raise (Lost if p.returncode == 255 else RuntimeError)(f"copying the task to {host} failed: {said(p)}")
     p = held_open(fc_vhost.ssh_argv(host, fc_vhost.login(f'exec compose hostrun turn "{sent_to}/request.json"')), max(timeout or 0, LONGEST) + SPARE)
     out = answered(p.stdout)
     if out is None:
-        raise RuntimeError(f"the turn on {host} ended without an answer: {said(p)}")
+        raise (Lost if p.returncode == 255 else RuntimeError)(f"the turn on {host} ended without an answer: {said(p)}")
     try:
         usage = book(model, out)  # first: what it cost was billed, whatever becomes of its files
         ended, text, reply = out["ended"], fc_core.scrub(out["text"]), (out["session"], out["tools"])

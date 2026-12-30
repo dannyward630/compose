@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fc_cost, fc_mcp  # noqa: E402
-import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_auth, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_accounts, fc_choice, fc_links, fc_access, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_ready, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_key, fc_taskbase, fc_briefs, fc_handtest, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview, fc_autoland, fc_wake, fc_hostrun, fc_usage  # noqa: E402
+import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_auth, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_accounts, fc_choice, fc_links, fc_access, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_ready, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_key, fc_taskbase, fc_briefs, fc_handtest, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_machines, fc_fleetview, fc_autoland, fc_wake, fc_hostrun, fc_usage  # noqa: E402
 
 DETACHED = fc_detach.DETACHED
 
@@ -541,7 +541,7 @@ def main():
             s.add_argument("--parallel", type=int, help="how many tasks, layers, e2e shards and fixers verify works on at once (default: verify_parallel in verify.json, else in ~/.compose/config.json, else its parallel, else 6)")
             s.add_argument("--fix", type=int, default=2, help="auto-fix rounds with the fast model before escalating (0 = report only)")
     fc_accounts.add_command(sub, fc_choice.remove_account, fc_links.trust_signed_in)
-    fc_choice.add_command(sub)
+    fc_choice.add_command(sub, fc_machines.chosen)
     if len(sys.argv) == 1:
         fc_fleet.attach()
         ap.print_help(sys.stderr)

@@ -110,7 +110,7 @@ def end_with_the_line():
     time.sleep(1)
     fc_proc.stop()  # a program that was just being started when the first one looked
     fc_core.remove_scratch()
-    os._exit(1)
+    os._exit(255)  # as ssh itself does: should the working Mac still read this, the line was lost, not the turn (fc_turnhost.Lost)
 
 
 def state(root):

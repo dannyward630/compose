@@ -416,33 +416,33 @@ class Holds(unittest.TestCase):
 
 class ImplementerContradiction(unittest.TestCase):
     def test_only_a_line_that_starts_with_it_counts(self):
-        self.assertIsNone(fc.fc_implement.contradiction("I would write CONTRADICTION: x / y if I found one"))
-        self.assertEqual(fc.fc_implement.contradiction("a\nCONTRADICTION: first / one\nCONTRADICTION: last / two"), "last / two")
+        self.assertIsNone(fc.fc_implement.fc_attempt.contradiction("I would write CONTRADICTION: x / y if I found one"))
+        self.assertEqual(fc.fc_implement.fc_attempt.contradiction("a\nCONTRADICTION: first / one\nCONTRADICTION: last / two"), "last / two")
 
     def test_markdown_around_the_line_still_counts(self):
         found = "brief says x / code shows y, a.txt:1"
         for line in (f"`CONTRADICTION: {found}`", f"**CONTRADICTION:** {found}", f"- CONTRADICTION: {found}", f"  CONTRADICTION: {found}"):
-            self.assertEqual(fc.fc_implement.contradiction(f"Read a.txt.\n{line}\n"), found, line)
-        self.assertIsNone(fc.fc_implement.contradiction("`CONTRADICTION: <what the brief says> / <what the code shows, file:line>`"))
+            self.assertEqual(fc.fc_implement.fc_attempt.contradiction(f"Read a.txt.\n{line}\n"), found, line)
+        self.assertIsNone(fc.fc_implement.fc_attempt.contradiction("`CONTRADICTION: <what the brief says> / <what the code shows, file:line>`"))
 
     def test_echoing_the_template_is_not_a_contradiction(self):
         template = "CONTRADICTION: <what the brief says> / <what the code shows, file:line>"
-        self.assertIsNone(fc.fc_implement.contradiction(f"Done.\n{template}\n"))
-        self.assertIsNone(fc.fc_implement.contradiction(f"I will end with one line `{template}` if I find one.\n" + template))
-        self.assertEqual(fc.fc_implement.contradiction(f"{template}\nCONTRADICTION: a.txt lacks f / code shows g, a.txt:1"), "a.txt lacks f / code shows g, a.txt:1")
+        self.assertIsNone(fc.fc_implement.fc_attempt.contradiction(f"Done.\n{template}\n"))
+        self.assertIsNone(fc.fc_implement.fc_attempt.contradiction(f"I will end with one line `{template}` if I find one.\n" + template))
+        self.assertEqual(fc.fc_implement.fc_attempt.contradiction(f"{template}\nCONTRADICTION: a.txt lacks f / code shows g, a.txt:1"), "a.txt lacks f / code shows g, a.txt:1")
 
     def test_a_contradiction_line_is_the_reply_s_last_and_a_turn_without_a_reply_has_none(self):
-        self.assertEqual(fc.fc_implement.contradiction("CONTRADICTION: x / y\nCONTRADICTION: p / q"), "p / q")
+        self.assertEqual(fc.fc_implement.fc_attempt.contradiction("CONTRADICTION: x / y\nCONTRADICTION: p / q"), "p / q")
         for reply in ("", None, "Done."):
-            self.assertIsNone(fc.fc_implement.contradiction(reply))
+            self.assertIsNone(fc.fc_implement.fc_attempt.contradiction(reply))
 
     def test_a_field_that_says_there_is_none_is_not_a_contradiction(self):
         for none in ("none", "None.", "none - the brief and the code agreed.", "NONE: all matched", "n/a", "N/A - nothing", "no contradiction", "No contradiction found.", "none\u2014agreed"):
-            self.assertIsNone(fc.fc_implement.contradiction(f"Done.\nCONTRADICTION: {none}\n"), none)
-            self.assertIsNone(fc.fc_implement.contradiction(f"Done.\n**CONTRADICTION:** {none}\n"), none)
+            self.assertIsNone(fc.fc_implement.fc_attempt.contradiction(f"Done.\nCONTRADICTION: {none}\n"), none)
+            self.assertIsNone(fc.fc_implement.fc_attempt.contradiction(f"Done.\n**CONTRADICTION:** {none}\n"), none)
         for real in ("the brief says none exist / a.txt:1 defines one", "nonexistent file a.txt / brief names it", "none of the exports the brief lists exist / a.txt:1",
                      "brief says no contradiction is possible / code shows one, a.txt:1", "n/aplan / x"):
-            self.assertEqual(fc.fc_implement.contradiction(f"CONTRADICTION: {real}"), real, real)
+            self.assertEqual(fc.fc_implement.fc_attempt.contradiction(f"CONTRADICTION: {real}"), real, real)
 
 
 class AutoReflect(unittest.TestCase):

@@ -8,7 +8,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_accounts, fc_choice, fc_claude, fc_core, fc_hooks, fc_links
+import fc_accounts, fc_browser, fc_choice, fc_claude, fc_config, fc_core, fc_hooks, fc_links, fc_machines, fc_turnhost
 
 WORK, OTHER, CODEX = "a" + "1" * 16, "a" + "2" * 16, "a" + "3" * 16
 HERE = {"HERDR_ENV": "1", "HERDR_SOCKET_PATH": "/s", "HERDR_PANE_ID": "w1:p1"}
@@ -24,6 +24,10 @@ class Choice(unittest.TestCase):
         shell = self.home / "shell"  # the person's: it reads its startup file, then runs what `-c` gives it
         shell.write_text('#!/bin/sh\ntouch "$HOME/asked"\n[ -f "$HOME/profile" ] && . "$HOME/profile"\neval "$4"\n'); shell.chmod(0o755)
         os.environ["SHELL"] = str(shell)
+        self.asked, self.problem = [], None  # what each machine was asked, and what it answers
+        def problem(host, models, workspace): self.asked.append((host, models, workspace)); return self.problem and f"{host} cannot build: {self.problem}."
+        tailnet = {"Self": {"DNSName": "here.t.ts.net."}, "Peer": {n: {"DNSName": f"{n}.t.ts.net."} for n in ("air", "box", "mini")}}
+        for p in (mock.patch.object(fc_turnhost, "problem", problem), mock.patch.object(fc_browser, "tailscale_status", return_value=tailnet)): p.start(); self.addCleanup(p.stop)
         self.proj = Path(tempfile.mkdtemp()) / "shop"; (self.proj / "results" / "crew").mkdir(parents=True)
 
     def run_cmd(self, *args):
@@ -64,6 +68,37 @@ class Choice(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
             for args in (("new",), ("set", m, "--machine", "here")): self.assertTrue(self.refused("manager", *args).startswith("This is the person's to decide"))
         self.assertEqual(fc_choice.file().read_text(), before)
+
+    def config(self, **cfg):
+        path = fc_config.CONFIG_PATH; path.parent.mkdir(parents=True, exist_ok=True); self.addCleanup(path.unlink, missing_ok=True)
+        path.write_text(cfg.pop("text", None) or json.dumps(cfg))
+
+    def test_a_machine_that_is_not_ready_is_refused_with_the_reason_and_only_the_ones_just_named_are_asked(self):
+        self.config(models={"implementer": "pi:x/one", "fallback": "codex"})
+        m = self.new("--machine", "here", "--machine", "air")["id"]
+        self.assertEqual(self.asked, [("air", ["codex", "pi:x/one"], "default")])
+        self.asked.clear(); self.run_cmd("manager", "set", m, "--account", f"codex={CODEX}"); self.assertEqual(self.asked, [])
+        before, self.problem = fc_choice.file().read_text(), "Codex is not signed in there"
+        self.assertEqual(self.refused("manager", "new", "--machine", "air"), "air cannot build: Codex is not signed in there.")
+        self.assertEqual(self.refused("manager", "set", m, "--machine", "box"), "box cannot build: Codex is not signed in there.")
+        self.assertEqual(self.asked[-1], ("box", ["pi:x/one"], "default"))  # Codex has a chosen account now, so its work stays on this Mac
+        self.assertEqual(fc_choice.file().read_text(), before)
+        self.asked.clear(); self.config(text="{"); self.run_cmd("manager", "set", m, "--machine", "here"); self.run_cmd("manager", "show", m)  # neither needs the config
+        self.assertEqual(self.asked, []); self.assertTrue(self.refused("manager", "new", "--machine", "air"))
+
+    def test_a_name_of_a_machine_becomes_the_host_the_config_names_and_the_choice_reads_as_the_ids_of_fleet(self):
+        self.config(browser_host="me@air")
+        with mock.patch.object(fc_machines, "other", lambda m: {"id": m[1]}), mock.patch.object(fc_machines, "this_mac", lambda: {"id": "here"}), \
+                mock.patch.object(fc_machines, "machine_of", lambda host, status: fc_machines.tailnet_entry(host, status)):
+            ids = lambda: [m["id"] for m in fc_machines.machines()["machines"]]
+            for named, hosts, shown in ((("air",), ["me@air"], ["air"]), (("air.t.ts.net", "AIR", "here.t.ts.net"), ["me@air", "here"], ["air", "here"]), (("you@air.t.ts.net",), ["you@air.t.ts.net"], ["air"]),
+                                        (("me@box",), ["me@box"], ["box"]), (("box",), ["me@box"], ["box"]), (("mini.t.ts.net",), ["mini.t.ts.net"], ["mini.t.ts.net"]), (("mini",), ["mini.t.ts.net"], ["mini.t.ts.net"])):
+                with self.subTest(named):
+                    m = self.new(*(w for n in named for w in ("--machine", n)))["id"]
+                    self.assertEqual((fc_choice.read(m)["machines"], fc_choice.choice(m)["machines"]), (hosts, shown))
+                    self.assertLessEqual(set(shown), set(ids()))
+            self.config(browser_host="mini")  # the id the app knows a machine by does not change with the config
+            self.assertEqual(ids(), ["here", "mini.t.ts.net", "air", "box"])
 
     def test_apply_sets_a_chosen_accounts_folder_and_takes_out_only_the_tokens_nothing_else_reads(self):
         m = self.new("--account", f"claude={WORK}")["id"]
@@ -147,7 +182,7 @@ class Choice(unittest.TestCase):
         os.environ["COMPOSE_MANAGER_ID"] = m
         (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "w1:p1", "id": m}))
         fleet = lambda: json.loads(self.run_cmd("fleet", "--json", "--state", "--repo", str(self.proj)))
-        for text in ("{", "[]", json.dumps({"managers": {m: {"accounts": {"claude": "../x"}}}}), json.dumps({"managers": {m: {"accounts": {}, "machines": []}}})):
+        for text in ("{", "[]", json.dumps({"managers": {m: {"accounts": {"claude": "../x"}}}}), json.dumps({"managers": {m: {"accounts": {}, "machines": []}}}), json.dumps({"managers": {m: {"accounts": {}, "machines": ["air"], "ids": {"air": "-x"}}}})):
             fc_choice.file().write_text(text)
             with self.subTest(text):
                 self.assertIn("managers.json is not what compose wrote", self.refused("projects"))

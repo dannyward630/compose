@@ -100,11 +100,12 @@ The same state holds four fields for the Mac app.
 `stage` is the step the feature is at (`shape`, `plan`, `design`, `build`, `review`, `verify` or `ship`), with its `index` from 0 to 6, a `note`, and whether it `waits` on the product owner.
 A feature is in `build` from the moment its first task runs, and in `verify` while a `compose verify` or a verify teammate works on it, even with tasks still unbuilt.
 `team` lists who is on the project, each with a `role` (`lead`, `planner`, `designer`, `tests`, `builder`, `verify` or `other`), a `name`, a `count`, a `status` (`needs_you`, `stuck`, `working`, `paused`, `done` or `idle`; one who asked or is blocked is `needs_you` only when that reaches the product owner, as in the waiting list, and `stuck` when it waits on the team lead), what it is `doing`, `since` when, and its `session` (the last two `null` when it has none).
-The tasks running now are one `builder` entry with their `count`, the paused ones another, and each failed task one of its own that is `stuck`; a task nobody works on (held, blocked, not started) is not on the team.
+The tasks running now are one `builder` entry for each machine with their `count`, the paused ones likewise, and each failed task one of its own that is `stuck`; a task nobody works on (held, blocked, not started) is not on the team.
 A teammate or implementer compose stopped because the Mac is overloaded is `paused`, not `working`, and a `paused` designer or verify teammate still holds the `stage`.
 Every entry also has `tasks`, `[]` for every role but `builder`, where it has one element for each implementer the entry counts, in the board's order.
 Each element has the task's `id`, its Linear `issue` (`""` when it has none), its `title`, the `attempt` it is on, `since` when it started (`null` when unrecorded), and `agent`, the name compose gives its agent in the terminal host.
-`agent` is a name, not a claim that the agent runs: an implementer that runs headless has none by that name.
+`agent` is a name, not a claim that the agent runs: an implementer that runs headless, or on another machine, has none by that name.
+A `builder` entry also has `machine`: the `id` that `compose fleet --machines` gives the machine its implementers work on, `null` for this Mac.
 A running `compose verify` is a `verify` entry with no name, unless a verify teammate is listed already.
 A hand tester (`handtest`, `handtest-qa`) counts as a verify teammate, and a role with a suffix as its family: `planner-895` is a `planner`, `design-003` a `designer`.
 Each story also has a `team`, with entries shaped as the project's, and `waits`.
@@ -133,6 +134,7 @@ Folders of one repository print its projects once: `asked` is the first of them 
 `compose fleet --machines` prints how this Mac, the browser and verify hosts and the machines managers build on are doing, for a panel to poll; it writes nothing and moves no load hold.
 The browser and verify hosts are those `config.json` names, at its top level or in the active workspace, with `BP_HOST` in the environment in place of the browser host: one that only a project's verify.json sets is not listed.
 The machines managers build on are all those a choice in `managers.json` names ([the managers](config.md#the-managers)), this Mac left out.
+A machine's `id` is the one those records hold, so that it stays the same when the config names the machine another way, else its host without the user.
 `uses` says what compose sends to a machine, any of `browser`, `verify` and `build`: one that is named for several is listed once.
 Each machine has a `state`: `online`, `offline` (Tailscale says so, with `last_seen`; it is not contacted) or `silent` (ssh failed or took over 6 seconds).
 Its `cores`, `load` and `memory` are `null` when they were not read.

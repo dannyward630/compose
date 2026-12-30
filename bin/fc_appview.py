@@ -132,14 +132,17 @@ def _shed(proj):
     return {Path(r["cwd"]).name for r in fc_shed.stopped_in(proj) if r["kind"] == "implementer" and r.get("cwd")}
 
 def _builders(proj, rows, shed=frozenset()):
-    """The implementers of `rows` as team entries: one for the running, one for the paused, one for each failed. The whole board
-    and each story group them alike. A running one whose task is in `shed` is paused."""
+    """The implementers of `rows` as team entries: one for the running and one for the paused of each machine, one for each failed. `machine` is the id
+    of the machine (fc_machines), None for this Mac. The whole board and each story group them alike. A running one whose task is in `shed` is paused."""
     out = []
     builders = ["paused" if _builder(r) == "working" and r["id"] in shed else _builder(r) for r in rows]
     for status, doing in (("working", "building"), ("paused", "paused")):
-        if on := [r for r, b in zip(rows, builders) if b == status]:
-            out.append(_member("builder", "", status, f"{len(on)} {doing}", count=len(on), tasks=[_task(proj, r) for r in on]))
-    return out + [_member("builder", r["id"], "stuck", f"{r['id']} {r['state'].replace('_', ' ')}, attempt {r['attempts']}", tasks=[_task(proj, r)])
+        by_machine = {}
+        for r, b in zip(rows, builders):
+            if b == status:
+                by_machine.setdefault(r.get("machine"), []).append(r)
+        out += [{**_member("builder", "", status, f"{len(on)} {doing}", count=len(on), tasks=[_task(proj, r) for r in on]), "machine": m} for m, on in by_machine.items()]
+    return out + [{**_member("builder", r["id"], "stuck", f"{r['id']} {r['state'].replace('_', ' ')}, attempt {r['attempts']}", tasks=[_task(proj, r)]), "machine": r.get("machine")}
                   for r in rows if _builder(r) == "stuck"]
 
 def on_stories(proj, stories, rows, team, items, parents):

@@ -520,7 +520,9 @@ If your own `~/.codex/hooks.json` is a link, run `compose setup` once more after
 ## The managers
 
 The choice of each manager made with `compose manager new` is in `managers.json` beside the access record.
-It holds `{"managers": {"m<16 hex>": {"accounts": {"claude": "a<16 hex>"}, "machines": ["here", "<name>"]}}}`: a program that is not named uses its own sign-in, and no `machines` means this Mac.
+It holds `{"managers": {"m<16 hex>": {"accounts": {"claude": "a<16 hex>"}, "machines": ["here", "<host>"], "ids": {"<host>": "<id>"}}}}`: a program that is not named uses its own sign-in, and no `machines` means this Mac.
+A machine is stored as the host `ssh` is given, and `ids` holds the `id` of `compose fleet --machines` for one whose id is not simply its host without the user.
+`compose run` gives the manager's tasks to these machines and to no other, this Mac only when `here` is among them, and each uses its own sign-ins and keys; a task whose program has a chosen account stays on this Mac ([build machines](cli.md#build-machines)).
 A manager's terminal carries its id in `COMPOSE_MANAGER_ID`, and each terminal compose opens for its team gets it too.
 Every compose command and hook that finds the id points each program with a chosen account at that account's folder, and takes out the variables that only that program reads for a sign-in: `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` for Claude Code, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for Codex.
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and `XAI_API_KEY` stay for pi, OpenCode and your project's own tests, and are emptied only for the program itself when it starts on an added account; compose leaves the emptied ones out again when it starts pi, OpenCode or a project's tests from there.

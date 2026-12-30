@@ -51,16 +51,20 @@ def clear_clone(proj, tid, wt):
         return
     shutil.rmtree(wt)
 
+def placed(meta):
+    """What the result of a task says of the machine it is worked on: nothing for this Mac."""
+    return {"machine": meta["machine"]} if meta.get("machine") else {}
+
 def failed_record(meta, wt, base_name, log, attempts, cost, seconds):
     """The result of a pause whose snapshot failed: `failed`, no branch, and `snapshot_failed` naming the clone that kept the edits."""
     return {"id": meta["id"], "title": meta.get("title"), "status": "failed", "model": meta["model"], "attempts": attempts,
-            "seconds": seconds, "cost": round(cost, 6), "branch": "-", "base": base_name, "worktree": str(wt), "snapshot_failed": True, "log": log}
+            "seconds": seconds, "cost": round(cost, 6), "branch": "-", "base": base_name, "worktree": str(wt), "snapshot_failed": True, "log": log, **placed(meta)}
 
 def paused_record(meta, base_name, log, attempts, cost, seconds, started, block):
     """The result of a task a hold stopped: `paused`, no branch, the kept work (`block`: ref, base, files, at, reason) under `paused`."""
     return {"id": meta["id"], "title": meta.get("title"), "status": "paused", "model": meta["model"], "attempts": attempts,
             "started_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)), "seconds": seconds, "cost": round(cost, 6),
-            "branch": "-", "base": base_name, "log": log, "paused": block}
+            "branch": "-", "base": base_name, "log": log, "paused": block, **placed(meta)}
 
 def paused_result(repo, proj, meta, wt, base, base_name, log, attempts, cost, started, reason):
     """A task a hold stopped mid-flight: its work kept on a ref, its worktree removed, the result written as `paused`

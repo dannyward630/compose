@@ -1,12 +1,12 @@
 import hermetic  # first: no test sees the real home
-import base64, io, json, os, subprocess, sys, tarfile, tempfile, threading, time, unittest
+import base64, contextlib, io, json, os, subprocess, sys, tarfile, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 # tests/test_modules.py fails a test file without the next line
 os.environ["HERDR_ENV"] = ""
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
-import fc_config, fc_core, fc_models, fc_proc, fc_readguard, fc_turnhost, fc_vhost  # noqa: E402
+import fc_accounts, fc_choice, fc_config, fc_core, fc_implement, fc_models, fc_proc, fc_readguard, fc_turnhost, fc_vhost  # noqa: E402
 
 # A stand-in for ssh: the "host" is a second folder with a HOME and an environment of its own, as a real login has: nothing of this process's gets there.
 # <host>/down makes it fail as an unreachable host does. With <host>/cut there, a turn's connection dies as soon as pi has started, or, when that file
@@ -191,7 +191,7 @@ class Turn(Host):
                 time.sleep(0.05)
             fc_proc.pause_task("T1")
         self.addCleanup(fc_proc.resume_task, "T1"); self.addCleanup(setattr, fc_proc.TASK, "id", None)
-        for how, raised in (("", RuntimeError), ("wait", fc_proc.Paused)):  # the network goes; a pause here ends ssh
+        for how, raised in (("", fc_turnhost.Lost), ("wait", fc_proc.Paused)):  # the network goes; a pause here ends ssh
             with self.subTest(raised.__name__):
                 (self.host / "pids").unlink(missing_ok=True)
                 (self.host / "cut").write_text(how)
@@ -358,6 +358,176 @@ class Place(unittest.TestCase):
         with mock.patch.object(fc_turnhost, "_why_not", return_value=None), self.assertRaises(RuntimeError):
             self.place([("node_modules/x", b"x")])
         self.assertEqual(list(self.outside.iterdir()), [])
+
+
+class Pick(unittest.TestCase):
+    def test_the_machine_with_the_fewest_live_tasks_takes_it_and_the_first_named_on_a_tie(self):
+        pick = fc_turnhost.pick
+        self.assertEqual(pick(["air", "here", "box"], {}, ""), "air")
+        self.assertEqual(pick(["air", "here", "box"], {"air": 2, "here": 1, "box": 1}, ""), "here")
+        self.assertEqual(pick(["air", "here"], {"here": 9}, "Codex runs on an account of this Mac"), "here")
+        with self.assertRaisesRegex(ValueError, "^Codex runs on an account of this Mac, and .*may not run on this Mac"):
+            pick(["air"], {}, "Codex runs on an account of this Mac")
+        with self.assertRaisesRegex(ValueError, "^No machine"):
+            pick([], {}, "")
+
+
+ACCOUNT, MANAGER = "a" + "1" * 16, "m" + "1" * 16
+
+
+class Machines(unittest.TestCase):
+    """The machines of a manager answer from `self.lacking`, {host: a model it cannot run}."""
+    def setUp(self):
+        self.asked, self.said, self.lacking = [], [], {}
+        def problem(host, models, workspace):
+            self.asked.append((host, tuple(models)))
+            return f"{host} cannot build: no {self.lacking[host]}." if self.lacking.get(host) in models else None
+        os.environ.pop("CODEX_HOME", None)
+        for p in (mock.patch.object(fc_turnhost, "problem", problem), mock.patch.object(fc_core, "say", self.said.append)):
+            p.start(); self.addCleanup(p.stop)
+
+    def manager(self, *machines, **more):
+        fc_choice.file().parent.mkdir(parents=True, exist_ok=True)
+        fc_choice.file().write_text(json.dumps({"managers": {MANAGER: {"accounts": {}, **({"machines": list(machines)} if machines else {}), **more}}}))
+        os.environ["COMPOSE_MANAGER_ID"] = MANAGER
+        return fc_turnhost.spread()
+
+    def codex_on_an_account(self):
+        os.environ["CODEX_HOME"] = str(fc_accounts.home(ACCOUNT))
+
+
+class Spread(Machines):
+    def test_a_session_with_no_manager_and_a_manager_with_no_machines_have_none(self):
+        os.environ.pop("COMPOSE_MANAGER_ID", None)
+        self.assertIsNone(fc_turnhost.spread())
+        self.assertIsNone(self.manager())
+        self.assertEqual(self.asked, [])
+
+    def test_each_machine_is_asked_once_and_one_that_is_not_ready_is_said_and_gets_nothing(self):
+        self.codex_on_an_account()
+        self.lacking = {"box": "m2"}
+        s, tasks = self.manager("me@air", "box"), [{"id": "1", "model": "m1", "files": []}]
+        self.assertIsNone(s.start(Path("/none"), tasks, {"m1", "m2", "codex", None}))
+        self.assertEqual(sorted(self.asked), [("box", ("m1", "m2")), ("me@air", ("m1", "m2"))])  # Codex's work never leaves this Mac
+        self.assertEqual(len(self.said), 1); self.assertIn("box cannot build: no m2.", self.said[0])
+        self.assertEqual([s.take(t, "m1", False) for t in "12"], ["me@air"] * 2)
+        self.assertEqual((len(self.asked), s.name("me@air"), s.name("here")), (2, "air", None))
+        self.lacking["me@air"] = "m3"  # of a task that joined the run: it is asked for that model alone
+        with self.assertRaisesRegex(ValueError, "No machine"):
+            s.take("3", "m3", False)
+        self.assertEqual(self.asked[2:], [("me@air", ("m3",))])
+
+    def test_a_run_no_task_of_which_may_run_anywhere_says_why(self):
+        self.lacking = {"air": "m1"}
+        self.assertIn("No machine", self.manager("air").start(Path("/none"), [{"id": "1", "model": "m1", "files": []}], {"m1"}))
+        self.lacking = {}
+        self.codex_on_an_account()
+        codex, installs = {"id": "1", "model": "codex", "files": []}, {"id": "2", "model": "m1", "files": ["package.json"]}
+        why = self.manager("air").start(Path("/none"), [codex, installs], {"codex", "m1"})
+        self.assertIn("Codex", why); self.assertIn("install", why)
+        self.assertIsNone(self.manager("air").start(Path("/none"), [codex, {**codex, "delete": ["old"]}], {"codex"}))  # a deletion takes no turn
+        self.assertIsNone(self.manager("here", "air").start(Path("/none"), [codex, installs], {"codex", "m1"}))
+
+    def test_a_task_counts_on_its_machine_until_it_ends_or_moves(self):
+        s = self.manager("here", "air")
+        self.assertEqual([s.take(t, "m1", False) for t in "123"], ["here", "air", "here"])
+        s.leave("1"); s.leave("1"); s.leave("3")
+        self.assertEqual(s.take("2", "m1", True), "here")  # what may install stays on this Mac
+        self.assertEqual(s.take("4", "m1", False), "air")
+
+
+class Task(Machines):
+    """fc_implement.run_task with everything but its turns quiet. `self.turns` lists each as (machine, model, session, prompt); `self.ends` holds how each
+    ends: an exception, or None for an edit. The task's test passes after a turn that ended with None."""
+    def setUp(self):
+        super().setUp()
+        impl, self.proj = fc_implement, Path(tempfile.mkdtemp()).resolve() / ".compose" / "p"
+        (self.proj / "results").mkdir(parents=True)
+        self.turns, self.ends, self.installs, self.green = [], [], [], False
+        ok = lambda out="": subprocess.CompletedProcess("c", 0, out, "")
+        def turn(host, wt, model, prompt, session, task, timeout):
+            self.turns.append((host, model, session, prompt))
+            self.running = json.loads((self.proj / "results" / "7.json").read_text())
+            if end := self.ends.pop(0):
+                raise end
+            self.green = self.ends == []
+            return "s1", "done", 1, {"cost": 0.0, "tokens_in": 0, "tokens_out": 0}
+        for mod, name, value in ((impl.fc_core, "sh", ok()), (impl.fc_worktree, "task_prefix", "p/"), (impl.fc_worktree, "ready_checkout", None), (impl, "task_base", ("HEAD", "base")),
+                                 (impl.fc_worktree, "replace_branch", ""), (impl.fc_pause, "clear_clone", None), (impl.fc_pause, "carry_over", []), (impl.fc_pause, "snapshot", ("ref", [])),
+                                 (impl.fc_libapi, "section", ""), (impl.fc_trailpack, "trail_pack", ""), (impl.fc_reads, "resolve", ([], [])), (impl.fc_reads, "grounding", ([], "")),
+                                 (impl.fc_readguard, "write_guard", None), (impl.fc_readguard, "refused", 0), (impl.fc_figma, "code_nodes", []), (impl.fc_green, "tree_of", "sha"),
+                                 (impl.fc_green, "taken", ""), (impl.fc_green, "record", None), (impl.fc_gate, "branch_budget", (0, [], [])), (impl.fc_gate, "after_checks", []),
+                                 (impl.fc_worktree, "dirty_paths", []), (impl.fc_worktree, "adopt_installs", None), (impl.fc_format, "format_files", []), (impl.fc_linear, "linear_event", None),
+                                 (impl.fc_reader, "read_failure", ("", None)), (impl.fc_fleet, "close_task", None), (impl.fc_fast, "workflow", None), (impl.fc_layers, "before_roll_up", None)):
+            p = mock.patch.object(mod, name, return_value=value); p.start(); self.addCleanup(p.stop)
+        for mod, name, fake in ((impl, "implementer", lambda wt, model, prompt, session, task, timeout: turn("here", wt, model, prompt, session, task, timeout)),
+                                (fc_turnhost, "turn", turn), (impl.fc_readguard, "installers", lambda wt, files: self.installs),
+                                (impl, "run_test", lambda meta, wt: subprocess.CompletedProcess("t", 0 if self.green else 1, "", ""))):
+            p = mock.patch.object(mod, name, fake); p.start(); self.addCleanup(p.stop)
+
+    def go(self, spread, *ends, model="m1", attempts=3, fallback="codex"):
+        self.ends, self.green = list(ends), False
+        (self.proj / "results" / "7.json").unlink(missing_ok=True)
+        task = {"id": "7", "title": "T", "files": ["a.js"], "protected": ["a.test.js"], "model": model, "body": "Do it.", "test": "t"}
+        with mock.patch.object(fc_models, "fallback_for", lambda m: fallback if m == model else None):
+            got = fc_implement.run_task(self.proj.parent.parent, self.proj, task, attempts, **({"spread": spread} if spread else {}))
+        self.assertEqual(json.loads((self.proj / "results" / "7.json").read_text()), json.loads(json.dumps(got)))
+        return got
+
+    def test_a_task_keeps_its_machine_for_all_its_turns_and_its_result_names_it_only_when_it_is_not_this_mac(self):
+        got = self.go(self.manager("me@air", "here"), RuntimeError("x"), None)
+        self.assertEqual(([t[0] for t in self.turns], got["status"], got["machine"], self.running["machine"]), (["me@air"] * 2, "passed", "air", "air"))
+        for spread in (self.manager("here", "air"), None):
+            self.assertNotIn("machine", self.go(spread, None)); self.assertNotIn("machine", self.running)
+            self.assertEqual(self.turns[-1][0], "here")
+
+    def test_a_fallback_on_a_chosen_account_comes_to_this_mac_or_stops_and_never_runs_on_the_others_own_sign_in(self):
+        self.codex_on_an_account()
+        limited = fc_models.RateLimited({"cost": 0.0, "tokens_in": 0, "tokens_out": 0}, "rate-limited")
+        got = self.go(self.manager("air"), limited)
+        self.assertEqual(([t[:2] for t in self.turns], got["status"], got["model"]), ([("air", "m1")], "failed", "m1"))
+        self.assertIn("Codex runs on the account", got["log"][-1]["stop"])
+        self.turns.clear()
+        with mock.patch.object(fc_vhost, "reachable", lambda host: host == "air"), mock.patch.dict(os.environ, {"COMPOSE_HOST_WAIT": "0"}):  # this Mac is not waited for
+            got = self.go(self.manager("air", "here"), fc_turnhost.Lost("the line went"), limited, None)
+        self.assertEqual(([t[:2] for t in self.turns], got["status"], "machine" in got), ([("air", "m1"), ("air", "m1"), ("here", "codex")], "passed", False))
+
+    def test_a_task_that_may_install_ends_before_any_turn_when_this_mac_is_not_allowed(self):
+        self.installs = ["npm"]
+        got = self.go(self.manager("air"))
+        self.assertEqual((self.turns, got["status"], got["attempts"]), ([], "failed", 0))
+        self.assertIn("install", got["log"][-1]["stop"])
+
+    def test_a_lost_connection_is_waited_out_and_spends_no_attempt(self):
+        answers, lost = iter([False, True, True]), fc_turnhost.Lost("the line went")
+        with mock.patch.object(fc_vhost, "reachable", lambda host: next(answers)), mock.patch.dict(os.environ, {"COMPOSE_HOST_POLL": "0"}):
+            got = self.go(self.manager("air"), None, lost, lost, None, attempts=2)
+        self.assertEqual((got["status"], got["attempts"], [t[2] for t in self.turns]), ("passed", 2, [None, "s1", None, None]))
+        self.assertTrue(self.turns[2][3].startswith(self.turns[0][3]))  # the session may hold half a turn whose edits are gone: a fresh one, with the whole brief
+        self.assertIn("The test still fails", self.turns[2][3])
+        self.assertIn("7 waiting on air", self.said)
+
+    def test_a_machine_that_never_comes_back_ends_its_task_alone(self):
+        for reachable, turns in ((False, 1), (True, fc_turnhost.LOSSES)):
+            with self.subTest(reachable=reachable), mock.patch.object(fc_vhost, "reachable", return_value=reachable), mock.patch.dict(os.environ, {"COMPOSE_HOST_WAIT": "0"}):
+                self.turns.clear()
+                got = self.go(self.manager("air"), *[fc_turnhost.Lost("the line went")] * 9)
+                self.assertEqual((got["status"], got["attempts"], len(self.turns)), ("failed", 0, turns))
+                self.assertIn("air", got["log"][-1]["stop"])
+
+    def test_a_pause_and_a_stop_end_the_wait_at_once(self):
+        self.addCleanup(fc_proc.resume_task, "7"); self.addCleanup(fc_proc.STOP.clear)
+        for end in (lambda: fc_proc.pause_task("7"), fc_proc.STOP.set):
+            def unreachable(host):
+                threading.Timer(0.1, end).start()
+                return False
+            began = time.monotonic()
+            with mock.patch.object(fc_vhost, "reachable", unreachable), mock.patch.dict(os.environ, {"COMPOSE_HOST_POLL": "30"}), \
+                    contextlib.suppress(fc_proc.Stopped):
+                got = self.go(self.manager("air"), fc_turnhost.Lost("the line went"))
+                self.assertEqual((got["status"], got["machine"]), ("paused", "air"))
+            self.assertLess(time.monotonic() - began, 10)
+            fc_proc.resume_task("7")
 
 
 class Ready(Host):

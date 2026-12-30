@@ -76,6 +76,20 @@ def run(cmd, cwd=None, env=None, timeout=None, input=None, keep=None, stdin=None
                 TASK_GROUPS.get(tid, set()).discard(p.pid)
 
 
+def rest(seconds):
+    """time.sleep that ends at once when the run is stopped or the calling thread's task is paused, raising what `run` does."""
+    until = time.monotonic() + seconds
+    while True:
+        if STOP.is_set():
+            raise Stopped
+        if getattr(TASK, "id", None) in PAUSED:
+            raise Paused
+        left = until - time.monotonic()
+        if left <= 0:
+            return
+        STOP.wait(min(left, 0.5))
+
+
 def run_limited(cmd, cwd=None, env=None, timeout=None, keep=None):
     """`run` for a check or a case, where passing the limit is a failure to report, not a crash: the CompletedProcess has exit 124 (as
     `timeout(1)`), the output printed before the kill, and a last stderr line naming the limit. Raises Stopped after the stop."""

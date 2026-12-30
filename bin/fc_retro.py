@@ -14,7 +14,7 @@ NEXT = {"code": "the implementer had the facts and still missed: re-split into s
         "brief": "the brief contradicts the code: fix the brief inside a change of course, then run the task once more (7, 8).",
         "scope": "the test passed but the change broke a limit: cut the task so its named files hold the whole change, or raise the limit the brief rests on (2, 7).",
         "harness": "compose or a provider failed, not the code: resume or run again; a repeat is a tool bug for the toolsmith, never a re-split.",
-        "environment": "the base or the chain is the problem: fix it (the test fails before any change, or the chain no longer rebases), then run again."}
+        "environment": "the base, the chain or the machine is the problem: fix it (the test fails before any change, the chain no longer rebases, or no machine may take the task), then run again."}
 PASSED = ("passed", "already_green", "unproven", "hand_done")
 
 
@@ -28,7 +28,7 @@ def kind_of(result):
         return "scope"
     if s in ("payment_required", "interrupted"):
         return "harness"
-    if s in ("broken_base", "unchained"):
+    if s in ("broken_base", "unchained") or (result.get("log") or [{}])[-1].get("stop"):  # the last: no machine may go on with it (fc_implement.run_task)
         return "environment"
     return "code" if any("test_exit" in e for e in result.get("log") or []) else "harness"
 
@@ -44,6 +44,8 @@ def attempt_lines(result):
     out = []
     for e in result.get("log") or []:
         n = e.get("attempt")
+        if e.get("stop"):
+            out.append(e["stop"])
         if n is None:
             continue
         if e.get("rate_limited"):

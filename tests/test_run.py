@@ -90,7 +90,7 @@ R = fc.fc_run
 
 
 class RunLoadGate(unittest.TestCase):
-    def go(self, script, tasks=("001",), force=False, block=None, env=False, reviews=None):
+    def go(self, script, tasks=("001",), force=False, block=None, env=False, reviews=None, run_task=None, ends=None):
         """Runs the queue loop; `script` is the held flag for each load reading (the last one repeats). Returns (starts, hold lines, readings)."""
         proj = Path(tempfile.mkdtemp()) / ".compose" / "p"
         (proj / "results").mkdir(parents=True)
@@ -101,7 +101,7 @@ class RunLoadGate(unittest.TestCase):
         def update(avg=None):
             calls.append(script[min(len(calls), len(script) - 1)])
             return {"held": calls[-1], "avg": 14.0}
-        def run_task(repo, proj, m, attempts):
+        def starting(repo, proj, m, attempts):
             starts.append((m["id"], calls[-1] if calls else "no load reading", len(calls)))
             for _ in range(300 if block and m["id"] == tasks[0] else 0):  # runs on until the load has been read `block` times
                 if len(calls) >= block: break
@@ -109,7 +109,7 @@ class RunLoadGate(unittest.TestCase):
             return {"id": m["id"], "title": None, "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "b"}
         patches = [mock.patch.object(fc_load, "update", update), mock.patch.object(fc_load, "off", lambda force=False: force) if not env else mock.patch.dict(os.environ, {"COMPOSE_NO_LOAD": "1"}),
                    mock.patch("os.cpu_count", return_value=8), mock.patch.object(R, "QUEUE_POLL", 0.01),
-                   mock.patch.object(R.fc_core, "say", lambda m, *a, **k: lines.append(m)), mock.patch.object(R.fc_implement, "run_task", run_task),
+                   mock.patch.object(R.fc_core, "say", lambda m, *a, **k: lines.append(m)), mock.patch.object(R.fc_implement, "run_task", run_task or starting),
                    mock.patch.object(R.fc_credit, "check", return_value=None), mock.patch.object(R, "preflight"), mock.patch.object(R, "move_behind_stack"), mock.patch.object(R.fc_proc, "keep_awake"),
                    mock.patch.object(R.fc_blockers, "released", return_value=({}, {})), mock.patch.object(R.fc_herdr, "herdr_space"),
                    mock.patch.object(R.fc_history, "record"), mock.patch.object(R.fc_fast, "run_events", return_value=[]), mock.patch.object(R.fc_ledger, "record_task"), mock.patch.object(R, "triage"),
@@ -119,9 +119,25 @@ class RunLoadGate(unittest.TestCase):
         a = SimpleNamespace(trunk="main", no_stack=True, parallel=2, attempts=1, force=force)
         with self.assertRaises(SystemExit) as e:
             R.run_tasks(proj.parent.parent, proj, metas, a)
-        self.assertEqual(e.exception.code, 0)
+        self.assertIn(ends, e.exception.code) if ends else self.assertEqual(e.exception.code, 0)
         self.lines = lines
         return starts, [l for l in lines if "holding new task starts" in l], calls
+
+    def test_a_run_asks_its_machines_first_and_stops_before_it_changes_anything_when_no_task_can_go_anywhere(self):
+        turnhost, given, asked = R.fc_turnhost, [], []
+        with mock.patch.object(turnhost, "spread", return_value=None): self.go([False])  # run_task and preflight as ever
+        R.preflight.assert_called_once(); mock.patch.stopall()
+        real = turnhost.Spread({"air": "air"})
+        def take(repo, proj, m, attempts, spread=None):
+            given.append(spread.take(m["id"], m["model"], False))
+            return {"id": m["id"], "title": None, "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "b"}
+        with mock.patch.object(turnhost, "spread", return_value=real), mock.patch.object(turnhost, "problem", side_effect=lambda h, *a: asked.append(h)):
+            self.go([False], ("001", "002"), run_task=take)
+            self.assertEqual((given, asked, real.on), (["air", "air"], ["air"], {}))  # each left its machine when it ended
+            R.preflight.assert_not_called(); R.fc_credit.check.assert_not_called(); mock.patch.stopall()  # both look at this Mac, where nothing may run
+        with mock.patch.object(turnhost, "spread", return_value=turnhost.Spread({"air": "air"})), mock.patch.object(turnhost, "problem", return_value="air cannot build: x."):
+            self.assertEqual(self.go([False], ends="nothing was cloned or run. No machine")[0], [])
+            R.move_behind_stack.assert_not_called()
 
     def test_a_run_says_the_escalated_threads_at_its_start(self):
         recs = {"t1": {"pr": 7, "bot": "greptile-apps", "path": "a.py", "line": 3, "outcome": "escalated", "why": "no task owns the line"},

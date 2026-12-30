@@ -1,6 +1,6 @@
-import json, os, re, shlex, shutil, subprocess, sys, time, uuid
+import functools, json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_accounts, fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_routerec, fc_testrule
+import fc_accounts, fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_routerec, fc_testrule, fc_turnhost, fc_vhost
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -149,8 +149,9 @@ def task_checks(cfg):
     layers run on the whole change."""
     return (cfg["task_checks"] if "task_checks" in cfg else cfg.get("checks")) or []
 
-def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
-    meta = dict(task)  # the fallback switches meta["model"]; the shared task list stays as synced
+def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag="", spread=None):
+    """One task from its clone to its result. `spread` (fc_turnhost.Spread) gives it the machine its turns run on; without one they run on this Mac, as all else always does."""
+    meta = {**task, "machine": None}  # the fallback switches meta["model"], and a machine meta["machine"]; the shared task list stays as synced
     review = fc_reviewfix.pending(proj, meta["id"]) if not tag else ""  # comments to fix: this attempt starts from the branch tip, which keeps the layer's work
     body = meta.pop("body") + (f"\n\n## Review comments to fix\n{review}" if review else "")
     delete = meta.get("delete") or []
@@ -291,13 +292,22 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         (proj / "results").mkdir(exist_ok=True)
         fc_core.atomic_write(res, json.dumps({"id": tid, "title": meta.get("title"), "status": state, "model": meta["model"],
             "attempts": spent(), "started_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)), "seconds": round(time.time() - started, 1),
-            "cost": round(cost, 6), "branch": branch, "base": base_name, "worktree": str(wt), "log": log, **fc_pause.carried(last)}, indent=2))
+            "cost": round(cost, 6), "branch": branch, "base": base_name, "worktree": str(wt), "log": log, **fc_pause.placed(meta), **fc_pause.carried(last)}, indent=2))
     progress("running")
     # A hold placed while the run cloned, based, and installed lands here, before any turn. `running` is on disk before the
     # holds are read, and `hold` writes the hold before it reads `running`: either this sees the hold, or `hold` says it runs.
     if held := fc_attempt.hold_before_turn(proj, tag, meta, res, last, wt):
         return held
-    fc_core.say(f"{tid} start   {meta.get('title', '')}  model={meta['model']}")
+    machine, stuck, lost = fc_turnhost.HERE, "", 0  # stuck: why no machine may go on with the task; lost: the connections that died in its turns
+    def place(model):  # the machine its turns with `model` run on; False when none may take them
+        nonlocal machine, stuck, lost
+        if spread:
+            (machine, stuck), lost = spread.place(meta, model, bool(managers)), 0
+            progress("running")
+        return not stuck
+    only_delete = fc_attempt.only_delete(delete, meta["files"])  # the deletion is the whole task: no model turn, one test run decides
+    only_delete or place(meta["model"])
+    fc_core.say(f"{tid} start   {meta.get('title', '')}  model={meta['model']}" + (f"  on {machine}" if meta["machine"] else ""))
     if not reset_files and not tag:  # bench runs leave Linear alone
         fc_linear.linear_event(proj, meta, "dispatched")
     rate_waits = 0
@@ -305,9 +315,12 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     fails = 0  # failed attempts on the current model
     fall = lambda: None if reset_files else fc_models.fallback_for(meta["model"])  # bench measures the named model alone
     def switch(why, next_prompt):  # hand the task to the fallback model in a fresh session (a session is bound to its model)
-        nonlocal session, prompt, fails
+        nonlocal session, prompt, fails, stuck
         model = fall()
-        fc_core.say(f"{tid} fallback {meta['model']} {why}; switching to {model}")
+        if not place(model):
+            stuck = f"{meta['model']} {why}, and its fallback {model} cannot take over: {stuck}"
+            return
+        fc_core.say(f"{tid} fallback {meta['model']} {why}; switching to {model}" + (f" on {machine}" if meta["machine"] else ""))
         log[-1]["fallback"] = {"from": meta["model"], "to": model, "why": why}  # on the attempt that triggered it
         meta["model"], session, prompt, fails = model, None, next_prompt, 0
     def failed(why, next_prompt):  # one more failed attempt: the fallback takes over after models.fallback_after of them
@@ -319,8 +332,8 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         return False
     def edited():  # a turn cut short may leave edits: they are tested before the next session reads the brief against them
         return bool(meta["files"]) and bool(fc_core.sh(["git", "status", "--porcelain", "--", *meta["files"]], wt, check=False).stdout.strip())
-    only_delete = fc_attempt.only_delete(delete, meta["files"])  # the deletion is the whole task: no model turn, one test run decides
-    while attempt < attempts:
+    afresh = lambda problems: original_prompt + "\n\nA previous attempt left edits in the files and did not pass:\n\n" + problems
+    while attempt < attempts and not stuck:
         if fc_proc.STOP.is_set():
             raise fc_proc.Stopped
         if fc_proc.task_paused(tid):
@@ -336,8 +349,12 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
             else:
                 fc_proc.TASK.id = tid  # a hold pauses the turn's commands, not the checks and tests below
                 try:
-                    session, reply, tools, usage = implementer(wt, meta["model"], prompt, session, task={"proj": proj, "meta": meta, "space": fc_fleet.SPACES.get(proj.name)},
-                                                               timeout=fc_attempt.turn_limit(meta))
+                    if lost:
+                        fc_vhost.wait_for(machine, lambda line: fc_core.say(f"{tid} {line}"))
+                    turn = implementer if machine == fc_turnhost.HERE else functools.partial(fc_turnhost.turn, machine)
+                    session, reply, tools, usage = turn(wt, meta["model"], prompt, session, task={"proj": proj, "meta": meta, "space": fc_fleet.SPACES.get(proj.name)},
+                                                        timeout=fc_attempt.turn_limit(meta))
+                    lost = 0
                 finally:
                     fc_proc.TASK.id = None
                 if fc_proc.task_paused(tid):  # a harness that swallowed the cut: the turn's edits are kept, never tested or committed
@@ -385,6 +402,20 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
                 failed("timed out", original_prompt)
             if not edited():
                 continue
+        except fc_turnhost.Lost as e:  # it says nothing of the turn, so no attempt is spent: the turn runs again once the machine answers
+            attempt, lost = attempt - 1, lost + 1
+            if lost == fc_turnhost.LOSSES:
+                stuck = f"The connection to {machine} was lost {lost} times while the task was worked on there, the last time so: {e}"
+                continue
+            fc_core.say(f"{tid} lost    {e}; the turn runs again once {machine} answers, and no attempt is spent")
+            if session is not None:  # it may hold a half turn whose edits are gone
+                session, prompt = None, afresh(prompt)
+            continue
+        except SystemExit as e:  # the machine was waited for in vain: this task ends, not the run
+            if not lost:
+                raise
+            attempt, stuck = attempt - 1, str(e)
+            continue
         except fc_models.PaymentRequired as e:
             fc_core.say(f"{tid} HALT    payment required at {e.provider}: {e.message[:120]}")
             log.append({"attempt": attempt, "payment_required": {"provider": e.provider, "message": e.message}})
@@ -408,7 +439,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
             reply, tools, usage = "", 0, {"cost": 0.0, "tokens_in": 0, "tokens_out": 0}
         n = cut or attempt
         cost, reference_cost = fc_attempt.tally(cost, reference_cost, usage)
-        found = None if cut else contradiction(reply)
+        found = None if cut else fc_attempt.contradiction(reply)
         if found:  # the brief states something the code disproves: more attempts would only work around it
             refused = fc_readguard.refused(wt) - ref_before
             log.append({"attempt": attempt, "seconds": round(time.time() - t0, 1), "tool_calls": tools, "usage": usage,
@@ -489,11 +520,15 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
             problems.append(fc_gate.advice(broke))
         status = fc_attempt.miss_status(test.returncode, over, new_docs, stray, broke, status)
         prompt = fc_reader.retry_note(log) + "\n\n".join(problems) + "\nFix it without editing protected files."
-        fresh = original_prompt + "\n\nA previous attempt left edits in the files and did not pass:\n\n" + prompt
+        fresh = afresh(prompt)
         if cut:  # the cut-short turn already counted; its session is gone, so the next one starts from the task and what it left
             prompt = fresh
         elif not failed("missed", fresh) and session is None:  # nothing to resume (Claude Code turns are one-shot): start from the task too
             prompt = fresh
+    else:  # no break: the attempts are spent, or no machine may go on
+        if stuck:
+            log.append({"stop": stuck})
+            fc_core.say(f"{tid} STOP    {stuck}")
     # Isolation guard: an implementer must never touch the main checkout. If it did (seen with opencode despite --dir),
     # revert those files and record it; the task's own result lives in its worktree branch.
     # Only this task's own files are reverted: the team lead may be editing other files in the main checkout meanwhile.
@@ -549,7 +584,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
             fc_fleet.close_task(proj, tid)
     result = {"id": tid, "title": meta.get("title"), "status": status, "model": meta["model"], "attempts": spent(),
               "started_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)), "seconds": total, "cost": round(cost, 6),
-              "reference_cost": round(reference_cost, 6), "branch": branch, "base": base_name, "worktree": str(wt), "diffstat": diff, "log": log, **({"review": True} if review else {})}
+              "reference_cost": round(reference_cost, 6), "branch": branch, "base": base_name, "worktree": str(wt), "diffstat": diff, "log": log, **fc_pause.placed(meta), **({"review": True} if review else {})}
     (proj / "results").mkdir(exist_ok=True)
     if status not in ("passed", "unproven", "already_green") and not reset_files and not tag:  # what a miss taught, for the planner, the toolsmith and the trail
         result["retrospective"] = fc_retro.record(proj, meta, result)
@@ -561,14 +596,3 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
             fc_layers.before_roll_up(repo, proj)
         fc_linear.linear_event(proj, meta, status if status in ("passed", "unproven") else "failed", result)
     return result
-
-CONTRADICTION_RE = re.compile(r"^[ \t>*_`-]*CONTRADICTION[*_`]*:[*_]*[ \t]*(.+?)[`*_ \t]*$", re.M)  # markdown around it too
-
-def says_none(text):
-    """True when a contradiction field only reports there is none: empty, or starting with none, n/a or no contradiction (`none - the brief and the code agreed.`)."""
-    return re.fullmatch(r"(?:none|n/a)(?:\s*[-\u2013\u2014.:;,!].*)?|no contradictions?\b.*|", text.strip(), re.I) is not None
-
-def contradiction(reply):
-    """The implementer's last `CONTRADICTION:` line when it found its brief wrong; the prompt's own template echoed back, or a line saying there is none, is not one."""
-    found = [x.strip() for x in CONTRADICTION_RE.findall(reply or "") if "<what the brief says>" not in x and not says_none(x)]
-    return found[-1] if found else None

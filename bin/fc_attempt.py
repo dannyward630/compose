@@ -1,4 +1,4 @@
-import json, shutil
+import json, re, shutil
 import fc_core, fc_models, fc_reads, fc_tasks
 
 def branch_name(prefix, tid, tag):
@@ -116,3 +116,14 @@ def reads_hint(refused):
     in the repo and its reads were restricted, so the user looks for the file before blaming the brief."""
     return (f"  (its reads are restricted to the task's files, the context pack and `reads:`; {refused} refused: a file or data it says is missing may "
             "exist in the repo, so name it under `reads:` in the task's compose block)") if refused else ""
+
+CONTRADICTION_RE = re.compile(r"^[ \t>*_`-]*CONTRADICTION[*_`]*:[*_]*[ \t]*(.+?)[`*_ \t]*$", re.M)  # markdown around it too
+
+def says_none(text):
+    """True when a contradiction field only reports there is none: empty, or starting with none, n/a or no contradiction (`none - the brief and the code agreed.`)."""
+    return re.fullmatch(r"(?:none|n/a)(?:\s*[-\u2013\u2014.:;,!].*)?|no contradictions?\b.*|", text.strip(), re.I) is not None
+
+def contradiction(reply):
+    """The implementer's last `CONTRADICTION:` line when it found its brief wrong; the prompt's own template echoed back, or a line saying there is none, is not one."""
+    found = [x.strip() for x in CONTRADICTION_RE.findall(reply or "") if "<what the brief says>" not in x and not says_none(x)]
+    return found[-1] if found else None

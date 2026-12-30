@@ -50,7 +50,7 @@ def wait_for(host, say=fc_core.say):
             sys.exit(f"waiting on {host}: it still does not answer, and nothing runs on this Mac in its place. Start it, then run the command again.")
         say(f"waiting on {host}")
         waited = True
-        time.sleep(float(os.environ.get("COMPOSE_HOST_POLL", POLL)))
+        fc_proc.rest(float(os.environ.get("COMPOSE_HOST_POLL", POLL)))
     if waited:
         say(f"{host} answers again")
 

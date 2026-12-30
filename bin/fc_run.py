@@ -1,7 +1,7 @@
 import argparse, json, os, signal, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush, fc_reviewfix, fc_reviews
+import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush, fc_reviewfix, fc_reviews, fc_turnhost
 
 
 TRIAGE_BAR = ("Flag the layer only for: a change outside its listed files; hardening, flags, helpers, or abstractions the brief "
@@ -109,7 +109,8 @@ def queue_tasks(proj, tasks):
             new.append(m)
     if new and (fc_tasks.run_marker(proj) or {}).get("closed"):
         sys.exit(stop + ",".join(m["id"] for m in new))
-    preflight({m["model"] for m in new} | {fc_models.fallback_for(m["model"]) for m in new})  # here, where a wrong model stops only this command
+    if not (spread := fc_turnhost.spread()) or fc_turnhost.HERE in spread.machines:
+        preflight({m["model"] for m in new} | {fc_models.fallback_for(m["model"]) for m in new})  # here, where a wrong model stops only this command
     for m in new:
         fc_core.atomic_write(queue / f"{m['id']}.json", json.dumps(m))
         fc_core.say(f"{m['id']} queued  added to the live run (pid {pid}); it starts once its `after` tasks have passed")
@@ -246,10 +247,16 @@ def run_tasks(repo, proj, tasks, a):
         return queue_tasks(proj, tasks)
     fc_update.refuse_while_verifying(proj, repo)  # the run links the stack in the CLI worktree a verify stands on
     fc_proc.keep_awake()  # a run lasts hours; a sleeping Mac stops every agent and fails every check that waits on a timeout
-    if why := fc_credit.check(repo, tasks, getattr(a, "parallel", None) or RUN_PARALLEL, getattr(a, "force", False)):
+    spread = fc_turnhost.spread()  # the machines the person allowed for this manager; None: this Mac alone
+    here = not spread or fc_turnhost.HERE in spread.machines  # else nothing of the implementers' runs on this Mac, a probe turn neither, and its keys pay for none
+    if here and (why := fc_credit.check(repo, tasks, getattr(a, "parallel", None) or RUN_PARALLEL, getattr(a, "force", False))):
         sys.exit("preflight stopped; nothing was cloned or run. " + why)
     models = {m["model"] for m in tasks}
-    preflight(models | {fc_models.fallback_for(m) for m in models})
+    models |= {fc_models.fallback_for(m) for m in models}
+    if spread and (why := spread.start(repo, tasks, models)):
+        sys.exit("preflight stopped; nothing was cloned or run. " + why)
+    if here:
+        preflight(models)
     move_behind_stack(repo, proj)
     a.trunk = a.trunk or fc_core.current_branch(repo)  # the branch the user started on is the stack's trunk; it is never switched
     released, still = fc_blockers.released(repo, proj, tasks, a.trunk)  # said first: which outside blockers git lets go, and why the rest hold
@@ -364,7 +371,7 @@ def run_tasks(repo, proj, tasks, a):
                     running[proof] = p
                     proving.add(proof)
                 else:
-                    running[ex.submit(fc_implement.run_task, repo, proj, metas[p], a.attempts)] = p
+                    running[ex.submit(fc_implement.run_task, repo, proj, metas[p], a.attempts, **({"spread": spread} if spread else {}))] = p
             if halt and not running:
                 break  # a payment halt: leave the rest pending, do not mark them blocked
             if not running:
@@ -392,6 +399,8 @@ def run_tasks(repo, proj, tasks, a):
                 os._exit(130)
             for f in finished:
                 p = running.pop(f)
+                if spread:
+                    spread.leave(p)
                 proving.discard(f)
                 try:
                     r = f.result()
@@ -425,7 +434,7 @@ def run_tasks(repo, proj, tasks, a):
                 events =fc_fast.run_events(proj, repo, metas[p], r)
                 cost = fc_costevent.run_event(proj, metas[p], r, events[-1]) if events else None
                 fc_ledger.record_task(repo, proj, metas[p], events + ([cost] if cost else []))
-                if r["status"] in fc_change.REFLECT_ON:  # the screen runs beside the run; dispatch never waits on it
+                if r["status"] in fc_change.REFLECT_ON and not (r.get("log") or [{}])[-1].get("stop"):  # a `stop` is about the machines, not the plan; the screen runs beside the run, dispatch never waits on it
                     reflecting.append(threading.Thread(target=reflect_task, args=(proj, r)))
                     reflecting[-1].start()
                 if pusher and r["status"] == "passed":

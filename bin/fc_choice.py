@@ -17,10 +17,11 @@ def _is_id(value):
 
 def _whole(record):
     return (all(p in fc_accounts.PROGRAMS and fc_accounts.ID.fullmatch(i) for p, i in record["accounts"].items())
-            and ("machines" not in record or (isinstance(record["machines"], list) and record["machines"] != [] and all(map(fc_config.browser_host_ok, record["machines"])))))
+            and ("machines" not in record or (isinstance(record["machines"], list) and record["machines"] != [] and all(map(fc_config.browser_host_ok, record["machines"]))))
+            and all(h in record["machines"] and fc_config.browser_host_ok(i) for h, i in record.get("ids", {}).items()))
 
 def managers() -> dict:
-    """{id: {"accounts": {program: account id}, "machines": [name, ...]}}, no `machines` for this Mac. A damaged record raises ValueError: read as no choice, it would bill another account unasked."""
+    """{id: {"accounts": {program: account id}, "machines": [host, ...], "ids": {host: id}}}, no `machines` for this Mac, and `ids` as in named(). A damaged record raises ValueError: read as no choice, it would bill another account unasked."""
     try:
         records = json.loads(file().read_text())["managers"]
         if all(_is_id(m) and _whole(r) for m, r in records.items()):
@@ -43,21 +44,28 @@ def _locked():
         yield
 
 def read(manager_id) -> dict:
-    """The choice of a manager; both empty for one with none, an id in no record, and what is no id."""
+    """The choice of a manager as its record holds it; both empty for one with none, an id in no record, and what is no id."""
     record = managers().get(manager_id, {}) if _is_id(manager_id) else {}
-    return {"accounts": dict(record.get("accounts", {})), "machines": record.get("machines")}
+    return {"accounts": dict(record.get("accounts", {})), "machines": record.get("machines"), **({"ids": record["ids"]} if "ids" in record else {})}
+
+def _plain(host):
+    return host.rsplit("@", 1)[-1]
+
+def named(record) -> dict[str, str]:
+    """{host: the id `fleet --machines` gives it} of the machines in a record: the host without its user, unless the record holds another."""
+    return {h: record.get("ids", {}).get(h, _plain(h)) for h in record.get("machines") or ()}
 
 def env(manager_id) -> dict[str, str]:
     """What the terminal of the manager is opened with."""
     return {VAR: manager_id, **{fc_accounts.PROGRAMS[p]: str(fc_accounts.home(i)) for p, i in read(manager_id)["accounts"].items()}}
 
 def choice(manager_id) -> dict | None:
-    """The choice as a person reads it, with the accounts' names; None for a manager with none."""
+    """The choice as a person and the app read it, with the accounts' names and the machines' ids; None for a manager with none."""
     got = read(manager_id)
     if not got["accounts"] and got["machines"] is None:
         return None
     names = {r["id"]: r["name"] for r in fc_accounts.accounts()}
-    return {"accounts": {p: {"id": i, "name": names.get(i)} for p, i in got["accounts"].items()}, "machines": got["machines"]}
+    return {"accounts": {p: {"id": i, "name": names.get(i)} for p, i in got["accounts"].items()}, "machines": list(named(got).values()) or None}
 
 def claimed() -> dict:
     """What a claim adds to a project's manager record: this session's manager id, when it has one."""
@@ -152,35 +160,50 @@ def check_shell(homes):
     elif changed:
         raise ValueError(f"Your shell's startup files set {', '.join(changed)}, so {names} would not run on the chosen account in a new terminal. Take that out of them, such as ~/.zshrc, then try again.")
 
-def _change(record, accounts, machines):
-    """Change `record` by the `<program>=<id>` words and the machine names given."""
+def _choose(chosen, accounts):
+    """Change `chosen`, a record's accounts, by the `<program>=<id>` words."""
     held = {r["id"]: r["program"] for r in fc_accounts.accounts()} if accounts else {}
     for word in accounts:
         program, _, account = word.partition("=")
         if program not in fc_accounts.PROGRAMS:
             raise ValueError(f"--account takes <program>=<id>, with {', '.join(fc_accounts.PROGRAMS)} as the program, not {word!r}.")
         if account == "default":
-            record["accounts"].pop(program, None)
+            chosen.pop(program, None)
         elif held.get(account) == program:
-            record["accounts"][program] = account
+            chosen[program] = account
         else:
             raise ValueError(f"There is no {fc_accounts.ROWS[program]['name']} account {account!r}: see `compose account list`.")
+
+def _meant(held, accounts, machines, chosen):
+    """`machines` as `chosen` returns them, for a manager whose accounts `held` the words `accounts` change. Not under the lock: a machine may take long to answer."""
     if bad := [m for m in machines if not fc_config.browser_host_ok(m)]:
         raise ValueError(f"{bad[0]!r} is not a machine: use `here` for this Mac, or a name ssh takes as a host.")
+    after = dict(held)
+    _choose(after, accounts)
+    return chosen(machines, after) if machines else {}
+
+def _change(record, accounts, machines):
+    """Change `record` by the `<program>=<id>` words and the machines, {host: id}."""
+    _choose(record["accounts"], accounts)
     if machines:
-        record["machines"] = list(dict.fromkeys(machines))
-        if record["machines"] == ["here"]:  # this Mac alone is what no list means
-            del record["machines"]
+        for key in ("machines", "ids"):
+            record.pop(key, None)
+        if list(machines) != ["here"]:  # this Mac alone is what no list means
+            record["machines"] = list(machines)
+            if ids := {h: i for h, i in machines.items() if i != _plain(h)}:
+                record["ids"] = ids
     check_shell({p: fc_accounts.home(i) for p, i in record["accounts"].items() if f"{p}={i}" in accounts})
 
-def new(accounts=(), machines=()):
+def new(accounts, machines, chosen):
+    machines = _meant({}, accounts, machines, chosen)
     with _locked():
         records, manager_id, record = managers(), f"m{secrets.token_hex(8)}", {"accounts": {}}
         _change(record, accounts, machines)
         _save({**records, manager_id: record})
     return manager_id
 
-def change(manager_id, accounts=(), machines=()):
+def change(manager_id, accounts, machines, chosen):
+    machines = _meant(_find(managers(), manager_id)["accounts"], accounts, machines, chosen)
     with _locked():
         records = managers()
         _change(_find(records, manager_id), accounts, machines)
@@ -210,14 +233,15 @@ def remove_account(account_id):
 
 USAGE = "new [--account <program>=<id>]... [--machine <name>]... | set <id> [--account <program>=<id>|<program>=default]... [--machine <name>]... | show <id> [--json]"
 
-def add_command(sub):
+def add_command(sub, chosen):
+    """`chosen(names, accounts)` returns {host: id} of the machines a person names, and raises ValueError when one is not ready. It lives in a higher module."""
     s = sub.add_parser("manager", help="the accounts and machines one manager and its team use: " + USAGE)
     s.add_argument("action", choices=("new", "set", "show"))
     s.add_argument("id", nargs="?", help="set, show: the manager's id")
     s.add_argument("--account", action="append", default=[], metavar="PROGRAM=ID", help="new, set: the account a program runs on, by its id in `compose account list`, or `default` for the program's own sign-in (repeatable)")
     s.add_argument("--machine", action="append", default=[], metavar="NAME", help="new, set: a machine implementers may run on, `here` for this Mac; the ones named replace the list, and `here` alone clears it (repeatable)")
     s.add_argument("--json", action="store_true", help="show: one JSON object (new prints one always)")
-    s.set_defaults(fn=cmd_manager)
+    s.set_defaults(fn=cmd_manager, chosen=chosen)
 
 def cmd_manager(a):
     changes = bool(a.account or a.machine)
@@ -227,10 +251,10 @@ def cmd_manager(a):
         if a.action != "show":
             fc_accounts._persons_own()
         if a.action == "new":
-            made = new(a.account, a.machine)
+            made = new(a.account, a.machine, a.chosen)
             print(json.dumps({"id": made, "env": env(made)}))
         elif a.action == "set":
-            change(a.id, a.account, a.machine)
+            change(a.id, a.account, a.machine, a.chosen)
             print(f"changed: {a.id}. It counts from the next command; the manager itself changes account when it is started again.")
         else:
             _find(managers(), a.id)
