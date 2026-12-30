@@ -65,5 +65,5 @@ def cmd_key(a):
         except Exception:  # it took too long, or Claude Code's own settings cannot be read
             state = "failed"
         if state not in ("ok", "done"):
-            sys.exit("The token works and is saved, but Claude Code could not add Framelink, which reads the files.")
+            return print("The token works and is saved, but Claude Code could not add Framelink, which reads the files.", file=sys.stderr)  # exit 0: the token is saved, and the app shows 1 as a refusal
     print(f"Saved. The {word} works" + (", but it has no credit left." if state == "no_credit" else "."), file=sys.stderr)

@@ -146,7 +146,7 @@ class Key(unittest.TestCase):
         self.run_key("figma", answer=(403, {}))
         self.assertEqual(self.added(), 0)
         self.claude(adds=False)
-        self.assertEqual(self.run_key("figma", answer=works), (1, "The token works and is saved, but Claude Code could not add Framelink, which reads the files."))
+        self.assertEqual(self.run_key("figma", answer=works), (0, "The token works and is saved, but Claude Code could not add Framelink, which reads the files."))
         self.assertEqual((self.env.read_text(), self.added()), (f"FIGMA_API_KEY={KEY}\n", 1))
         self.claude()
         for _ in range(2):  # the second time it is there
@@ -155,7 +155,7 @@ class Key(unittest.TestCase):
         self.no_key_in((Path.home() / "asked").read_text())
 
     def test_a_framelink_step_that_breaks_or_hangs_ends_in_its_sentence(self):
-        failed = (1, "The token works and is saved, but Claude Code could not add Framelink, which reads the files.")
+        failed = (0, "The token works and is saved, but Claude Code could not add Framelink, which reads the files.")  # the token is saved: 1 would read as a refusal
         with mock.patch.object(fc_steprun.fc_proc, "run", side_effect=subprocess.TimeoutExpired("claude", 60)) as run:
             self.assertEqual(self.run_key("figma", answer=(404, {})), failed)
         self.assertEqual(run.call_args.kwargs["timeout"], 60)
