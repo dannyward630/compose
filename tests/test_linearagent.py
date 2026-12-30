@@ -7,8 +7,8 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")] + ["linear_world"]: sys.modules.pop(_m, None)
-import fc_auth, fc_change, fc_config, fc_core, fc_decide, fc_evidence, fc_factoryturn, fc_labels, fc_linear, fc_linear_cmd, fc_linearagent, fc_linearapi, fc_lineardocs, fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearmcp, fc_lineartags, fc_linearwait
-import fc_linearws, fc_planstate, fc_policy, fc_quick, fc_readiness, fc_regress, fc_repolist, fc_route, fc_signin, fc_signlinear
+import fc_auth, fc_change, fc_config, fc_core, fc_decide, fc_delivery, fc_evidence, fc_factoryturn, fc_labels, fc_linear, fc_linear_cmd, fc_linearagent, fc_linearapi, fc_lineardocs, fc_lineardoor, fc_linearedits, fc_lineargql, fc_linearmcp, fc_lineartags, fc_linearwait
+import fc_linearws, fc_planstate, fc_policy, fc_prd, fc_quick, fc_readiness, fc_regress, fc_repolist, fc_route, fc_signin, fc_signlinear
 import linear_world
 from linear_world import uid
 
@@ -383,6 +383,36 @@ class Doors(unittest.TestCase):
         self.ask.kit.answers["RetrieveEntities"] = nulls("both")
         read(); write()
 
+    def test_a_window_proves_the_end_of_a_text_only_by_the_numbers_of_its_remark(self):
+        look_alike = "One\n[Lines 2-2 of 2]"
+        for text, window, whole in (
+                ("a\nb", "b\n[Lines 2-2 of 2]", True), ("a\nb", "b\n(from 1: 2 of 2 lines)", True), ("a", "a\n[Lines 1-1 of 1]", True), ("a\r\nb", "b\n[Lines 2-2 of 2]", True),
+                ("a\n\n", "\n[Lines 3-3 of 3]", True), ("a\r\n", "\n[Lines 2-2 of 2]", True), (look_alike, "[Lines 2-2 of 2]\n[Lines 2-2 of 2]", True),
+                ("", "", True), ("", "\n[Lines 1-1 of 1]", True), (None, None, True),
+                ("a\nb", "b", False), ("a\nb", "b\n", False), (look_alike, "[Lines 2-2 of 2]", False), ("a\n", "", False), ("a", "A\n[Lines 1-1 of 1]", False),  # no remark, or another line
+                ("a\nb", "b\n[Lines 2-3 of 3]", False), ("a\nb", "b\n[Lines 2-2 of 3]", False), ("a\nb", "b\n[Lines 3-2 of 2]", False), ("a\nb", "b\n[Lines 2 of 2]", False), ("a\nb", "b\n[Lines 2-2 of 2, 1 page]", False),
+                ("a\nb", "b\n[Lines 2-2 of 2]\n[Lines 2-3 of 3]", False),  # the first of them is a person's, in a text that was cut
+                ("a\nb", "b\nc\n[Lines 2-2 of 2]", False), ("a\nb", "b\n\n[Lines 2-2 of 2]", False), ("a\nb", "b [Lines 2-2 of 2]", False), ("a\nb", "b\r\n[Lines 2-2 of 2]", False),
+                ("a\nb", "b\n[Lines 2-2 of 2]" + " " * 25, False), ("a\n", "c\n[Lines 2-2 of 2]", False),
+                ("", "a", False), ("", None, False), (None, "", False), (None, "\n[Lines 1-1 of 1]", False), ("a", None, False), ("a", {"text": "a\n[Lines 1-1 of 1]"}, False)):
+            with self.subTest(text=text, window=window):
+                self.assertIs(fc_linearedits._whole(window, text), whole)
+
+    def test_a_remark_in_another_form_is_told_by_its_form_alone(self):
+        whole = linear_world.TOOLS["RetrieveEntities"]
+        linear_world.ISSUES[1]["description"] = "One\nA secret"
+        for window, form in (("A secret\n<!-- Rows 2 to 2, \u00e9nd -->", "\\n<!-- xxxx 9 xx 9, xxx -->"), ("[Lines 2-2 of 2]\nA secret", "[xxxxx 9-9 xx 9]\\n"), ("A secret", None), ("Their secret", None)):
+            def answer(a):
+                out = whole(a)
+                if a["selectByType"]["Issue"].get("description") is not True:
+                    out["entities"][0]["description"] = window
+                return out
+            self.ask.kit.answers["RetrieveEntities"] = answer
+            self.gave(2)
+            with self.subTest(window):
+                self.refused("^Compose cannot tell whether Linear showed it the whole text of ENG-2, so nothing was written. Change it in Linear."
+                             + (re.escape(f" Beside its last line Linear wrote, with x for each letter and 9 for each digit: {form}") if form else "") + "$")
+
     def test_a_persons_edit_while_the_end_of_the_text_is_looked_at_is_kept(self):
         real = self.ask.kit.mcp
         for waits in (None, (429, {}, [("Retry-After", "1")]), (503, {}, [])):  # and while that look waits to be asked again
@@ -491,7 +521,7 @@ class Doors(unittest.TestCase):
                 out = whole(a)
                 for row in out["entities"]:
                     if row.get("description") and row["id"] == uid(9, 2):
-                        row["description"] = text
+                        row["description"] = text if a["selectByType"]["Issue"]["description"] is True else f"{text}\n[Lines 1-1 of 1]"
                 return out
             self.ask.kit.answers["RetrieveEntities"] = answer
             with self.subTest(text):
@@ -643,6 +673,36 @@ class Doors(unittest.TestCase):
                     self.assertTrue(added)
                     self.assertEqual([line for line in added for text in texts if line not in text], [])
                     self.assertNotRegex(str(ended), "Traceback")
+
+    def test_every_way_to_edit_a_text_writes_through_a_sign_in(self):
+        self.through_the_door()
+        folder = Path(tempfile.mkdtemp())
+        (folder / "text.md").write_text("## Notes\n\nMine")
+        (folder / "prd.md").write_text("\n\n".join(f"{h}\n\nWords." for h in fc_prd.HEADINGS))
+        old = "# Top\n\n## Notes\n\nOld\n\n## More\n\nKept\n\n[Lines 11-11 of 11]"  # its last line is a person's
+        texts = {"issue": lambda: linear_world.ISSUES[1]["description"], "document": lambda: linear_world.DOCUMENTS[1]["content"], "project": lambda: linear_world.PROJECTS[0]["content"]}
+        flags = lambda **given: type("Flags", (), {"__getattr__": lambda self, name: given.get(name)})()
+        run = lambda verb, **given: verb(flags(any_project=True, repo=str(folder), file=str(folder / "text.md"), **given))
+        verbs = {"issue": (fc_linear_cmd.verb_update, ["ENG-2"]), "document": (fc_linear_cmd.verb_doc, ["update", uid(8, 2)]), "project": (fc_linear_cmd.verb_project, [])}
+        ways = {"section": {"section": "## Notes"}, "expect": {"section": "## Notes", "expect": fc_linear_cmd.fc_plan.section_hash(old, "## Notes")}, "append": {"append": True}, "whole": {"description": True}}
+        link = {"id": PROJECT, "name": "Shop", "url": "u", "team": {"id": uid(5, 1), "name": "Engineering", "key": "ENG"}}
+        with mock.patch.object(fc_linear_cmd, "linear_project", return_value=link), mock.patch.object(fc_prd, "stamp"), contextlib.redirect_stdout(io.StringIO()):
+            for kind, (verb, target) in verbs.items():
+                for way, given in ways.items():
+                    linear_world.ISSUES[1]["description"] = linear_world.DOCUMENTS[1]["content"] = linear_world.PROJECTS[0]["content"] = old if way != "append" else old.replace("## Notes", "## Other")
+                    fc_linearedits.forget_readings()  # each is a command of its own
+                    with self.subTest(kind, way=way):
+                        run(verb, target=target, **given)
+                        self.assertEqual((texts[kind]().count("Mine"), "Kept" in texts[kind](), "Old" in texts[kind]()), (1, way != "whole", way == "append"))
+            with self.assertRaisesRegex(SystemExit, "changed since you read it"):
+                run(fc_linear_cmd.verb_update, target=["ENG-2"], section="## Notes", expect="00000000")
+            fc_prd.verb_write(flags(quote="Go", file=str(folder / "prd.md"), repo=str(folder)))
+            self.assertIn('the product owner said: "Go"', texts["document"]())
+            fc_delivery.write_doc(self.answer(READ_DOCUMENT, {"id": DOCUMENT})["document"], lambda text: text + "\n\nMine")
+            self.assertTrue(linear_world.DOCUMENTS[0]["content"].endswith("Text of Product delivery plan.\n\nMine"))
+            content = fc_repolist.content_of(PROJECT)
+            fc_repolist.write_content(link, content, content + "\n\n- acme/app")
+            self.assertTrue(texts["project"]().endswith("- acme/app"))
 
     def test_a_refused_decision_ends_in_a_sentence(self):
         self.through_the_door()

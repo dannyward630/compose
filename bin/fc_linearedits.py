@@ -68,13 +68,29 @@ def replace(door, kind, id, new, tool, arguments):
     _memory()["replaced", kind, id.lower()] = read[-1]
     return answer
 
+REMARK = 40  # characters of a remark at most
+
 def _whole(part, text):
-    """Whether the window of the lines of `text` from its last one on, asked for as `part`, holds that line and nothing after it. It is a plain string. A
-    text that is null has a window that is null. To confirm with the real server: the words Linear adds to it, with which it is refused."""
-    if part is None or text is None:
-        return part is None and text is None
-    last = text.split("\n")[-1]
-    return isinstance(part, str) and part.rstrip() == last.rstrip() and (bool(last.strip()) or not text)  # a blank last line does not prove the place
+    """Whether the window of the lines of `text` from its last one on, asked for as `part`, proves that Linear showed that text to its end. It is a plain
+    string: that line, then on a line of its own a remark with three numbers, the line it begins with (counted from 1, or from 0 as it was asked for) and
+    twice the number of lines there are, as in "[Lines 7-7 of 7]". Only the numbers are looked at: the words are not proven. A thing without a text
+    has a window without one."""
+    if not text and part == text:
+        return True
+    lines = (text or "").split("\n")
+    if text is None or not isinstance(part, str) or not part.startswith(lines[-1] + "\n"):
+        return False
+    remark, count = part[len(lines[-1]) + 1:], len(lines)
+    return len(remark) <= REMARK and not re.search(r"[\r\n]", remark) and [int(n) for n in re.findall(r"[0-9]+", remark)] in ([count] * 3, [count - 1, count, count])
+
+def _form(part, text):
+    """For the sentence that refuses an edit: what Linear put beside the last line of `text`, its letters as x and its digits as 9, never a word of a text."""
+    last = (text or "").split("\n")[-1]
+    if not isinstance(part, str) or text is None or not last.strip() and not part.startswith(last + "\n"):  # beside a blank line anything may be a person's
+        return ""
+    beside = part[len(last):] if part.startswith(last) else part[:-len(last)] if part.endswith(last) else ""
+    form = "".join("\\n" if c == "\n" else "9" if c.isdigit() else "x" if c.isalpha() else c if " " <= c <= "~" else "?" for c in beside[:REMARK + 20])
+    return f" Beside its last line Linear wrote, with x for each letter and 9 for each digit: {form}" if form else ""
 
 def _holds(new, old, now):
     """Whether `new` keeps what is different between the readings `old` and `now`, line by line: then it loses nothing, whichever it was made from."""
@@ -103,7 +119,7 @@ def check(door, kind, id, read, new):
     if read[-1] != (now or "") or not all(_holds(new, old, read[-1]) for old in read[:-1]):
         raise fc_linearwait.TextChanged(f"{which[0].upper()}{which[1:]} changed meanwhile, so nothing was written. Read it again and repeat the edit.")
     if name not in row or name not in end or not _whole(end[name], now):
-        raise fc_linearwait.TextChanged(f"Compose cannot tell whether Linear showed it the whole text of {which}, so nothing was written. Change it in Linear.")
+        raise fc_linearwait.TextChanged(f"Compose cannot tell whether Linear showed it the whole text of {which}, so nothing was written. Change it in Linear.{_form(end.get(name), now)}")
 
 def labels_given(part):
     """Remember the labels each ticket in an answer was given out with: its list may have been cut, and a write of the whole list must spare the rest."""

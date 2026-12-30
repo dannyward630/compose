@@ -170,7 +170,8 @@ def picked(row, select, of):
             window = _window([inside(x) for x in value], how)
             value = window if "limit" in how or name == "subIssues" else window["items"]
         elif isinstance(value, str) and "limit" in how:
-            value = "\n".join(_window(value.split("\n"), how)["items"])  # to confirm with the real server: the words it adds
+            lines, page = _window(value.split("\n"), how).values()
+            value = "\n".join([*lines, f"[Lines {page['offset'] + 1}-{page['offset'] + page['count']} of {page['totalCount']}]"])  # its length and numbers are the real server's, its words a guess
         elif value is not None:
             value = inside(value)
         out[name] = value
