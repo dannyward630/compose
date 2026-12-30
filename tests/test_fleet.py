@@ -38,16 +38,22 @@ class InHc(unittest.TestCase):
             self.assertEqual((fc_fleet.agents(), fc_fleet.agent_list(), fc_fleet.live_agents()), (None, None, []))
 
     def test_a_prompt_is_logged_as_typed_by_compose_and_check_raises(self):
-        with mock.patch.object(fc_hc, "prompt", return_value=({"turn": 1}, None)) as p, mock.patch.object(fc_hc, "agent", return_value={"pane_id": "t3"}), \
-                mock.patch.object(fc_fleet.fc_compactlog, "typed") as typed:
+        log, seen = fc_fleet.fc_compactlog, []
+        home = mock.patch.object(log.fc_config, "CONFIG_PATH", self.proj / "config.json")
+        home.start()
+        self.addCleanup(home.stop)
+        def sent(*a, **k):
+            seen.append(log.was_typed("t3", "go", None))  # there before the host has it: the hook of the turn reads it
+            return {"turn": 1}, None
+        with mock.patch.object(fc_hc, "prompt", side_effect=sent) as p, mock.patch.object(fc_hc, "agent", return_value={"pane_id": "t3"}) as agent:
             self.assertEqual(fc_fleet.prompt("shop-001", "go", wait=True, timeout=30), ({"turn": 1}, None))
         p.assert_called_once_with("shop-001", "go", wait=True, timeout=30)
-        typed.assert_called_once_with("t3", "go", agent="shop-001")
-        with mock.patch.object(fc_hc, "prompt", return_value=(None, "agent_blocked")), mock.patch.object(fc_fleet.fc_compactlog, "typed") as typed:
+        self.assertEqual((seen, agent.call_count, [(r["kind"], r["pane"], r["agent"]) for r in log.read()]), ([True], 1, [("typed", "t3", "shop-001")]))
+        with mock.patch.object(fc_hc, "prompt", return_value=(None, "agent_blocked")), mock.patch.object(fc_hc, "agent", return_value={"pane_id": "t3"}):
             self.assertEqual(fc_fleet.prompt("shop-001", "go"), (None, "agent_blocked"))
             with self.assertRaises(RuntimeError) as e:
                 fc_fleet.prompt("shop-001", "go", check=True)
-        self.assertEqual((str(e.exception), typed.called), ("agent prompt shop-001: agent_blocked", False))
+        self.assertEqual((str(e.exception), log.was_typed("t3", "go", None)), ("agent prompt shop-001: agent_blocked", False))
 
     def test_keys_read_and_wait(self):
         with mock.patch.object(fc_hc, "send_keys", return_value=True) as k, mock.patch.object(fc_hc, "read", return_value="x") as r, mock.patch.object(fc_hc, "wait", return_value=None) as w:
@@ -446,8 +452,10 @@ class CrewPromptAndRead(unittest.TestCase):
                 self.assertEqual(self.crew(action="keys", agent="shop-001", text="esc"), ("pressed esc in shop-001\n", None))
 
     def test_keys_press_in_the_pane_and_need_at_least_one(self):
-        with mock.patch.object(fc_fleet, "send_keys", return_value=True) as k:
-            self.assertEqual(self.crew(action="keys", role="orchestrator", text="esc enter"), ("pressed esc enter in shop-orchestrator-2\n", None))
+        log = fc_fleet.fc_compactlog
+        with mock.patch.object(log.fc_config, "CONFIG_PATH", self.proj / "config.json"), \
+                mock.patch.object(fc_fleet, "send_keys", side_effect=lambda *a: [(r["kind"], r["agent"]) for r in log.read()] == [("keys", "shop-orchestrator-2")]) as k:
+            self.assertEqual(self.crew(action="keys", role="orchestrator", text="esc enter"), ("pressed esc enter in shop-orchestrator-2\n", None))  # logged before the press
         k.assert_called_once_with("shop-orchestrator-2", "esc", "enter")
         self.assertIn("needs the keys", self.crew(action="keys", role="orchestrator")[1])
         with mock.patch.object(fc_fleet, "send_keys", return_value=False), mock.patch.object(fc_fleet, "agent", return_value={"name": "shop-001"}):

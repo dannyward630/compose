@@ -318,6 +318,19 @@ class Log(unittest.TestCase):
         self.assertTrue(fc.fc_compactlog.was_typed("w1:p2", "/compact keep it", "2000-01-01T00:00:00Z"))
         self.assertFalse(fc.fc_compactlog.was_typed("w1:p2", "/compact keep it", "2999-01-01T00:00:00Z"))
         self.assertFalse(fc.fc_compactlog.was_typed("w1:p3", "/compact keep it", "2000-01-01T00:00:00Z"))
+        self.assertTrue(fc.fc_compactlog.was_typed("w1:p2", " /compact  keep\nit\n", None))  # a program trims and joins what is typed into it
+
+    def test_only_a_refusal_takes_a_typed_prompt_back(self):
+        for err, counts in ((None, True), ("agent_blocked", False), ("agent_not_found", False), ("timeout", True), ("agent_prompt_stalled", True),
+                            ("send_failed", True), ("error", True), ("hc send: timed out after 60 seconds", True)):
+            fc.fc_compactlog.typing("w1:p2", "go", agent="lead-x")(err)
+            self.assertEqual(fc.fc_compactlog.was_typed("w1:p2", "go", None), counts, err)  # each round starts from the one before: the newest entry answers
+        self.assertTrue(all((r["pane"], r["agent"]) == ("w1:p2", "lead-x") for r in fc.fc_compactlog.read()))
+
+    def test_a_prompt_that_cannot_be_logged_is_no_error(self):
+        fc.fc_compactlog.typing("w1:p2", "bad \udcff byte")(None)
+        fc.fc_compactlog.typing(None, "no pane")("agent_blocked")
+        self.assertEqual(fc.fc_compactlog.read(), [])
 
     def test_a_record_holding_unicode_line_separators_stays_one_record(self):
         text = "line one line two line three\u0085end é"
