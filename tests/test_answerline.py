@@ -51,6 +51,14 @@ class Answerline(unittest.TestCase):
         a1 = row("2026-01-02 03:05:05", state="working", message="answered in its own terminal", answered=answered(q1["at"]))
         q2 = row("2026-01-02 03:06:05", message="Which payment provider?")
         self.assertEqual(fc_answerline.news([q1, a1, q2]), [a1, q2])
+
+    def test_news_keeps_a_working_row_an_answered_to_names_and_drops_the_needs_user_question_it_names(self):
+        work = row("2026-01-02 03:04:05", state="working", message="still going")
+        pick = row("2026-01-02 03:05:05", state="working", message="picked in the question box",
+                   answered=answered(work["at"], state="working"))
+        q = row("2026-01-02 03:06:05")
+        told = row("2026-01-02 03:07:05", state="working", message="answered", answered=answered(q["at"]))
+        self.assertEqual(fc_answerline.news([work, pick, q, told]), [work, pick, told])
     def test_a_row_whose_answered_lacks_to_state_or_ids_never_raises(self):
         q = row("2026-01-02 03:04:05")
         bare = row("2026-01-02 03:05:05", state="working", message="answered in its own terminal",

@@ -20,4 +20,4 @@ def line(name, row):
 
 def news(rows):
     answered = {r["answered"].get("to") for r in rows if r.get("answered") and not r["answered"].get("stays")}
-    return [r for r in rows if r["at"] not in answered]
+    return [r for r in rows if r["at"] not in answered or r["state"] not in ("needs-user", "blocked")]
