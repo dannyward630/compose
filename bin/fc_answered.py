@@ -1,4 +1,4 @@
-"""A person's reply typed to a teammate that waits on a question: its report log records it and the waiting item closes."""
+"""A person's reply typed to a teammate that waits on a question, or a choice picked in its question box: the report log records it and the waiting item closes."""
 import argparse
 import json
 import os
@@ -53,19 +53,49 @@ def answer(proj, name, pane, prompt):
         return False
 
 
+def picked(proj, name, response):
+    """True when the question box's picked choices were recorded in the teammate's report log. Never raises."""
+    try:
+        answers = response.get("answers")
+        if not isinstance(answers, dict) or not answers:
+            return False
+        crew = proj / "results" / "crew" / f"{name}.json"
+        agent = (json.loads(crew.read_text()).get("agent") if crew.exists() else "") or name
+        if any(r.get("kind") == "keys" and r.get("agent") == agent for r in fc_compactlog.read(since=time.time() - 120)):
+            return False
+        question = fc_waiting._one_line(fc_core.scrub("; ".join(response.get("questions") or [])))
+        words = fc_waiting._one_line(fc_core.scrub("; ".join(answers.values())))
+        path = proj / "results" / "crew" / f"{name}.status"
+        try:
+            last = _last(path)
+        except Exception:
+            last = {"state": "working", "message": "started"}
+        row = {**last, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "answered": {"question": question, "reply": words, "ids": []}}
+        with path.open("a") as f:
+            f.write(json.dumps(row) + "\n")
+        fc_waiting.close_item(proj, f"agent:{agent}", NOTE)
+        return True
+    except Exception:
+        return False
+
+
 def hook(ev):
-    """A teammate's prompt hook and the pi extension: record the prompt as a reply when a question of this teammate waits. Never raises."""
+    """A teammate's prompt hook and the pi extension: record the prompt as a reply when a question of this teammate waits, and a choice picked in its question box as an answer. Never raises."""
     try:
         env = os.environ
         if not (env.get("COMPOSE_TEAMMATE") and env.get("COMPOSE_PROJECT") and env.get("COMPOSE_REPO")):
             return
-        if ev.get("hook_event_name") != "UserPromptSubmit" or not isinstance(ev.get("prompt"), str) or env.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
+        if env.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
             return
-        pane = fc_core.session_id()
-        if not pane:
-            return
-        proj = fc_core.project_dir(argparse.Namespace(repo=env["COMPOSE_REPO"], project=env["COMPOSE_PROJECT"]))
-        answer(proj, env["COMPOSE_TEAMMATE"], pane, ev["prompt"])
+        if ev.get("hook_event_name") == "PostToolUse" and ev.get("tool_name") == "AskUserQuestion":
+            proj = fc_core.project_dir(argparse.Namespace(repo=env["COMPOSE_REPO"], project=env["COMPOSE_PROJECT"]))
+            picked(proj, env["COMPOSE_TEAMMATE"], ev.get("tool_response") or {})
+        elif ev.get("hook_event_name") == "UserPromptSubmit" and isinstance(ev.get("prompt"), str):
+            pane = fc_core.session_id()
+            if not pane:
+                return
+            proj = fc_core.project_dir(argparse.Namespace(repo=env["COMPOSE_REPO"], project=env["COMPOSE_PROJECT"]))
+            answer(proj, env["COMPOSE_TEAMMATE"], pane, ev["prompt"])
     except (Exception, SystemExit):
         return
 

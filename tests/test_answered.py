@@ -33,6 +33,21 @@ class Answered(unittest.TestCase):
     def answer(self, prompt="use SQLite"):
         return fc_answered.answer(self.proj, "hw-worker", "w1:p1", prompt)
 
+    AGENT = "hw-a"
+
+    def crew(self):
+        (self.proj / "results" / "crew" / "hw-worker.json").write_text(json.dumps({"agent": self.AGENT}))
+
+    def box_item(self, agent=AGENT):
+        fc_waiting.open_item(self.proj, "attend", f"agent:{agent}", f"{agent} waits at a prompt: Which database?")
+
+    def picked(self, response=None, keys=(), ev=None):
+        response = {"questions": ["Which database?", "Which cache?"], "answers": {"Which database?": "SQLite", "Which cache?": "Redis"}} if response is None else response
+        ev = {"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion", "tool_response": response} if ev is None else ev
+        with mock.patch.object(fc_answered.fc_compactlog, "read", return_value=list(keys)) as read:
+            self.hook(ev)
+        return read
+
     def test_a_question_with_no_asked_gets_the_reply_as_a_row_and_its_item_closes(self):
         self.report()
         fc_waiting.open_item(self.proj, "answer", KEY, "Which database?", ids=["Q1"])
@@ -102,6 +117,57 @@ class Answered(unittest.TestCase):
         self.report()
         self.hook(project=SystemExit("no project"))
         self.assertEqual(len(self.rows()), 1)
+
+    def test_a_picked_choice_is_recorded_and_the_boxs_item_closes(self):
+        self.report()
+        self.crew()
+        self.box_item()
+        read = self.picked()
+        last = self.rows()[-1]
+        self.assertEqual(last["answered"], {"question": "Which database?; Which cache?", "reply": "SQLite; Redis", "ids": []})
+        self.assertEqual((last["state"], last["message"]), ("needs-user", "Which database? Q1"))
+        self.assertNotEqual(last["at"], AT)
+        self.assertEqual(fc_waiting.open_items(self.proj), [])
+        self.assertAlmostEqual(read.call_args[1]["since"], time.time() - 120, delta=2)
+
+    def test_a_pick_with_no_report_yet_starts_the_log(self):
+        self.crew()
+        self.picked({"questions": ["Which database?"], "answers": {"Which database?": "SQLite"}})
+        last = self.rows()[-1]
+        self.assertEqual((last["state"], last["message"]), ("working", "started"))
+        self.assertEqual(last["answered"], {"question": "Which database?", "reply": "SQLite", "ids": []})
+
+    def test_the_leads_keys_within_two_minutes_record_nothing(self):
+        self.report()
+        self.crew()
+        self.box_item()
+        self.picked(keys=[{"kind": "keys", "agent": self.AGENT}])
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(len(fc_waiting.open_items(self.proj)), 1)
+        self.picked(keys=[{"kind": "keys", "agent": "someone else"}, {"kind": "typed", "agent": self.AGENT}])
+        self.assertEqual(self.rows()[-1]["answered"]["reply"], "SQLite; Redis")
+        self.assertEqual(fc_waiting.open_items(self.proj), [])
+
+    def test_without_a_crew_file_the_teammates_name_is_the_agent(self):
+        self.report()
+        self.box_item("hw-worker")
+        self.picked(keys=[{"kind": "keys", "agent": "hw-worker"}])
+        self.assertEqual(len(self.rows()), 1)
+        self.picked()
+        self.assertEqual(self.rows()[-1]["answered"]["reply"], "SQLite; Redis")
+        self.assertEqual(fc_waiting.open_items(self.proj), [])
+
+    def test_an_event_without_an_answer_records_nothing(self):
+        self.report()
+        self.crew()
+        self.box_item()
+        for response in ({}, {"questions": ["Which database?"]}, {"answers": {}}, {"answers": None}):
+            self.picked(response)
+        self.picked(ev={"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {"answers": {"Which database?": "SQLite"}}})
+        self.picked(ev={"hook_event_name": "PostToolUse", "tool_response": {"answers": {"Which database?": "SQLite"}}})
+        self.picked(ev={"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion"})
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(len(fc_waiting.open_items(self.proj)), 1)
 
     def test_run_as_a_script_it_reads_the_event_from_stdin_and_exits_0(self):
         self.report()

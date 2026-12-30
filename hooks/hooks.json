@@ -18,6 +18,10 @@
       {
         "matcher": "Skill",
         "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/compose\" skillcheck", "timeout": 10 }]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/compose\" skillcheck", "timeout": 10 }]
       }
     ],
     "UserPromptSubmit": [
