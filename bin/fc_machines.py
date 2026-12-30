@@ -1,12 +1,12 @@
-"""`compose fleet --machines`: how this Mac and the hosts the config names are doing, for a panel that polls it.
+"""`compose fleet --machines`: how this Mac, the hosts the config names and the machines managers build on are doing, for a panel that polls it.
 
 This Mac comes with what compose decides about it: the load marks, whether it holds new work now, the sessions the shed keeps paused, and
-the busiest program compose did not start. The browser host and the verify host are read over ssh, with one short limit, and never when
+the busiest program compose did not start. The others are read over ssh, with one short limit, and never when
 Tailscale says they are offline; compose keeps no guard there, so those fields are null. Every step has a limit and trouble on one machine,
 this one included, costs only what could not be read. Writes no file and moves no hold (fc_load.look)."""
-import ipaddress, json, os, re, subprocess
+import contextlib, ipaddress, json, os, re, subprocess
 from concurrent.futures import ThreadPoolExecutor
-import fc_browser, fc_load, fc_shed, fc_started, fc_vhost, fc_where
+import fc_browser, fc_choice, fc_load, fc_shed, fc_started, fc_vhost, fc_where
 
 LIMIT = 6  # seconds for one machine's answer, the kill included
 QUICK = 2  # seconds for a command that only looks at this Mac: one `ps`, one `ssh -G`
@@ -121,12 +121,13 @@ def machine_of(host, status):
 
 
 def hosts():
-    """[(host as the config names it, what compose sends there, its Tailscale entry or None)], each machine once and never this Mac."""
-    try:
+    """[(host as the config or a manager names it, what compose sends there, its Tailscale entry or None)], each machine once and never this Mac."""
+    named = []
+    with contextlib.suppress(SystemExit):  # a name ssh would misread: `compose status` tells it, and it is never contacted
         where = fc_where.resolve()
-    except SystemExit:  # a name ssh would misread: `compose status` tells it, and it is never contacted
-        return []
-    named = [(host, use) for host, use in ((where.browser_host, "browser"), (where.verify_host, "verify")) if host]
+        named += [(host, use) for host, use in ((where.browser_host, "browser"), (where.verify_host, "verify")) if host]
+    with contextlib.suppress(ValueError):  # a damaged record: every command of a manager tells it
+        named += dict.fromkeys((m, "build") for record in fc_choice.managers().values() for m in record.get("machines", ()) if m != "here")
     if not named:
         return []
     status, found = fc_browser.tailscale_status(), {}
@@ -134,7 +135,9 @@ def hosts():
         entries = list(pool.map(lambda n: machine_of(n[0], status), named))
     for (host, use), entry in zip(named, entries):
         if entry is None or entry is not status.get("Self"):
-            found.setdefault(id(entry) if entry else host.rsplit("@", 1)[-1], (host, [], entry))[1].append(use)
+            uses = found.setdefault(id(entry) if entry else host.rsplit("@", 1)[-1], (host, [], entry))[1]
+            if use not in uses:  # two managers may name one machine in two ways
+                uses.append(use)
     return list(found.values())
 
 

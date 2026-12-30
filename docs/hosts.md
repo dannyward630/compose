@@ -130,8 +130,10 @@ A panel should keep what it showed of those until a read answers them again.
 Each project says in `asked` which `--repo` led to it, exactly as it was given.
 Folders of one repository print its projects once: `asked` is the first of them and `asked_too` lists the others.
 
-`compose fleet --machines` prints how this Mac and the browser and verify hosts are doing, for a panel to poll; it writes nothing and moves no load hold.
-The hosts are those `config.json` names, at its top level or in the active workspace, with `BP_HOST` in the environment in place of the browser host: one that only a project's verify.json sets is not listed.
+`compose fleet --machines` prints how this Mac, the browser and verify hosts and the machines managers build on are doing, for a panel to poll; it writes nothing and moves no load hold.
+The browser and verify hosts are those `config.json` names, at its top level or in the active workspace, with `BP_HOST` in the environment in place of the browser host: one that only a project's verify.json sets is not listed.
+The machines managers build on are all those a choice in `managers.json` names ([the managers](config.md#the-managers)), this Mac left out.
+`uses` says what compose sends to a machine, any of `browser`, `verify` and `build`: one that is named for several is listed once.
 Each machine has a `state`: `online`, `offline` (Tailscale says so, with `last_seen`; it is not contacted) or `silent` (ssh failed or took over 6 seconds).
 Its `cores`, `load` and `memory` are `null` when they were not read.
 `marks`, `guard` and `busiest` are this Mac's alone, since compose guards the load nowhere else.

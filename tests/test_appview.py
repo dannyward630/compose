@@ -712,6 +712,26 @@ class ManagersHerdrSession(unittest.TestCase):
                     mock.patch.object(fc_fleetview, "seat_live", return_value=True):
                 self.assertEqual(fc_fleetview.manager(Path("/repo/.compose/shop")).get("conversation"), want)
 
+    def test_the_manager_carries_its_id_and_what_it_chose_and_a_damaged_record_costs_only_the_choice(self):
+        choice = fc_fleetview.fc_choice
+        account, chose, empty = "a" + "1" * 16, "m" + "1" * 16, "m" + "2" * 16
+        choice.file().parent.mkdir(parents=True)
+        choice.fc_accounts.file().write_text(json.dumps({"accounts": [{"id": account, "program": "claude", "name": "Work"}]}))
+        records = json.dumps({"managers": {chose: {"accounts": {"claude": account}, "machines": ["here", "air"]}, empty: {"accounts": {}}}})
+        choice.file().write_text(records)
+        def more(held):
+            with mock.patch.object(fc_fleetview.fc_fleet, "manager_record", return_value={"session": "w1:p1", "id": held}), mock.patch.object(fc_fleetview, "seat_live", return_value=True):
+                return {k: v for k, v in fc_fleetview.manager(Path("/repo/.compose/shop")).items() if k not in ("session", "host", "live", "since", "herdr")}
+        whole = {"id": chose, "choice": {"accounts": {"claude": {"id": account, "name": "Work"}}, "machines": ["here", "air"]}}
+        for held, want in ((chose, whole), (empty, {"id": empty}), (None, {}), (["m"], {})):
+            with self.subTest(held):
+                self.assertEqual(more(held), want)
+        for file in (choice.file(), choice.fc_accounts.file()):
+            choice.file().write_text(records)
+            file.write_text("{")
+            with self.subTest(file.name):
+                self.assertEqual(more(chose), {"id": chose})
+
 
 class ManagerFilter(unittest.TestCase):
     """`compose fleet --manager <session>` prints that session's projects and reads nothing more of the others."""

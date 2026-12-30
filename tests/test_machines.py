@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-import fc_browser, fc_config, fc_load, fc_machines, fc_shed, fc_started
+import fc_browser, fc_choice, fc_config, fc_load, fc_machines, fc_shed, fc_started
 
 LINES = ["16", "68719476736", "{ 4.12 5.86 4.49 }", "1"]  # what sysctl answers, one line a value
 REST = """+-o product  <class IOPlatformDevice, id 0x10000031b, registered, matched, active, busy 0 (115 ms), retain 20>
@@ -98,6 +98,17 @@ class Machines(unittest.TestCase):
             {"id": "air", "here": False, "name": "air", "model": "MacBook Pro", "state": "online", "last_seen": None, "uses": ["browser", "verify"], "cores": 16, "load": 4.1,
              "marks": None, "memory": {"used_gb": 40.5, "total_gb": 64.0, "level": 1}, "guard": None, "busiest": None}])
         self.assertEqual(self.asked, ["me@air"])
+
+    def test_a_machine_managers_build_on_is_listed_once_and_a_damaged_record_adds_none(self):
+        file = fc_choice.file(); file.parent.mkdir(parents=True, exist_ok=True); self.addCleanup(file.unlink)
+        file.write_text(json.dumps({"managers": {f"m{i:016x}": {"accounts": {}, **more} for i, more in enumerate((
+            {"machines": ["here", "air", "box2"]}, {"machines": ["me@box2", "air.tail.ts.net", "self"]}, {}))}}))
+        uses = lambda **config: [(m["id"], m["uses"]) for m in self.read(**config)]
+        self.assertEqual(uses(browser_host="me@air"), [("here", []), ("air", ["browser", "build"]), ("box2", ["build"])])
+        self.assertEqual(sorted(self.asked), ["box2", "me@air"])
+        self.assertEqual(uses(browser_host="-oProxyCommand=x"), [("here", []), ("air", ["build"]), ("box2", ["build"])])
+        file.write_text("{")
+        self.assertEqual(uses(browser_host="air"), [("here", []), ("air", ["browser"])])
 
     def test_an_offline_host_is_never_contacted_and_this_mac_is_not_listed_twice(self):
         mini = lambda name: [(name, "offline", SEEN)]

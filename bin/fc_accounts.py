@@ -126,12 +126,17 @@ def prepare(program, home):
         fc_core.atomic_write(state, json.dumps(_first_state(), indent=2), keep_secrets=True)  # a path is kept exactly
     return kept
 
+def env_of(program, account_id):
+    """This environment for a command that asks or changes the account's sign-in: its folder, and no variable that would stand in for the sign-in.
+    All of them spell the folder alike: Claude Code names its keychain entry by a hash of that text."""
+    row = ROWS[program]
+    env = {k: v for k, v in os.environ.items() if not any(k in names for names in SIGN_IN_VARS.values())}
+    return {**env, **row.get("env", {}), row["home_env"]: str(home(account_id))}
+
 def _run(account, words, **kw):
     """The exit code of the account's program run with `words`. Every sign-in and sign-out goes through here, so none runs without the folder variable, which
-    would reach the person's own sign-in, and both spell the folder alike: Claude Code names its keychain entry by a hash of that text."""
-    row = ROWS[account["program"]]
-    env = {k: v for k, v in os.environ.items() if not any(k in names for names in SIGN_IN_VARS.values())}
-    return subprocess.run([row["exe"], *words], env={**env, **row.get("env", {}), row["home_env"]: str(home(account["id"]))}, **kw).returncode
+    would reach the person's own sign-in."""
+    return subprocess.run([ROWS[account["program"]]["exe"], *words], env=env_of(account["program"], account["id"]), **kw).returncode
 
 def _sign_out(account):
     """Run the program's own sign-out before the account's folder goes: after that nothing can reach a sign-in kept in the keychain."""

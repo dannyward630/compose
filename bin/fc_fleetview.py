@@ -8,13 +8,13 @@ GitHub (open, draft, merged, closed, and its review decision), one GraphQL call 
 stands, as `status --digest` says it in words: tasks built, the run, the last verify, what waits on the product owner, each story's
 progress and what the project cost, and what the Mac app draws (fc_appview): the stage, the team, the product. `--workspaces`
 instead prints every workspace with the repositories recorded under it and which one is active, so a panel can show one
-workspace's projects alone; it holds no key and needs no repository. `--machines` instead prints how this Mac and the browser and
-verify hosts are doing (fc_machines): the only mode that logs in to another machine, over ssh, and never to one Tailscale says is offline.
+workspace's projects alone; it holds no key and needs no repository. `--machines` instead prints how this Mac, the browser and
+verify hosts and the machines managers build on are doing (fc_machines): the only mode that logs in to another machine, over ssh, and never to one Tailscale says is offline.
 `--state` also names the project's engineering manager session, and `--show-manager` takes the person to it, in whichever host it
 sits: the one place where the terminal host is asked."""
 import contextlib, functools, json, re, signal, subprocess, sys, time
 from pathlib import Path
-import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_machines, fc_repos, fc_rex, fc_spend, fc_status, fc_tasks, fc_waiting
+import fc_appview, fc_ask, fc_choice, fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_machines, fc_repos, fc_rex, fc_spend, fc_status, fc_tasks, fc_waiting
 
 ISSUE_LINE = re.compile(r"^(?:-\s*)?(?:Fixes|Closes|Resolves|Part of)\b[^A-Za-z0-9]*([A-Z][A-Z0-9]*-\d+)", re.I | re.M)
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
@@ -133,16 +133,21 @@ def seat_live(host, session, other=None):
 def manager(proj):
     """The project's engineering manager, where the product owner answers what waits on them: the session its record names, the host
     that session sits in, whether it still runs there, and the herdr session its pane is in (`herdr`, None when the record does not
-    say), with its `conversation` when the record names one. None when no session has driven the project."""
+    say), with its `conversation` when the record names one, its `id` when it has one, and its `choice` of accounts and machines when it
+    made one that can be read (fc_choice). None when no session has driven the project."""
     rec = fc_fleet.manager_record(proj)
     if not (session := rec.get("session")):
         return None
     host = fc_host.kind_of(session)
     name, held = rec.get("herdr"), rec.get("conversation")
     held = {k: held.get(k) for k in ("agent", "value")} if isinstance(held, dict) else {}
+    chosen = {"id": rec["id"]} if fc_choice._is_id(rec.get("id")) else {}
+    with contextlib.suppress(ValueError):  # a damaged record costs the choice, never the report
+        if chosen and (choice := fc_choice.choice(rec["id"])):
+            chosen["choice"] = choice
     return {"session": session, "host": host, "live": bool(seat_live(host, session, fc_herdr.herdr_elsewhere(rec))), "since": rec.get("since") or "",
             "herdr": name if name and isinstance(name, str) else None,
-            **({"conversation": held} if held and all(v and isinstance(v, str) for v in held.values()) else {})}
+            **({"conversation": held} if held and all(v and isinstance(v, str) for v in held.values()) else {}), **chosen}
 
 def show_manager(proj):
     """Take the person to the project's engineering manager in whichever host it sits, and bring that host's window forward (macOS):

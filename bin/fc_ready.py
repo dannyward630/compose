@@ -1,9 +1,9 @@
 """`compose doctor --json`: what compose finds on this Mac, for the app's setup screen. It prints no key and
-makes no paid call. It names the person and the Linear workspace of the Linear connection, and no other account. It changes no
-file but one: checking a Linear sign-in may renew it, or find it ended, which writes auth.json."""
+makes no paid call. It names the person and the Linear workspace of the Linear connection, the accounts added with `compose account`
+by the names they were given, and the email Claude Code reports for each of its accounts. It changes no file but one: checking a Linear sign-in may renew it, or find it ended, which writes auth.json."""
 import json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
-import fc_access, fc_accounts, fc_auth, fc_browser, fc_config, fc_core, fc_figmaauth, fc_harness, fc_init, fc_mcp, fc_pi, fc_signin, fc_steps
+import fc_access, fc_accounts, fc_auth, fc_browser, fc_choice, fc_config, fc_core, fc_figmaauth, fc_harness, fc_init, fc_mcp, fc_pi, fc_signin, fc_steps
 
 SIGN_IN_LIMIT = 10  # seconds a program gets to say whether it is signed in
 LIMIT = 30  # seconds for the whole report: the app gives up at 45
@@ -46,26 +46,39 @@ def ask(argv, env=None):
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
 
-def claude_signed_in():
-    usage = ask(["claude", "auth", "--help"])  # a claude without `auth` would take `auth status` as a prompt, which is paid
-    if usage is None or not re.search(r"(?m)^Usage: claude auth\b", usage.stdout):
-        return None
-    p = ask(["claude", "auth", "status"])
-    try:
-        return json.loads(p.stdout)["loggedIn"] is True
-    except (AttributeError, ValueError, KeyError, TypeError):
-        return None
+def environment(program, account_id):
+    """What `program` is asked with about one account. `default` is the person's own sign-in, also under a manager on an added account."""
+    if account_id != "default":
+        return fc_accounts.env_of(program, account_id)
+    env, row = dict(os.environ), fc_accounts.ROWS[program]
+    fc_choice.hand_over(None, env)
+    if program != "claude":  # naming its usual folder to Claude Code would make it look for another sign-in in the keychain
+        env[row["home_env"]] = env.get(row["home_env"]) or os.path.expanduser(row["home"])
+    return {**env, **row.get("env", {})}
 
-def codex_signed_in():
-    p = ask(["codex", "login", "status"], {**os.environ, "CODEX_HOME": str(fc_harness.home_dir("codex"))})
+def claude_sign_in(account_id="default"):
+    """(whether the account is signed in, the email Claude Code reports for it), None for what it did not say."""
+    env = environment("claude", account_id)
+    usage = ask(["claude", "auth", "--help"], env)  # a claude without `auth` would take `auth status` as a prompt, which is paid
+    if usage is None or not re.search(r"(?m)^Usage: claude auth\b", usage.stdout):
+        return None, None
+    p = ask(["claude", "auth", "status"], env)
+    try:
+        said = json.loads(p.stdout)
+        return said["loggedIn"] is True, fc_signin.plain(said.get("email")) or None
+    except (AttributeError, ValueError, KeyError, TypeError):
+        return None, None
+
+def codex_signed_in(account_id="default"):
+    p = ask(["codex", "login", "status"], environment("codex", account_id))
     if p is None:
         return None
     if p.returncode == 0:
         return True
     return False if "not logged in" in (p.stdout + p.stderr).lower() else None  # any other failure says nothing about the sign-in
 
-def grok_signed_in():
-    env = {**os.environ, **fc_harness.env("grok"), **fc_accounts.blanks("grok"), "GROK_HOME": str(fc_harness.home_dir("grok"))}
+def grok_signed_in(account_id="default"):
+    env = environment("grok", account_id)
     for _ in range(2):  # it exits 0 either way, and an expired token says signed out once while it is refreshed
         p = ask(["grok", "models"], env)
         if p is None:
@@ -105,6 +118,20 @@ def figma():
     p = ask(["claude", "--settings", fc_figmaauth.DENY_PLUGIN, "mcp", "list"])
     return "ok" if p and states(p).get(fc_figmaauth.CONNECTOR) == "connected" else state
 
+def sign_ins(program):
+    """[(id, name, call)] of the accounts of an installed program, each asked at the same time as the others; call() gives (signed in, email)."""
+    try:
+        added = [r for r in fc_accounts.accounts() if r["program"] == program]
+    except ValueError:  # a damaged record: only the program's own sign-in is known
+        added = []
+    asks = {"claude": claude_sign_in, "codex": lambda i: (codex_signed_in(i), None), "grok": lambda i: (grok_signed_in(i), None)}[program]
+    return [(i, name, begin((None, None), asks, i)) for i, name in (("default", None), *((r["id"], r["name"]) for r in added))]
+
+def agent(program, name, asked):
+    """The entry of a program with accounts, from what sign_ins() began; `default`'s one answer is the program's own `signed_in` too."""
+    accounts = [{"id": i, "name": called, **dict(zip(("signed_in", "as"), get()))} for i, called, get in asked]
+    return {"id": program, "name": name, "installed": bool(asked), "signed_in": accounts[0]["signed_in"] if accounts else None, "accounts": accounts}
+
 def tailscale():
     if not shutil.which("tailscale"):
         return {"state": "missing", "macs": []}
@@ -138,11 +165,9 @@ def report():
         rows = [r for r in fc_init.step_rows() if not r[0].startswith("local provider ")]  # pinging one is not this screen's business
         steps = [begin(entry(r, other, False, "did not answer"), step, r, checkout, other) for r in rows]
         checks = {k: begin(("unchecked", None, {}), fc_init.check_key, k) for k in ("openrouter", "linear")}
-        agents = []
-        for key, name, signed_in in (("claude", "Claude Code", claude_signed_in), ("codex", "Codex", codex_signed_in),
-                                    ("grok", "Grok", grok_signed_in), ("pi", "pi", pi_signed_in)):
-            installed = bool(shutil.which(key))
-            agents.append((key, name, installed, begin(None, signed_in) if installed else lambda: None))
+        programs = [(key, row["name"], sign_ins(key) if shutil.which(key) else []) for key, row in fc_accounts.ROWS.items()]
+        pi_there = bool(shutil.which("pi"))
+        pi = begin(None, pi_signed_in) if pi_there else lambda: None
         tail = begin({"state": "off", "macs": []}, tailscale)
         host = begin((None, "error"), fc_browser.browser_state)
         access = begin(None, fc_access.show)
@@ -154,7 +179,7 @@ def report():
                 "steps": [get() for get in steps],
                 "keys": {k: state for k, (state, _, _) in checked.items()},
                 "accounts": {k: account(k, state, reply) for k, (state, _, reply) in checked.items()},
-                "agents": [{"id": key, "name": name, "installed": installed, "signed_in": get()} for key, name, installed, get in agents],
+                "agents": [*(agent(*p) for p in programs), {"id": "pi", "name": "pi", "installed": pi_there, "signed_in": pi()}],
                 "figma": drawing(),
                 "tailscale": tail(),
                 "browser_host": dict(zip(("machine", "state"), host()))}
