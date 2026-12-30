@@ -22,6 +22,7 @@ def save_key(kind, value, workspace, framelink_env):
         env = Path(framelink_env)
         kept = [line for line in env.read_text().splitlines() if not line.startswith("FIGMA_API_KEY=")] if env.exists() else []
         env.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(env.parent, 0o700)  # the file is made with the default mode, and stays so when compose is killed before the chmod below
         fc_core.atomic_write(env, "\n".join([*kept, f"FIGMA_API_KEY={value}"]) + "\n", keep_secrets=True)
         os.chmod(env, 0o600)
         return "Figma token saved to the Framelink env file"

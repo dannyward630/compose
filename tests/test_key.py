@@ -7,7 +7,7 @@ from unittest import mock
 os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-import fc_config, fc_key, fc_signin, fc_steps
+import fc_config, fc_key, fc_signin, fc_steprun, fc_steps
 import oauth_kit
 
 KEY = "made-up-Zq7Xw2Kf9Lp4Rt6"
@@ -100,7 +100,9 @@ class Key(unittest.TestCase):
                 ("openrouter", QUOTING, 1, silent.format("OpenRouter")),
                 ("openrouter", RuntimeError(KEY), 1, silent.format("OpenRouter")),
                 ("linear", (200, VIEWER), 0, saved),
-                ("linear", (400, {}), 1, away.format("Linear", "key")),
+                ("linear", (401, {}), 1, away.format("Linear", "key")),
+                ("linear", (400, {"errors": [{"extensions": {"code": "AUTHENTICATION_ERROR"}}]}), 1, away.format("Linear", "key")),
+                ("linear", (400, {"errors": [{"extensions": {"code": "RATELIMITED"}}]}), 1, silent.format("Linear")),
                 ("linear", (200, {"data": None, "errors": [{"extensions": {"code": "AUTHENTICATION_ERROR"}}]}), 1, away.format("Linear", "key")),
                 ("linear", (200, {"data": None, "errors": [{"message": "broken"}]}), 1, silent.format("Linear")),
                 ("linear", OFFLINE, 1, silent.format("Linear")),
@@ -119,7 +121,7 @@ class Key(unittest.TestCase):
         sent = {r.host: dict(r.header_items()) for r in self.requests}
         self.assertEqual((sent["openrouter.ai"]["Authorization"], sent["api.linear.app"]["Authorization"], sent["api.figma.com"]["X-figma-token"]), (f"Bearer {KEY}", KEY, KEY))
         for r in self.requests:
-            self.no_key_in(r.full_url)
+            self.no_key_in(r.full_url + ("" if r.host == "api.figma.com" else str(r.headers)))  # what is in r.headers goes along on a redirect; Figma's call follows none
 
     def test_what_is_no_key_is_refused_without_a_call_and_only_its_ends_are_trimmed(self):
         for typed in (b"", b" \n", KEY.encode() + b"\nOTHER=2", KEY.encode() + b" x", KEY.encode() + b"\r\nX: y", KEY.encode() + b"\x00", "clé-Zq7".encode(), b"\xff\xfe", b"k" * 4097):
@@ -151,6 +153,15 @@ class Key(unittest.TestCase):
             self.assertEqual(self.run_key("figma", answer=works), (0, "Saved. The token works."))
         self.assertEqual(self.added(), 2)
         self.no_key_in((Path.home() / "asked").read_text())
+
+    def test_a_framelink_step_that_breaks_or_hangs_ends_in_its_sentence(self):
+        failed = (1, "The token works and is saved, but Claude Code could not add Framelink, which reads the files.")
+        with mock.patch.object(fc_steprun.fc_proc, "run", side_effect=subprocess.TimeoutExpired("claude", 60)) as run:
+            self.assertEqual(self.run_key("figma", answer=(404, {})), failed)
+        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+        (Path.home() / ".claude.json").write_text("[]")
+        self.assertEqual(self.run_key("figma", answer=(404, {})), failed)
+        self.assertEqual(self.env.read_text(), f"FIGMA_API_KEY={KEY}\n")
 
     def test_a_key_that_cannot_be_stored_is_one_sentence_too(self):
         self.auth.write_text("{damaged")

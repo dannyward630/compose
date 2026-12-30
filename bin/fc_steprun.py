@@ -1,6 +1,6 @@
 """Run one setup step: the setup flow goes through run_step."""
 import shlex, subprocess
-import fc_core, fc_config, fc_checks, fc_host, fc_keys, fc_steps, fc_links, fc_pi, fc_harness
+import fc_core, fc_proc, fc_config, fc_checks, fc_host, fc_keys, fc_steps, fc_links, fc_pi, fc_harness
 
 
 # The write rows' writers: each compose link row makes its own owned link, pi gets its openrouter-fast provider, the .env its TEXT_MODEL lines.
@@ -34,7 +34,7 @@ PREVIEWS = {
     "TEXT_MODEL lines": lambda checkout: f"would append {', '.join(fc_pi.TEXT_MODEL_DEFAULTS)} to {fc_config.ENV_FILE}",
 }
 
-def run_step(row, checkout, yes, claude, terminal, dry=False):
+def run_step(row, checkout, yes, claude, terminal, dry=False, limit=None):
     """(state, line): state is ok, claude, skipped, manual, done, or failed; the line never holds a key value or the
     step's name (the header above it shows both). A passing check is never run (ok). A claude row without claude waits
     (claude, no line). manual, key, and interactive-without-terminal rows are never run (manual or skipped, the line
@@ -42,11 +42,12 @@ def run_step(row, checkout, yes, claude, terminal, dry=False):
     rows call their writer, then the check runs again: done rows have an empty line but a write row keeps its writer's
     line, and a failed run or interactive row ends with the install to run by hand after the last error line, or just
     that install; a failed write row keeps its writer's line, else the check's detail, else no line; every line shows
-    ~/ wherever the home directory followed by / appears in it."""
-    state, line = _run_step(row, checkout, yes, claude, terminal, dry)
+    ~/ wherever the home directory followed by / appears in it. With `limit` a run row's install ends after that many seconds, with a
+    subprocess.TimeoutExpired, and all it started ends with it, also when compose itself is told to end."""
+    state, line = _run_step(row, checkout, yes, claude, terminal, dry, limit)
     return state, fc_core.tilde(line)
 
-def _run_step(row, checkout, yes, claude, terminal, dry=False):
+def _run_step(row, checkout, yes, claude, terminal, dry=False, limit=None):
     name, _, install, level, needs_claude, mode = row
     hand = fc_steps.by_hand(install)
     ok, detail = fc_steps.check(row, checkout)
@@ -81,8 +82,9 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
         said = "; ".join(got) if isinstance(got, list) else got
     elif mode in ("run", "trust"):
         # a row's `herdr` is the one compose runs, whichever PATH finds first
-        p = subprocess.run(f'herdr() {{ command {shlex.quote(fc_host.herdr_bin())} "$@"; }}; {install}', shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        said = "\n".join(l.strip() for l in (p.stdout or "").splitlines() if l.strip())
+        line = f'herdr() {{ command {shlex.quote(fc_host.herdr_bin())} "$@"; }}; {install}'
+        p = fc_proc.run(["/bin/sh", "-c", line], timeout=limit) if limit else subprocess.run(line, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        said = "\n".join(l.strip() for l in ((p.stdout or "") + (p.stderr or "")).splitlines() if l.strip())
     else:  # interactive with a terminal: the installer keeps the terminal
         subprocess.run(install, shell=True)
     ok, detail = fc_steps.check(row, checkout)

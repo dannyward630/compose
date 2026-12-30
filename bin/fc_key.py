@@ -8,6 +8,8 @@ import fc_auth, fc_config, fc_core, fc_figmaplan, fc_init, fc_keys, fc_signin, f
 SERVICES = {"openrouter": ("OpenRouter", "key"), "linear": ("Linear", "key"), "figma": ("Figma", "token")}
 NO_FILE = "0" * 22  # an id that is no file: reading it needs just the permission that reading takes
 
+FRAMELINK_LIMIT = 60  # seconds `claude mcp add` gets: a person is waiting
+
 
 def figma_state(token):
     """check_key's word for a Figma token, or `no_scope` when it may not read files."""
@@ -58,6 +60,10 @@ def cmd_key(a):
         sys.exit(f"The {word} works, but Compose could not save it: check that {fc_core.tilde(str(path))} is yours to write and not damaged.")
     if kind == "figma":
         row = next(r for r in fc_steps.STEPS if r[0] == "framelink-figma")
-        if fc_steprun.run_step(row, Path(__file__).resolve().parents[1], False, shutil.which("claude") is not None, False)[0] not in ("ok", "done"):
+        try:
+            state = fc_steprun.run_step(row, Path(__file__).resolve().parents[1], False, shutil.which("claude") is not None, False, limit=FRAMELINK_LIMIT)[0]
+        except Exception:  # it took too long, or Claude Code's own settings cannot be read
+            state = "failed"
+        if state not in ("ok", "done"):
             sys.exit("The token works and is saved, but Claude Code could not add Framelink, which reads the files.")
     print(f"Saved. The {word} works" + (", but it has no credit left." if state == "no_credit" else "."), file=sys.stderr)

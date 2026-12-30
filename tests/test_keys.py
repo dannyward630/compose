@@ -37,6 +37,7 @@ class KeySave(unittest.TestCase):
     def test_figma(self):
         self.assertIn("figma", self.save("figma", "fig-test").lower())
         self.assertEqual(self.env.read_text().splitlines(), ["FIGMA_API_KEY=fig-test"])
+        self.assertEqual(stat.S_IMODE(self.env.parent.stat().st_mode), 0o700)  # before the write: the file is made with the default mode
         self.assertEqual(stat.S_IMODE(self.env.stat().st_mode), 0o600)
         self.env.write_text("# framelink\nOTHER=1\nFIGMA_API_KEY=fig-old\n")
         self.env.chmod(0o644)

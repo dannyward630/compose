@@ -148,7 +148,9 @@ def check_key(kind, key=None):
                 return None, {}, None, str(e).rstrip(".")
         try:
             if kind == "openrouter":
-                r = urllib.request.urlopen(urllib.request.Request("https://openrouter.ai/api/v1/auth/key", headers={"Authorization": "Bearer " + key}), timeout=15)
+                req = urllib.request.Request("https://openrouter.ai/api/v1/auth/key")
+                req.add_unredirected_header("Authorization", "Bearer " + key)  # a redirect does not get the key
+                r = urllib.request.urlopen(req, timeout=15)
             else:
                 r = fc_signlinear.post(sent, "{ viewer { id name organization { name } } }", {}, seconds=15)
             with r:
@@ -170,8 +172,8 @@ def check_key(kind, key=None):
         data = out.get("data") or {}
         left = data.get("limit_remaining") if isinstance(data, dict) else None
         odd = not isinstance(data, dict) or not isinstance(left, (int, float, type(None)))
-    # a sign-in Linear took but answered 403 is not cured by signing in again
-    rejected = fc_signlinear.turned_away(status, out) if link else status in (400, 401, 403)
+    # a sign-in Linear took but answered 403 is not cured by signing in again, and a given key at its rate limit (400) is no bad one
+    rejected = fc_signlinear.turned_away(status, out) if link or given and kind == "linear" else status in (400, 401, 403)
     state = ("rejected" if rejected else "unchecked" if status != 200 or odd
              else "no_credit" if left is not None and left <= 0 else "ok")
     return state, said, out if state == "ok" else {}
