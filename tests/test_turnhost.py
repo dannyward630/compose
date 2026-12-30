@@ -558,6 +558,25 @@ class Task(Machines):
         self.assertIn("m1 missed, and its fallback codex cannot take over: Codex", got["log"][-1]["stop"])
         self.assertEqual((got["model"], fc_retro.kind_of(got)), ("m1", "code"))
 
+    def test_an_attempt_over_the_size_limit_does_not_hide_that_no_machine_answers(self):
+        self.off = {"air"}
+        with mock.patch.object(fc_implement.fc_gate, "branch_budget", return_value=(fc_config.MAX_DIFF_LINES + 1, [], [])), mock.patch.dict(os.environ, {"COMPOSE_HOST_WAIT": "0"}):
+            got = self.go(self.manager("air"), None, fc_turnhost.Lost("the line went"))
+        self.assertRegex(got["log"][-1].get("stop", ""), "^air did not answer")
+        self.assertEqual((got["attempts"], got["model"], [e for e in got["log"] if "fallback" in e or "error" in e]), (1, "m1", []))
+
+    def test_edits_a_cut_turn_left_do_not_hide_that_its_fallback_never_ran(self):
+        self.codex_on_an_account()
+        git = lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, " M a.js" if cmd[:2] == ["git", "status"] else "", "")
+        limited = fc_models.RateLimited({"cost": 0.0, "tokens_in": 0, "tokens_out": 0}, "rate-limited")
+        for end, why in ((limited, "rate-limited"), (subprocess.TimeoutExpired("t", 1), "timed out")):
+            with self.subTest(why), mock.patch.object(fc_core, "sh", git), mock.patch.object(fc_config, "FALLBACK_AFTER", 1), \
+                    mock.patch.object(fc_implement, "run_test", lambda meta, wt: subprocess.CompletedProcess("t", 1, "", "")):
+                got = self.go(self.manager("air"), end)
+                self.assertTrue(any(e.get("cut_short") for e in got["log"]))  # the edits were tested
+                self.assertIn(f"m1 {why}", got["log"][-1].get("stop", "")); self.assertIn("its fallback codex cannot take over: Codex", got["log"][-1].get("stop", ""))
+                self.assertEqual((got["model"], [e for e in got["log"] if "fallback" in e]), ("m1", []))
+
     def test_a_machine_that_never_comes_back_ends_its_task_alone(self):
         for reachable, turns in ((False, 1), (True, fc_turnhost.LOSSES)):
             with self.subTest(reachable=reachable), mock.patch.object(fc_vhost, "reachable", return_value=reachable), mock.patch.dict(os.environ, {"COMPOSE_HOST_WAIT": "0"}):

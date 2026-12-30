@@ -298,15 +298,15 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag="", 
     # holds are read, and `hold` writes the hold before it reads `running`: either this sees the hold, or `hold` says it runs.
     if held := fc_attempt.hold_before_turn(proj, tag, meta, res, last, wt):
         return held
-    machine, was, over = None if spread else fc_turnhost.HERE, None, None  # None: to be placed before the next turn, off the machine `was`, or for the fallback the log entry `over` switched to
+    machine, was, switched = None if spread else fc_turnhost.HERE, None, None  # None: to be placed before the next turn, off the machine `was`, or for the fallback of the log entry `switched`
     stuck, lost = "", 0  # why no machine may go on with the task; the connections that died in a row
     def place():
-        nonlocal machine, was, over, stuck
+        nonlocal machine, was, switched, stuck
         machine, stuck = spread.place(meta, meta["model"], bool(managers), was)
-        if stuck and over:  # the fallback never ran
-            f = over.pop("fallback")
+        if stuck and switched:  # the fallback never ran
+            f = switched.pop("fallback")
             meta["model"], stuck = f["from"], f"{f['from']} {f['why']}, and its fallback {f['to']} cannot take over: {stuck}"
-        was = over = None
+        was = switched = None
         progress("running")
     only_delete = fc_attempt.only_delete(delete, meta["files"])  # the deletion is the whole task: no model turn, one test run decides
     fc_core.say(f"{tid} start   {meta.get('title', '')}  model={meta['model']}")
@@ -317,11 +317,11 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag="", 
     fails = 0  # failed attempts on the current model
     fall = lambda: None if reset_files else fc_models.fallback_for(meta["model"])  # bench measures the named model alone
     def switch(why, next_prompt):  # hand the task to the fallback model in a fresh session (a session is bound to its model)
-        nonlocal session, prompt, fails, machine, over
+        nonlocal session, prompt, fails, machine, switched
         model = fall()
         fc_core.say(f"{tid} fallback {meta['model']} {why}; switching to {model}")
         log[-1]["fallback"] = {"from": meta["model"], "to": model, "why": why}  # on the attempt that triggered it
-        meta["model"], session, prompt, fails, machine, over = model, None, next_prompt, 0, None if spread else machine, log[-1]
+        meta["model"], session, prompt, fails, machine, switched = model, None, next_prompt, 0, None if spread else machine, log[-1]
     def failed(why, next_prompt):  # one more failed attempt: the fallback takes over after models.fallback_after of them
         nonlocal fails
         fails += 1
