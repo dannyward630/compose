@@ -57,6 +57,7 @@ fc_reviewfix
 fc_fast
 fc_figmaauth
 fc_claude
+fc_accounts
 fc_access
 fc_prd
 fc_delivery

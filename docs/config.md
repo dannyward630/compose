@@ -501,6 +501,14 @@ An `access` key in `config.json` and a `trusted.json` beside it are from an olde
 `compose access show` names them on stderr, and `compose access set` removes them.
 What keeps each program from the record is in [harnesses.md](harnesses.md#what-keeps-an-agent-from-the-access-record).
 
+## The accounts
+
+The accounts you added with `compose account` are in `accounts.json` beside the access record, and each has a folder in `accounts/<id>/` there.
+`accounts.json` holds `{"accounts": [{"id": "a<16 hex>", "program": "claude" | "codex" | "grok", "name": "<name>" | null}]}`, and no token.
+The program's own variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME`) leads it to the folder.
+What you set up for the program, and its conversations, are links from there to `~/.claude`, `~/.codex` or `~/.grok`; the sign-in and the program's own state stay in the folder.
+Change them through `compose account`, never by hand.
+
 ## When the config is wrong
 
 A bad entry stops the command with one line that names the entry.
@@ -508,6 +516,7 @@ A bad entry stops the command with one line that names the entry.
 | Line | Fix |
 |---|---|
 | `<path>/access.json is not what compose wrote there: fix it or delete it.` | Delete it, then run `compose access set full` or `checked` and trust your folders again. |
+| `<path>/accounts.json is not what compose wrote there: fix it or delete it.` | Fix it; after deleting it, add your accounts again and delete the folders left in `accounts/`. |
 | `env may not set HOME to another folder, or TMPDIR to one that opens <path>/access.json` | Remove that name from `env`: it would point agents at another access record, or let them write this one. |
 | `active workspace '<name>' is not under "workspaces"` | Add the workspace, or set `workspace` to one that exists. |
 | `provider names are lowercase letters, digits, - and _: '<name>'` | Rename the provider. |

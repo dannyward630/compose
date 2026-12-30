@@ -1,0 +1,119 @@
+import hermetic  # first: no test sees the real home
+import importlib.machinery, importlib.util, io, json, os, sys, unittest
+from pathlib import Path
+from unittest import mock
+# tests/test_modules.py fails a test file without the next line
+os.environ["HERDR_ENV"] = ""
+_spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoader("fc", str(Path(__file__).resolve().parents[1] / "bin" / "compose.py")))
+fc = importlib.util.module_from_spec(_spec)
+for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
+_spec.loader.exec_module(fc)
+import fc_accounts, fc_config
+
+SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY")
+
+
+class Accounts(unittest.TestCase):
+    def setUp(self):
+        for k in ("CLAUDECODE", "COMPOSE_HARNESS", "COMPOSE_ROLE", "CODEX_THREAD_ID", "GROK_SESSION_ID", "PI_CODING_AGENT"):  # the suite run by an agent is not one here
+            os.environ.pop(k, None)
+        self.home = Path(os.environ["HOME"])
+        self.records = fc_config.access_file().with_name("accounts.json")
+        self.programs = self.home / "programs"; self.programs.mkdir()
+        os.environ["PATH"] = f"{self.programs}{os.pathsep}{os.environ['PATH']}"
+        for exe in ("claude", "codex", "grok"): self.stand_in(exe)
+
+    def stand_in(self, exe, code=0):
+        """A program that writes down its arguments, its folder and which sign-in variables it was given, signs in to its folder and exits with `code`."""
+        path = self.programs / exe
+        path.write_text(f'#!/bin/sh\n{{ echo "$@"; echo "${fc_accounts.PROGRAMS[exe]}"; for v in {" ".join(SIGN_IN_VARS)}; do eval "[ -n \\"\\${{$v+x}}\\" ]" && echo "$v"; done; }} > "{self.home}/ran"\n'
+                        f'echo signed > "${fc_accounts.PROGRAMS[exe]}/token"\nexit {code}\n')
+        path.chmod(0o755)
+
+    def run_cmd(self, *args):
+        """What `compose account <args>` prints."""
+        with mock.patch.object(sys, "argv", ["compose", "account", *args]), mock.patch("sys.stdout", io.StringIO()) as out: fc.main()
+        return out.getvalue()
+
+    def refused(self, *args):
+        with self.assertRaises(SystemExit) as c: self.run_cmd(*args)
+        return str(c.exception.code)
+
+    def test_a_new_account_is_signed_in_with_the_programs_own_command_in_a_private_folder(self):
+        os.environ.update(dict.fromkeys(SIGN_IN_VARS, "x"))
+        for program, command in (("claude", "auth login"), ("codex", "login"), ("grok", "login")):
+            with self.subTest(program):
+                self.run_cmd("add", program, "--name", "Work")
+                made = fc_accounts.accounts()[-1]
+                home = fc_accounts.home(made["id"])
+                self.assertRegex(made["id"], r"^a[0-9a-f]{16}$")
+                self.assertEqual((made["program"], made["name"], home.parent, home.stat().st_mode & 0o777), (program, "Work", fc_accounts.root(), 0o700))
+                self.assertEqual((self.home / "ran").read_text().splitlines(), [command, str(home)])  # and none of the variables
+
+    def test_what_the_person_set_up_is_shared_and_what_signs_in_is_not(self):
+        own, home = self.home / ".claude", self.home / "account"
+        (own / "skills").mkdir(parents=True, exist_ok=True)
+        for name in ("settings.json", ".credentials.json"): (own / name).write_text("{}")
+        (self.home / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "theme": "dark", "oauthAccount": {"emailAddress": "me"}, "userID": "u",
+                                                            "projects": {"/shop": {"hasTrustDialogAccepted": True, "lastCost": 1}, "/web": {"hasTrustDialogAccepted": False}}}))
+        fc_accounts.prepare("claude", home)
+        self.assertEqual({p.name: p.resolve() for p in home.iterdir() if p.is_symlink()}, {n: (own / n).resolve() for n in ("projects", "skills", "settings.json")})
+        self.assertEqual(json.loads((home / ".claude.json").read_text()), {"hasCompletedOnboarding": True, "theme": "dark", "projects": {"/shop": {"hasTrustDialogAccepted": True}}})
+        self.assertFalse((home / ".credentials.json").exists())
+        fc_accounts.prepare("codex", self.home / "other")
+        self.assertEqual([p.name for p in (self.home / "other").iterdir()], ["sessions"])
+
+    def test_prepare_repairs_links_and_leaves_what_the_account_holds_itself(self):
+        own, home = self.home / ".claude", self.home / "account"
+        for name in ("projects", "skills", "plans", "tasks"): (own / name).mkdir(parents=True, exist_ok=True)
+        for name in ("projects", "tasks"): (home / name).mkdir(parents=True)
+        (home / "projects" / "a.jsonl").write_text("kept"); (home / ".claude.json").write_text('{"oauthAccount": 1}'); (home / "skills").symlink_to(self.home / "gone")
+        fc_accounts.prepare("claude", home)
+        fc_accounts.prepare("claude", home)
+        self.assertEqual(((home / "projects").is_symlink(), (home / "projects" / "a.jsonl").read_text(), (home / ".claude.json").read_text()), (False, "kept", '{"oauthAccount": 1}'))
+        for name in ("skills", "plans", "tasks"): self.assertEqual(os.readlink(home / name), str(own / name))
+
+    def test_a_sign_in_that_fails_leaves_no_account_and_an_older_one_as_it_was(self):
+        self.stand_in("claude", 1)
+        self.assertIn("did not finish", self.refused("add", "claude"))
+        self.assertEqual((fc_accounts.accounts(), list(fc_accounts.root().iterdir())), ([], []))
+        (self.programs / "claude").unlink()
+        with mock.patch.dict(os.environ, {"PATH": str(self.programs)}): self.assertIn("Claude Code is not installed", self.refused("add", "claude"))
+        self.assertEqual(list(fc_accounts.root().iterdir()), [])
+        self.run_cmd("add", "codex")
+        held = fc_accounts.accounts()
+        self.stand_in("codex", 1)
+        self.assertIn("did not finish", self.refused("signin", held[0]["id"]))
+        self.assertEqual((fc_accounts.accounts(), (fc_accounts.home(held[0]["id"]) / "token").exists()), (held, True))
+
+    def test_a_damaged_record_is_named_and_never_overwritten(self):
+        self.records.parent.mkdir(parents=True)
+        entry = {"id": "a" + "0" * 16, "program": "claude", "name": None}
+        for text in ("{", "[]", "{}", *(json.dumps({"accounts": [{**entry, **bad}]}) for bad in ({"id": "../../x"}, {"id": entry["id"] + "\n"}, {"program": "pi"}, {"program": []}, {"name": 1}))):
+            self.records.write_text(text)
+            with self.subTest(text):
+                with self.assertRaisesRegex(ValueError, "accounts.json is not what compose wrote"): fc_accounts.accounts()
+                for args in (("add", "claude"), ("rename", entry["id"], "x"), ("remove", entry["id"])): self.assertIn("accounts.json is not", self.refused(*args))
+                self.assertEqual((self.records.read_text(), (self.home / "ran").exists()), (text, False))
+
+    def test_rename_list_and_remove_which_never_follows_a_link(self):
+        skill = self.home / ".claude" / "skills" / "mine.md"
+        skill.parent.mkdir(parents=True, exist_ok=True); skill.write_text("mine")
+        self.run_cmd("add", "claude"); self.run_cmd("add", "claude", "--name", "Other")
+        first, other = (x["id"] for x in fc_accounts.accounts())
+        self.run_cmd("rename", first, "Work")
+        listed = lambda: [(x["id"], x["program"], x["name"]) for x in json.loads(self.run_cmd("list", "--json"))]
+        self.assertEqual(listed(), [("default", "claude", None), (first, "claude", "Work"), (other, "claude", "Other"), ("default", "codex", None), ("default", "grok", None)])
+        self.assertTrue((fc_accounts.home(first) / "skills" / "mine.md").exists())
+        self.run_cmd("remove", first)
+        self.assertEqual((fc_accounts.home(first).exists(), skill.read_text(), [x["id"] for x in fc_accounts.accounts()]), (False, "mine", [other]))
+        for args in (("remove", first), ("remove", "default"), ("signin", first), ("rename", first, "x")): self.assertIn("no account", self.refused(*args))
+
+    def test_an_agent_can_change_no_account(self):
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            for args in (("add", "claude"), ("signin", "x"), ("rename", "x", "y"), ("remove", "x")): self.assertTrue(self.refused(*args).startswith("This is the person's to decide"), args)
+        self.assertFalse(self.records.parent.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

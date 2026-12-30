@@ -2,7 +2,7 @@
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import contextlib, fcntl, json, os, sys, time
 from pathlib import Path
-import fc_accessfile, fc_core, fc_config, fc_claude
+import fc_accessfile, fc_accounts, fc_core, fc_config, fc_claude
 
 
 def _old():
@@ -31,6 +31,10 @@ def _files(entry):
     """The files compose wrote this folder's trust into. A record from before they were kept means the one in the home folder."""
     return entry.get("files", [str(Path.home() / ".claude.json")]) if entry.get("wrote") else []
 
+def _account_files():
+    """The .claude.json of each Claude Code account the person added."""
+    return [fc_accounts.home(r["id"]) / ".claude.json" for r in fc_accounts.accounts() if r["program"] == "claude"]
+
 def _save(record):
     fc_core.atomic_write(fc_accessfile.access_file(), json.dumps(record, indent=2) + "\n", keep_secrets=True)  # a path is kept exactly
 
@@ -42,11 +46,6 @@ def _locked():
     with open(path.with_name("access.json.lock"), "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
-
-def _persons_own():
-    # session_harness leaves pi out on purpose (its variable must not pick a `harnesses` block), but an agent in pi is an agent
-    if os.environ.get("COMPOSE_ROLE") or os.environ.get("PI_CODING_AGENT") or fc_config.session_harness() is not None:
-        raise ValueError("This is the person's to decide: in the Compose app, or in a terminal of their own.")
 
 def _spelled(path):
     """`path` as the disk spells it: a Mac finds a folder typed in any case, and Claude Code keys its trust by the real name."""
@@ -83,7 +82,7 @@ def _problem(asked, main):
     return "Pick a folder inside your home folder." if above(main) else None
 
 def set_level(level):
-    _persons_own()
+    fc_accounts._persons_own()
     if level not in fc_accessfile.LEVELS:
         raise ValueError(f'access is "full" or "checked", not {level!r}.')
     with _locked():
@@ -96,27 +95,30 @@ def set_level(level):
             fc_config.CONFIG_PATH.with_name(name).unlink(missing_ok=True)
 
 def trust(folder):
-    _persons_own()
+    fc_accounts._persons_own()
     asked, main = _resolve(folder)
     if problem := _problem(asked, main):
         raise ValueError(problem)
     with _locked():
         record = fc_accessfile.read()  # before Claude Code's file is written: an unreadable record must not leave a trust nobody can take back
         records = record["folders"]
-        files, file = _files(records.get(str(main), {})), fc_claude.state_file()
-        added = _claude_file(main, file) and not fc_claude.claude_trusted(main)
-        if added and not fc_claude.keep_trust(main):
-            raise ValueError(f"Claude Code's settings were busy, so {main} was not trusted. Try again.")
-        records[str(main)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "wrote": bool(files or added), "files": list(dict.fromkeys(files + [str(file)] * added))}
+        files, added = _files(records.get(str(main), {})), []
         try:
+            for file in dict.fromkeys((fc_claude.state_file(), *_account_files())):
+                if _claude_file(main, file) and not fc_claude.claude_trusted(main, file):
+                    if not fc_claude.keep_trust(main, file=file):
+                        raise ValueError(f"Claude Code's settings were busy, so {main} was not trusted. Try again.")
+                    added.append(file)
+            files = list(dict.fromkeys([*files, *map(str, added)]))
+            records[str(main)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "wrote": bool(files), "files": files}
             _save(record)
-        except OSError as e:
-            if added and not fc_claude.keep_trust(main, yes=False):  # a trust with no record could never be taken back
-                raise ValueError(f"compose could not record {main} ({e}) or take the trust back, so it is still trusted in {file}.")
+        except (OSError, ValueError) as e:
+            if left := [str(f) for f in added if not fc_claude.keep_trust(main, yes=False, file=f)]:  # a trust with no record could never be taken back
+                raise ValueError(f"compose could not record {main} ({e}) or take the trust back, so it is still trusted in {' and '.join(left)}.")
             raise
 
 def untrust(folder):
-    _persons_own()
+    fc_accounts._persons_own()
     asked, main = _resolve(folder)
     with _locked():
         record = fc_accessfile.read()
@@ -126,7 +128,8 @@ def untrust(folder):
         key = next((k for k in (given, str(asked), str(main)) if k in records), None)
         if key is None:
             raise ValueError(f"compose has no record of trusting {main}.")
-        for file in map(Path, _files(records[key])):  # where trust wrote it, whatever $CLAUDE_CONFIG_DIR says now
+        files = _files(records[key])  # where trust wrote it, whatever $CLAUDE_CONFIG_DIR says now
+        for file in dict.fromkeys(map(Path, files + [str(f) for f in _account_files()] * bool(files))):  # an account made since then began with a copy of it
             if _claude_file(key, file) and not fc_claude.keep_trust(key, yes=False, file=file):
                 raise ValueError(f"Claude Code's settings were busy, so {key} is still trusted. Try again.")
         del records[key]

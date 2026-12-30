@@ -139,13 +139,13 @@ def state_file():
     Absolute, as the one a pane is given (fc_host.pane_env)."""
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()).absolute() / ".claude.json"
 
-def claude_trusted(path):
-    """Whether Claude Code has accepted its folder-trust dialog for `path` (None when it cannot tell), by Claude Code's own rule:
+def claude_trusted(path, file=None):
+    """Whether Claude Code has accepted its folder-trust dialog for `path` in state_file(), or in `file` (None when it cannot tell), by Claude Code's own rule:
     in a repo, the repo's main checkout or a folder from `path` up to the repo's top accepted it, and a folder above the repo never
     counts, so a repo nested in a trusted folder still asks; outside git, `path` or any parent accepted it.
     An untrusted folder parks a new session at the trust prompt, so `crew start` says so instead of starting one."""
     try:
-        state = json.loads(state_file().read_text())
+        state = json.loads((file or state_file()).read_text())
     except (OSError, ValueError):
         return None
     projects = (state.get("projects") or {}) if isinstance(state, dict) else None

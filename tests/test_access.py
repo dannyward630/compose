@@ -9,7 +9,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_access, fc_claude, fc_config, fc_core, fc_host
+import fc_access, fc_accounts, fc_claude, fc_config, fc_core, fc_host
 
 
 class Access(unittest.TestCase):
@@ -184,6 +184,28 @@ class Access(unittest.TestCase):
         self.assertEqual(given(), (True, True))
         fc_access.untrust(self.shop)
         self.assertEqual((given(), self.records()), ((False, False), []))
+
+    def test_trust_reaches_every_claude_account_and_untrust_takes_it_back_even_where_the_account_was_made_after_it(self):
+        held = [{"id": f"a{i:016x}", "program": p, "name": None} for i, p in enumerate(("claude", "claude", "codex"))]
+        fc_config.access_file().parent.mkdir(parents=True)
+        listed = lambda n: fc_accounts.file().write_text(json.dumps({"accounts": held[:n]}))
+        files = [fc_accounts.home(x["id"]) / ".claude.json" for x in held]
+        given = lambda: [json.loads(f.read_text())["projects"].get(str(self.shop), {}).get("hasTrustDialogAccepted") for f in (self.claude, *files[:2])]
+        for x in held: fc_accounts.prepare(x["program"], fc_accounts.home(x["id"]))
+        listed(3)
+        with mock.patch.object(fc_claude, "keep_trust", side_effect=lambda *a, real=fc_claude.keep_trust, **k: k["file"] != files[1] and real(*a, **k)), \
+                self.assertRaisesRegex(ValueError, "were busy"): fc_access.trust(self.shop)
+        self.assertEqual((given(), self.records()), ([False, False, None], []))  # one that fails takes the others back
+        fc_access.trust(self.shop)
+        self.assertEqual((given(), json.loads(fc_config.access_file().read_text())["folders"][str(self.shop)]["files"], files[2].exists()), ([True] * 3, [str(self.claude), *map(str, files[:2])], False))
+        fc_access.untrust(self.shop)
+        self.assertEqual(given(), [False] * 3)
+        listed(1); files[1].unlink()
+        fc_access.trust(self.shop)
+        fc_accounts.prepare("claude", files[1].parent); listed(2)
+        self.assertEqual(given(), [True] * 3)
+        fc_access.untrust(self.shop)
+        self.assertEqual(given(), [False] * 3)
 
     @unittest.skipUnless(sys.platform == "darwin", "a Mac's disk finds a name typed in any case")
     def test_a_folder_typed_in_the_wrong_case_is_recorded_as_the_disk_spells_it(self):
