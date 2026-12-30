@@ -51,6 +51,16 @@ class Answerline(unittest.TestCase):
         a1 = row("2026-01-02 03:05:05", state="working", message="answered in its own terminal", answered=answered(q1["at"]))
         q2 = row("2026-01-02 03:06:05", message="Which payment provider?")
         self.assertEqual(fc_answerline.news([q1, a1, q2]), [a1, q2])
+    def test_a_row_whose_answered_lacks_to_state_or_ids_never_raises(self):
+        q = row("2026-01-02 03:04:05")
+        bare = row("2026-01-02 03:05:05", state="working", message="answered in its own terminal",
+                   answered={"question": "Which database?", "reply": "use SQLite"})
+        self.assertEqual(fc_answerline.line("hw-worker", bare),
+                         "event crew=hw-worker answered=directly  (a person answered hw-worker in its own terminal. "
+                         "It asked: 'Which database?'. They said: 'use SQLite'. "
+                         "hw-worker has the answer and goes on: do not send it again and do not ask them again. "
+                         "If their words do not answer it, the question is still open.)")
+        self.assertEqual(fc_answerline.news([q, bare]), [q, bare])
 
 
 if __name__ == "__main__":
