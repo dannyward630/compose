@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, shutil, sys, tempfile, time, unittest
+import importlib.machinery, importlib.util, io, json, os, runpy, shutil, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -69,6 +69,49 @@ class Answered(unittest.TestCase):
         self.assertEqual((last["state"], last["message"]), ("working", "still going"))
         self.assertEqual((last["answered"]["ids"], last["answered"]["stays"], last["answered"]["to"]), (["Q1"], True, AT))
         self.assertEqual(len(fc_waiting.open_items(self.proj)), 1)
+
+    ENV = {"COMPOSE_TEAMMATE": "hw-worker", "COMPOSE_PROJECT": "hw", "COMPOSE_REPO": "/repo", "HERDR_PANE_ID": "w1:p1", "CLAUDE_CODE_ENTRYPOINT": "cli"}
+
+    def hook(self, ev=None, env=ENV, project=None):
+        ev = {"hook_event_name": "UserPromptSubmit", "prompt": "use SQLite"} if ev is None else ev
+        with mock.patch.dict(os.environ, env), mock.patch.object(fc_answered.fc_core, "project_dir", return_value=self.proj, side_effect=project) as pd:
+            fc_answered.hook(ev)
+        return pd
+
+    def test_a_teammates_prompt_is_recorded_and_closes_its_item(self):
+        self.report()
+        fc_waiting.open_item(self.proj, "answer", KEY, "Which database?", ids=["Q1"])
+        pd = self.hook()
+        self.assertEqual((pd.call_args[0][0].repo, pd.call_args[0][0].project), ("/repo", "hw"))
+        self.assertEqual(self.rows()[-1]["answered"]["reply"], "use SQLite")
+        self.assertEqual(fc_waiting.open_items(self.proj), [])
+
+    def test_a_prompt_that_is_not_a_teammates_reply_records_nothing(self):
+        self.report()
+        fc_waiting.open_item(self.proj, "answer", KEY, "Which database?", ids=["Q1"])
+        cases = [({"COMPOSE_TEAMMATE": ""}, None), ({"COMPOSE_PROJECT": ""}, None), ({"COMPOSE_REPO": ""}, None), ({"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, None),
+                 ({}, {"hook_event_name": "PostToolUse", "prompt": "use SQLite"}), ({}, {"hook_event_name": "UserPromptSubmit", "prompt": None})]
+        for extra, ev in cases:
+            self.hook(ev, {**self.ENV, **extra})
+        with mock.patch.object(fc_answered.fc_core, "session_id", return_value=None):
+            self.hook()
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(len(fc_waiting.open_items(self.proj)), 1)
+
+    def test_a_project_that_cannot_be_found_ends_quietly(self):
+        self.report()
+        self.hook(project=SystemExit("no project"))
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_run_as_a_script_it_reads_the_event_from_stdin_and_exits_0(self):
+        self.report()
+        fc_waiting.open_item(self.proj, "answer", KEY, "Which database?", ids=["Q1"])
+        stdin = io.StringIO(json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "use SQLite"}))
+        with mock.patch.dict(os.environ, self.ENV), mock.patch.object(sys, "stdin", stdin), mock.patch.object(fc_answered.fc_core, "project_dir", return_value=self.proj):
+            with self.assertRaises(SystemExit) as raised:
+                runpy.run_path(fc_answered.__file__, run_name="__main__")
+        self.assertEqual(raised.exception.code, 0)
+        self.assertEqual(self.rows()[-1]["answered"]["reply"], "use SQLite")
 
 
 if __name__ == "__main__":

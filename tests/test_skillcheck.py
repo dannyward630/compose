@@ -24,7 +24,8 @@ class SkillCheck(unittest.TestCase):
         (self.skill / "commands" / "planner.md").write_text("planner v1\n")
         (self.skill / "README.md").write_text("not the skill\n")
         self.patches = [mock.patch.object(fc.fc_hooks, "SKILL_DIR", self.skill), mock.patch.object(fc.fc_hooks, "SKILL_SEEN", self.state),
-                        mock.patch.object(fc.fc_waiting, "gather", return_value=[])]  # nothing waits unless a test says so: the real list asks git
+                        mock.patch.object(fc.fc_waiting, "gather", return_value=[]),  # nothing waits unless a test says so: the real list asks git
+                        mock.patch.object(fc.fc_core, "project_dir", side_effect=SystemExit("no project"))]  # the teammate's answer hook finds none: no git
         for p in self.patches:
             p.start()
 
@@ -191,6 +192,15 @@ class SkillCheck(unittest.TestCase):
         with mock.patch.object(fc.fc_waiting, "gather", return_value=self.unseen()), mock.patch.object(fc.fc_hooks, "SKILL_DIR", self.skill / "missing"):
             self.assertIn("Waiting on you:", self.context(self.prompt(role=None)))  # a checkout mid-update costs the skill notice, never what waits on the product owner
             self.assertIn("Waiting on you:", self.context(self.prompt("new", "/compose", role=None)))
+
+    def test_a_teammate_whose_answer_cannot_be_recorded_still_gets_the_other_notes(self):
+        self.prompt()
+        (self.skill / "SKILL.md").write_text("v2\n")
+        teammate = {"COMPOSE_TEAMMATE": "hw-worker", "COMPOSE_PROJECT": "hw", "COMPOSE_REPO": "/nowhere", "HERDR_PANE_ID": "w1:p1"}
+        with mock.patch.dict(os.environ, teammate):
+            note = self.context(self.prompt())
+        self.assertIn(str(self.skill / "SKILL.md"), note)
+        self.assertTrue(fc.fc_core.project_dir.called)
 
     def test_errors_print_nothing(self):
         self.assertEqual(self.hook("not json"), "")

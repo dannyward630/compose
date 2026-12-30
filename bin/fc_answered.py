@@ -1,5 +1,8 @@
 """A person's reply typed to a teammate that waits on a question: its report log records it and the waiting item closes."""
+import argparse
 import json
+import os
+import sys
 import time
 
 import fc_ask
@@ -48,3 +51,28 @@ def answer(proj, name, pane, prompt):
         return True
     except Exception:
         return False
+
+
+def hook(ev):
+    """A teammate's prompt hook and the pi extension: record the prompt as a reply when a question of this teammate waits. Never raises."""
+    try:
+        env = os.environ
+        if not (env.get("COMPOSE_TEAMMATE") and env.get("COMPOSE_PROJECT") and env.get("COMPOSE_REPO")):
+            return
+        if ev.get("hook_event_name") != "UserPromptSubmit" or not isinstance(ev.get("prompt"), str) or env.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
+            return
+        pane = fc_core.session_id()
+        if not pane:
+            return
+        proj = fc_core.project_dir(argparse.Namespace(repo=env["COMPOSE_REPO"], project=env["COMPOSE_PROJECT"]))
+        answer(proj, env["COMPOSE_TEAMMATE"], pane, ev["prompt"])
+    except (Exception, SystemExit):
+        return
+
+
+if __name__ == "__main__":
+    try:
+        hook(json.load(sys.stdin))
+    except (Exception, SystemExit):
+        pass
+    sys.exit(0)
