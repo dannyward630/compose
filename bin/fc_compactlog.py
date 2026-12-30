@@ -1,4 +1,4 @@
-import calendar, hashlib, json, os, re, statistics, sys, time
+import calendar, contextlib, hashlib, json, os, re, statistics, sys, time
 from pathlib import Path
 import fc_config, fc_core, fc_transcript
 
@@ -63,17 +63,49 @@ def read(since=None):
     return out
 
 def digest(text):
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    """The text's hash, whatever its whitespace: a program trims and joins what is typed into it."""
+    return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()[:16]
 
 def typed(pane, text, agent=None):
     """Record a prompt compose typed into a pane, so the transcript's copy of it is not taken for the product owner's. `agent` is the
     herdr agent name the prompt was sent to, when it went by name."""
     append("typed", pane=pane, **({"agent": agent} if agent else {}), text=text[:200], sha=digest(text))
 
+# What a host answers when the prompt may be in the pane all the same: the turn outlasted the wait, no turn started (the text sits in the
+# box), Rex's Enter failed after its text, or a failure without a name.
+MAY_HAVE_TYPED = ("timeout", "agent_prompt_stalled", "send_failed", "error")
+
+def typing(pane, text, agent=None):
+    """Log a prompt as typed just before the host gets it: the hook of the turn it starts runs at once and asks was_typed. Returns the
+    function to call with the host's error (None for none). A refusal, which the host names in one word (`agent_blocked`), is logged as
+    `untyped`; after any other error, or when it is never called, the entry stays. Never raises: a log that cannot be written stops no prompt."""
+    def answered(err):
+        if pane and re.fullmatch(r"\w+", err or "") and err not in MAY_HAVE_TYPED:
+            with contextlib.suppress(OSError, ValueError):
+                append("untyped", pane=pane, **({"agent": agent} if agent else {}), sha=digest(text))
+    if pane:
+        with contextlib.suppress(OSError, ValueError):  # ValueError: text that is no valid Unicode
+            typed(pane, text, agent=agent)
+    return answered
+
 def was_typed(pane, text, since):
-    """Whether compose typed this text into this pane at or after `since` (an ISO UTC time)."""
+    """Whether compose typed this text into this pane at or after `since` (an ISO UTC time): the newest entry on it is no refusal."""
     sha = digest(text)
-    return any(r.get("kind") == "typed" and r.get("pane") == pane and r.get("sha") == sha for r in read(since=epoch(since)))
+    kinds = [r["kind"] for r in read(since=epoch(since)) if r.get("kind") in ("typed", "untyped") and r.get("pane") == pane and r.get("sha") == sha]
+    return kinds[-1:] == ["typed"]
+
+def take_typed(names, text, since=None):
+    """Whether compose typed this prompt, which the pane's program has just taken: an entry on it that no earlier prompt used up, now used
+    up. So a prompt that queued for a whole turn is still compose's, and a person's own copy of it is not. `since` is a local report time
+    (a pane id comes back with a new terminal server, so older entries are another session's), `names` the pane and the agent in it: a prompt
+    whose pane the host could not say is logged under the agent."""
+    sha, left = digest(text), 0
+    for r in read(since=fc_core.report_time(since) if since else None):
+        if r.get("pane") in names and r.get("sha") == sha:
+            left = max(0, left + {"typed": 1, "untyped": -1, "taken": -1}.get(r.get("kind"), 0))
+    if left:
+        append("taken", pane=names[0], sha=sha)
+    return bool(left)
 
 
 # ---------- in-flight markers: one compaction per pane ----------

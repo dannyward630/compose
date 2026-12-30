@@ -578,15 +578,20 @@ class BlockedAgent(unittest.TestCase):
 class PromptRecord(unittest.TestCase):
     """Every `agent prompt` herdr() sends is logged as a typed prompt, so the compactor can tell it from the product owner's."""
 
-    def run_prompt(self, returncode, call=None):
-        """(what `call` returned, the log's records) with a fake herdr client that exits `returncode` and a scratch config home."""
+    def run_prompt(self, returncode, call=None, answer='{"result": {}}'):
+        """(what `call` returned, the log's records) with a fake herdr client that exits `returncode` with `answer` (raised when it is an
+        exception) and a scratch config home. The prompt's entry must be there while the client runs: the hook of its turn reads it."""
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         call = call or (lambda: fc.fc_herdr.herdr("agent", "prompt", "w1:p2", "hello"))
-        done = subprocess.CompletedProcess([], returncode, stdout='{"result": {}}', stderr="")
+        def run(argv, **kw):
+            self.seen = [r["kind"] for r in fc.fc_compactlog.read()]
+            if isinstance(answer, Exception):
+                raise answer
+            return subprocess.CompletedProcess(argv, returncode, stdout=answer, stderr="")
         with mock.patch.object(fc.fc_config, "CONFIG_PATH", d / "config.json"), \
              mock.patch.dict(os.environ, {"HERDR_ENV": "1", "HERDR_SOCKET_PATH": "/tmp/herdr.sock"}), \
-             mock.patch.object(fc.fc_herdr.subprocess, "run", return_value=done):
+             mock.patch.object(fc.fc_herdr.subprocess, "run", side_effect=run):
             result = call()
             return result, fc.fc_compactlog.read()
 
@@ -596,14 +601,19 @@ class PromptRecord(unittest.TestCase):
     def test_every_agent_prompt_is_recorded(self):
         _, records = self.run_prompt(0)
         self.assertEqual([(r["kind"], r["pane"]) for r in records], [("typed", "w1:p2")])
-        self.assertEqual(records[0]["text"], "hello")
+        self.assertEqual((records[0]["text"], self.seen), ("hello", ["typed"]))
 
-    def test_a_failed_prompt_records_nothing(self):
-        self.assertEqual(self.run_prompt(1)[1], [])
+    def test_a_refused_prompt_is_taken_back_and_one_that_may_have_landed_is_not(self):
+        late = subprocess.TimeoutExpired("herdr", 120)
+        for call in (None, self.wait_prompt):
+            for code, kinds in (("agent_blocked", ["typed", "untyped"]), ("timeout", ["typed"]), ("agent_prompt_stalled", ["typed"])):
+                _, records = self.run_prompt(1, call, json.dumps({"error": {"code": code}}))
+                self.assertEqual([r["kind"] for r in records], kinds, code)
+        self.assertEqual([r["kind"] for r in self.run_prompt(0, answer=late)[1]], ["typed"])
 
     def test_a_prompt_sent_through_herdr_error_is_recorded_too(self):
         result, records = self.run_prompt(0, self.wait_prompt)
-        self.assertEqual(result, ({}, None))
+        self.assertEqual((result, self.seen), (({}, None), ["typed"]))
         self.assertEqual([(r["kind"], r["pane"], r["text"]) for r in records], [("typed", "w1:p2", "hello")])
 
     def prompt_to(self, target, agent_get=""):
@@ -625,7 +635,7 @@ class PromptRecord(unittest.TestCase):
     def test_a_prompt_sent_by_agent_name_is_logged_under_its_pane(self):
         got = json.dumps({"result": {"agent": {"agent_status": "idle", "pane_id": "w3:p7", "name": "lead-x"}}})
         calls, records = self.prompt_to("lead-x", got)
-        self.assertEqual(calls, [["agent", "prompt"], ["agent", "get"]])
+        self.assertEqual(calls, [["agent", "get"], ["agent", "prompt"]])
         self.assertEqual([(r["pane"], r.get("agent"), r["text"]) for r in records], [("w3:p7", "lead-x", "hello")])
 
     def test_an_agent_answer_of_another_shape_is_logged_under_the_name(self):

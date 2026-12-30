@@ -205,6 +205,20 @@ def loose_ids(proj, message):
 class Refused(Exception):
     """A report that must not go out, but is no error of the reporter's command: it is told why, and the attempt is recorded."""
 
+def _ask_key(message, hop, qid):
+    """Where results/asked.json keeps a question of this ask: once per hop, feature and issue."""
+    head = ASK_HEAD.match(message)
+    return (f"{hop}@" if hop else "") + (f"{head[1] or ''}/{head[2]}" if head else "?") + f"/{qid}"
+
+def answered_directly(proj, message, hop, ids):
+    """Note that a person answered these questions of the ask in the teammate's terminal: one their words did not settle may be asked again."""
+    path = proj / "results" / "asked.json"
+    asked = json.loads(path.read_text()) if path.exists() else {}
+    if hit := [k for i in ids if (k := _ask_key(message, hop, i)) in asked]:
+        for k in hit:
+            asked[k]["answered"] = True
+        fc_core.atomic_write(path, json.dumps(asked, indent=1))
+
 def ask_gate(proj, message, hop=""):
     """What `report needs-user` sends: the message (a verified link and the text fallback added, repeats marked). Exits with the reason
     when a page link is missing, doubled, or does not answer, or when it names an open question outside the questions form; raises Refused when a question is decided or asked already, or is not on the map as an open question with a recommendation. A question
@@ -235,7 +249,6 @@ def ask_gate(proj, message, hop=""):
         return message
     reminder = message.lower().startswith("reminder:")
     head = ASK_HEAD.match(message)
-    scope = (f"{hop}@" if hop else "") + (f"{head[1] or ''}/{head[2]}" if head else "?")
     feature = (json.loads((proj / "linear.json").read_text()) if (proj / "linear.json").exists() else {}).get("feature")
     bodies = map_bodies([x for x in (head[2] if head else None, feature) if x])
     decided = decided_ids(bodies, ids)
@@ -250,10 +263,10 @@ def ask_gate(proj, message, hop=""):
                       f"under Not yet specified as {QUESTION_FORMAT}, then report again; the engineering manager reads them with `compose decisions`.")
     path = proj / "results" / "asked.json"
     asked = json.loads(path.read_text()) if path.exists() else {}
-    key = lambda i: f"{scope}/{i}"
+    key = lambda i: _ask_key(message, hop, i)
     written = open_questions(bodies)
     sigs = {i: question_sig(written.get(i)) for i in open_ids}
-    old = [i for i in open_ids if key(i) in asked and asked[key(i)].get("sig", "") == sigs[i]]
+    old = [i for i in open_ids if key(i) in asked and not asked[key(i)].get("answered") and asked[key(i)].get("sig", "") == sigs[i]]
     if old and len(old) == len(open_ids):
         first = asked[key(old[0])]
         if not reminder or any(asked[key(i)].get("reminded") for i in old):

@@ -1,6 +1,6 @@
 import argparse, fcntl, json, os, re, sys, time
 from pathlib import Path
-import fc_core, fc_ac, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake, fc_screens
+import fc_core, fc_ac, fc_answerline, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake, fc_screens
 
 YOLO_HINT = "  {m}=on (answer with the recommendation; log it: compose {m} decided ...)"
 NIGHT_HINT = "  night=on (the night answerer takes it: do not answer; wait for factory=answered|waiting|answer-failed)"
@@ -255,7 +255,7 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
         lt, what = snap.get("last") or (0, "")
         if (pending or on_hold or working or snap["run"]) and lt and now_s - lt >= limit:
             fire(f"quiet:{lt}", f"quiet{who} nothing moved for {fc_core.fmt(now_s - lt)}, last: {what} at {hm(lt)}")
-        if lead and rep and rep["state"] in ("working", "needs-user") and orch not in closed and (gap := fc_crew.parallel_gap(rep["message"])):
+        if lead and rep and rep["state"] in ("working", "needs-user") and not rep.get("answered") and orch not in closed and (gap := fc_crew.parallel_gap(rep["message"])):
             fire(f"serial:{rep['at']}", f"serial agent={orch} its {rep['state']} report of {rep['at']} {gap}; nudge it to start what can start now")  # under-applying SKILL.md's parallel rule
         tests = {n: v for n, v in last.items() if re.search(r"-tests-\d+$", n)}
         if tests and all(st == "done" or n in closed for n, (st, _) in tests.items()) and not snap["run"] and pending \
@@ -315,9 +315,9 @@ def watch_events(before, after, started=False):
     if after["verify"] and after["verify"] != before["verify"]:
         ev.append(f"event verify={'PASS' if after['verify'][1] else 'FAIL'}")
     for n, reports in after.get("crew", {}).items():
-        for r in reports[len(before.get("crew", {}).get(n, [])):]:
-            if started or r["message"] != "started":
-                ev.append(f"event crew={n} state={r['state']} message={r['message']!r}")
+        for r in fc_answerline.news(reports[len(before.get("crew", {}).get(n, [])):]):
+            if r.get("answered") or started or r["message"] != "started":
+                ev.append(fc_answerline.line(n, r) or f"event crew={n} state={r['state']} message={r['message']!r}")
     for n, refusals in after.get("refused", {}).items():
         for r in refusals[len(before.get("refused", {}).get(n, [])):]:
             ev.append(f"event crew={n} report=refused state={r['state']} why={r['why']!r}  (its report never arrived: read it, then steer the teammate)")
@@ -357,7 +357,7 @@ def owner_lines(slug, before, after, push=None):
         out.append("fix loop started: verify is fixing its findings")
     orch = fc_herdr.agent_name(slug, "orchestrator")
     for r in after.get("crew", {}).get(orch, [])[len(before.get("crew", {}).get(orch, [])):]:
-        if r["state"] == "done":
+        if not r.get("answered") and r["state"] == "done":
             out.append(f"done: {r['message']}")
     return [f"event tell={line!r}" for line in out]
 
@@ -432,10 +432,10 @@ def cmd_watch(a, rewake=False):
     quiet = is_quiet(a, proj, sources or lead_sources(proj))
     if a.now:
         cur = watch_snapshot(repo, proj)
-        empty = {"tasks": {}, "agents": {}, "run": cur["run"] or cur.get("ended"), "verify": None, "halt": None,
-                 "crew": {n: r[:-1] for n, r in cur["crew"].items()}}  # each teammate's latest report, once
+        empty = {"tasks": {}, "agents": {}, "run": cur["run"] or cur.get("ended"), "verify": None, "halt": None, "crew": {}}
+        told = (watch_base(proj, key) or cur).get("crew", {})
         direct, others = watch_scope(proj, cur)
-        lines = yolo_mark(proj, watch_filter(watch_events(empty, cur, started=True), proj.name, sources or lead_sources(proj, others), direct, others))
+        lines = yolo_mark(proj, watch_filter(watch_events(empty, {**cur, "crew": {n: fc_answerline.latest(r, len(told.get(n, []))) for n, r in cur["crew"].items()}}, started=True), proj.name, sources or lead_sources(proj, others), direct, others))
         if y := fc_tasks.yolo_state(proj):
             lines.insert(0, f"event {y['mode']}=on push={'yes' if y.get('push') else 'no'} since={y['since']!r} by={fc_tasks.yolo_by(y)!r} words={y.get('words', '')!r}")
         if fc_tasks.submit_after_verify(proj):

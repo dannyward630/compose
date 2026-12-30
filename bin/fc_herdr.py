@@ -38,9 +38,10 @@ def herdr(*args, check=False, timeout=120):
     `pane read` answers plain text, so it returns that text."""
     if not herdr_env():
         return None
+    answered = _record_prompt(args)
     try:
         p = subprocess.run(herdr_argv(args), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except (OSError, subprocess.TimeoutExpired) as e:  # a prompt's entry stays: herdr may have typed it before the time ran out
         if check:
             raise RuntimeError(f"herdr {' '.join(map(str, args[:2]))}: {e}")
         return None
@@ -51,39 +52,41 @@ def herdr(*args, check=False, timeout=120):
     except (json.JSONDecodeError, IndexError):
         out = {}
     if p.returncode or "error" in out:
+        if answered:
+            answered((out.get("error") or {}).get("code"))
         if check:
             raise RuntimeError(f"herdr {' '.join(map(str, args[:2]))}: {(out.get('error') or {}).get('code') or p.stderr.strip()[-200:]}")
         return None
-    _record_prompt(args)
     return out.get("result", out)
 
 PANE_ID = re.compile(r"w\d+:p[0-9A-Za-z]+")
 def _record_prompt(args):
-    """Log a delivered `agent prompt` as typed by compose: the transcript will hold it, and the compactor must not take it for the
-    product owner's. It is logged under the pane id the compactor checks, so a prompt sent to an agent name asks herdr for that agent's
-    pane (under the name when herdr cannot say). The log is measurement only: a failed write never turns a delivered prompt into an exception."""
+    """Log an `agent prompt` as typed by compose before it is sent: the transcript will hold it, and neither the compactor nor the hook of
+    the turn it starts may take it for the product owner's. It is logged under the pane id they check, so a prompt sent to an agent name asks
+    herdr for that agent's pane (under the name when herdr cannot say). Returns what to call with herdr's error code, None for any other call."""
     if tuple(map(str, args[:2])) == ("agent", "prompt") and len(args) > 3:
         import fc_compactlog  # imported here, not at the top: no import cycle, and this module's place in the load order stays
         target = str(args[2])
         got = {"agent": {"pane_id": target}} if PANE_ID.fullmatch(target) else herdr("agent", "get", target, timeout=10)
         agent = got.get("agent") if isinstance(got, dict) else None
         pane = agent.get("pane_id") if isinstance(agent, dict) and isinstance(agent.get("pane_id"), str) else None
-        try:
-            fc_compactlog.typed(pane or target, str(args[3]), agent=None if pane == target else target)
-        except OSError:
-            pass
+        return fc_compactlog.typing(pane or target, str(args[3]), agent=None if pane == target else target)
+    return None
 
 def herdr_error(*args, timeout=120):
     """Like herdr() but returns the error code string on failure ("timeout", "agent_blocked", ...) instead of None.
     In its own session: a SIGINT to the run's process group must not kill a `--wait` client before the run set its stop."""
+    answered = _record_prompt(args)
     p = subprocess.run(herdr_argv(args), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         out = json.loads((p.stdout or p.stderr or "{}").strip().splitlines()[-1])
     except (json.JSONDecodeError, IndexError):
         out = {}
     if p.returncode or "error" in out:
-        return None, ((out.get("error") or {}).get("code") or p.stderr.strip()[-200:] or "error")
-    _record_prompt(args)
+        err = (out.get("error") or {}).get("code") or p.stderr.strip()[-200:] or "error"
+        if answered:
+            answered(err)
+        return None, err
     return out.get("result", out), None
 
 def herdr_text(*args, timeout=30):

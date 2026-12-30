@@ -1,7 +1,7 @@
 import hashlib, json, os, re, shlex, sys, time
 from datetime import datetime
 from pathlib import Path
-import fc_auth, fc_choice, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
+import fc_answered, fc_auth, fc_choice, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
 
 # ---------- Claude Code hooks: `guard` keeps the planner out of code, `skillcheck` names changed skill files ----------
 
@@ -435,6 +435,7 @@ def cmd_skillcheck(a):
     any other error prints nothing."""
     try:
         ev = json.load(sys.stdin)
+        fc_answered.hook(ev)
         session = re.sub(r"[^\w-]", "", ev.get("session_id") or "")
         if not session:
             return

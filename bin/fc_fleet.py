@@ -100,12 +100,9 @@ def prompt(name, text, wait=False, timeout=None, check=False, force=False, confi
     else (None, err): agent_blocked (a dialog is up: the host refuses to type over it), agent_not_found, agent_prompt_stalled (no turn
     started), timeout (`timeout` seconds passed with `wait`). `check` raises RuntimeError naming the error instead. In Rex only: `force` types into a pane read as blocked, `confirm` presses Enter again when no turn started."""
     if (b := backend()):
+        answered = fc_compactlog.typing((b.agent(name) or {}).get("pane_id") or name, text, agent=name)  # nobody may take a typed prompt for the product owner's
         result, err = b.prompt(name, text, wait=wait, timeout=timeout, **({"force": force, "confirm": confirm} if b is fc_rex else {}))
-        if not err and (pane := (b.agent(name) or {}).get("pane_id")):
-            try:
-                fc_compactlog.typed(pane, text, agent=name)  # the compactor must not take a typed prompt for the product owner's
-            except OSError:
-                pass
+        answered(err)
     elif wait:
         result, err = fc_herdr.herdr_error("agent", "prompt", name, text, "--wait", "--timeout", str(int((timeout or 180) * 1000)), timeout=(timeout or 180) + 30)
     elif check:

@@ -35,7 +35,7 @@ def handoff_gap(proj, name):
         return f"has no handoff file at {f}"
     if not text.strip():
         return f"has an empty handoff file at {f}"
-    reports = crew_reports(proj, name)
+    reports = [r for r in crew_reports(proj, name) if "answered" not in r]  # a person's answer is no report of the lead's
     since = next((r for r in reversed(reports[:-1]) if r["state"] == "done"), reports[0] if reports else None)
     if since and written < fc_core.report_time(since["at"]):
         return f"wrote its handoff before its last story began ({since['at']})"
@@ -288,7 +288,7 @@ def cmd_crew(a):
         pool = (fc_worktree.common_dir(cwd).parent / ".treehouse",) if a.role == "orchestrator" and fc_worktree.use_treehouse() else ()
         kind, program, argv = h["kind"], h["exe"], fc_harness.crew_argv(model, effort, TRUST_PROMPT + fc_fleet.teammate_rule(), CLI_REPO / "SKILL.md", cwd, crew_dir(proj).parent, work, more=(fc_config.CONFIG_PATH.parent, *pool) if a.role == "orchestrator" else (), access=fc_config.ACCESS)
     elif model.startswith("pi:"):  # the same teammate in pi: its skills dir is this repo, its thinking level is the entry's effort
-        kind, program, argv = "pi", "pi", ["--tui-mode", "regular", "--no-extensions", "--no-approve", *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []), *fc_providers.pi_args(fc_models.pi_id(model)), "--skill", str(CLI_REPO / "SKILL.md"), "--no-prompt-templates", *(["--thinking", effort] if effort else []), "--model", fc_models.pi_id(model), "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule()]
+        kind, program, argv = "pi", "pi", ["--tui-mode", "regular", "--no-extensions", "--no-approve", *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []), *(["-e", str(CLI_REPO / "bin" / "pi_answered.ts")] if (CLI_REPO / "bin" / "pi_answered.ts").exists() else []), *fc_providers.pi_args(fc_models.pi_id(model)), "--skill", str(CLI_REPO / "SKILL.md"), "--no-prompt-templates", *(["--thinking", effort] if effort else []), "--model", fc_models.pi_id(model), "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule()]
     else:
         kind, program, argv = "claude", "claude", [*(["--model", fc_claude.claude_id(model)] if fc_claude.claude_id(model) else []), *(["--effort", effort] if effort else []), "--no-chrome", "--append-system-prompt", TRUST_PROMPT + fc_fleet.teammate_rule(), "--settings", fc_claude.crew_settings(a.role, cwd),
               *( ["--disallowedTools", *deny] if (deny := fc_mcp.disallowed(a.role, fc_mcp.installed_servers(cwd))) else []),  # no --mcp-config: a `frame0` server would start with the session and idle; `compose frame0` reaches the app without one

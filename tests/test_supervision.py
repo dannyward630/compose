@@ -66,6 +66,11 @@ class Stalls(unittest.TestCase):
         got = [e for t in range(300, 2101, 300) for e in fc.fc_watch.watch_stalls(self.proj, s, 240, now_s=NOW + t) if "stall=silent agent=hw-001" in e]  # a watcher that keeps looking still reports it
         self.assertEqual(len(got), 1, got)
 
+    def test_a_persons_answer_to_the_team_lead_is_not_its_report_without_a_parallel_clause(self):
+        s = self.snap(crew={ORCH: ("working", 30)}, last_ago=30)
+        s["crew"][ORCH][0].update(message="answered in its own terminal", answered={"to": at(60)})
+        self.assertEqual(self.stalls(s), [])
+
     def test_a_team_lead_working_report_with_nothing_parallel_and_no_reason_is_a_stall_the_team_lead_watch_passes(self):
         for message in ("synced, running 001 then 002 then 003", "parallel:", "parallel: none", "parallel: nothing."):
             with self.subTest(message=message):
@@ -301,6 +306,13 @@ class WatchMemory(unittest.TestCase):
                 with contextlib.suppress(SystemExit):
                     fc.fc_watch.cmd_watch(a)
         self.assertEqual(seen, [["event crew=hw-planner state=needs-user message='3 stories; accept-all'"]])
+
+    def test_a_look_tells_an_answer_that_came_since_the_last_one_though_the_teammate_reported_again(self):
+        q = {"at": at(30), "state": "needs-user", "message": "which fixture?"}
+        a = {"at": at(20), "state": "working", "message": "answered", "answered": {"to": q["at"], "question": q["message"], "reply": "the small one", "ids": [], "state": "needs-user"}}
+        w = {"at": at(10), "state": "working", "message": "on it"}
+        told = lambda *rows: ["the small one" in line for line in self.watch({**wsnap(), "crew": {"hw-tests": list(rows)}}, role="orchestrator", now=True) if "crew=" in line]
+        self.assertEqual([told(q), told(q, a, w), told(q, a, w), told(q, a, w, {**w, "answered": a["answered"]})], [[False], [True, False], [False], [False, True]])
 
     def test_a_wake_whose_only_event_is_a_load_line_still_prints_it_after_the_settle(self):
         """The load log hands each line out once: a watch that waits for the rest of its burst must not look again and find nothing to print."""
@@ -1092,6 +1104,16 @@ class OwnerDigest(unittest.TestCase):
         self.assertEqual(fc.fc_watch.watch_events(wsnap("pending"), wsnap("running")), [])
         self.assertTrue(fc.fc_watch.watch_events(wsnap("running"), wsnap("passed")))
 
+    def test_the_leads_answered_rows_are_not_told_to_the_product_owner(self):
+        a, b = wsnap(), wsnap()
+        q = {"at": at(30), "state": "needs-user", "message": "which fixture?"}
+        a["crew"] = {ORCH: [q]}
+        b["crew"] = {ORCH: [q, {"at": at(0), "state": "done", "message": "recorded it",
+                                "answered": {"to": q["at"], "question": q["message"], "reply": "the small one", "ids": ["HW-9"], "state": "needs-user"}}]}
+        self.assertEqual(self.tell(a, b), [])
+        c = {**b, "crew": {ORCH: b["crew"][ORCH] + [{"at": at(0), "state": "done", "message": "shipped"}]}}
+        self.assertEqual(self.tell(b, c), ["event tell='done: shipped'"])  # a plain done row is still told
+
     def test_the_mac_plugged_in_after_a_battery_stop_wakes_every_watch(self):
         line = "event power=ac held=03:14:28  (the Mac is plugged in: start again, with no ask, whatever a low battery stopped)"
         self.assertEqual((fc.fc_watch.watch_filter([line], "hw", [ORCH]), fc.fc_watch.watch_filter([line], "hw", [])), ([line], [line]))
@@ -1106,6 +1128,29 @@ class OwnerDigest(unittest.TestCase):
         for e in ("event stall=idle x", "event halt=payment", "event crew=a state=needs-user message=q", "event crew=a state=tool-bug message=q"):
             self.assertTrue(urgent.search(e), e)
         self.assertFalse(urgent.search("event task=001 state=passed"))
+
+
+class CrewAnswered(unittest.TestCase):
+    """A person's answer given in a teammate's own terminal reaches the lead once, as one line, and the question it answered does not."""
+
+    def events(self, before, after, **kw):
+        b, a = wsnap(), wsnap()
+        b["crew"], a["crew"] = before, after
+        return fc.fc_watch.watch_events(b, a, **kw)
+
+    def test_an_answered_row_prints_one_answered_line_and_not_the_question_it_answers(self):
+        q = {"at": at(30), "state": "needs-user", "message": "which fixture?"}
+        a = {"at": at(0), "state": "working", "message": "on it",
+             "answered": {"to": q["at"], "question": q["message"], "reply": "the small one", "ids": ["HW-9"], "state": "needs-user"}}
+        ev = self.events({}, {"hw-tests-001": [q, a]})
+        self.assertEqual([e.split("  (")[0] for e in ev], ["event crew=hw-tests-001 answered=directly"])
+        self.assertIn("'the small one'", ev[0])
+
+    def test_rows_without_answered_print_exactly_as_before(self):
+        rows = [{"at": at(30), "state": "needs-user", "message": "which fixture?"}, {"at": at(0), "state": "working", "message": "started"}]
+        self.assertEqual(self.events({}, {"hw-tests-001": rows}), ["event crew=hw-tests-001 state=needs-user message='which fixture?'"])
+        self.assertEqual(self.events({}, {"hw-tests-001": rows}, started=True),
+                         ["event crew=hw-tests-001 state=needs-user message='which fixture?'", "event crew=hw-tests-001 state=working message='started'"])
 
 
 class QuietWatch(unittest.TestCase):
@@ -1191,6 +1236,10 @@ class AttentionWatch(unittest.TestCase):
         for e in ("event sleep=woke from=01:00 to=02:00 slept=60m00.0s", "event sleep=resumed run=x", "event sleep=run-lost reason=x",
                   "event stall=limit agent=hw-x line='usage limit reached'", "event stall=closable agent=hw-x"):
             self.assertTrue(fc.fc_watch.ATTENTION.search(e) or fc.fc_watch.URGENT.search(e), e)
+
+    def test_an_answered_line_wakes_the_parked_watch(self):
+        e = fc.fc_watch.fc_answerline.line("hw-x", {"answered": {"to": at(30), "question": "which fixture?", "reply": "the small one", "ids": ["HW-9"], "state": "needs-user"}})
+        self.assertTrue(fc.fc_watch.ATTENTION.search(e) and not fc.fc_watch.is_info(e), e)
 
 
 class NetworkDrop(unittest.TestCase):

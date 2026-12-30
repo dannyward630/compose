@@ -542,6 +542,9 @@ class Crew(unittest.TestCase):
         self.assertIn("before", fc.fc_crew.handoff_gap(self.proj, name))  # the second story never touched it: the first story's write is old news
         handoff("2026-10-30 10:30:00")
         self.assertIsNone(fc.fc_crew.handoff_gap(self.proj, name))
+        with open(fc.fc_crew.crew_dir(self.proj) / f"{name}.status", "a") as f:  # a person wrote to it after its `done`
+            f.write(json.dumps({"at": "2026-10-30 11:00:00", "state": "done", "message": "x", "answered": {}}) + "\n")
+        self.assertIsNone(fc.fc_crew.handoff_gap(self.proj, name))
         fc.fc_crew.handoff_path(self.proj, name).write_text("  \n")
         self.assertIn("empty", fc.fc_crew.handoff_gap(self.proj, name))
 
@@ -1275,6 +1278,45 @@ class CrewRecorded(unittest.TestCase):
         for model, pids, fail in (("claude", [412], True), ("pi:x/y", [412], True), ("claude", [], False), ("pi:x/y", [], False)):
             with self.subTest(model=model, pids=pids, fail=fail):
                 self.assertEqual(self.start(model, pids, fail)[4], 0)
+
+
+class PiAnswered(unittest.TestCase):
+    """The pi teammate's answered bridge: its launch loads bin/pi_answered.ts beside the herdr extension, and the extension forwards only interactive input to fc_answered.py."""
+
+    def start(self):
+        proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"; proj.mkdir(parents=True)
+        self.ext = proj.parent / "herdr.ts"; self.ext.write_text("")
+        def herdr(*args, **kw):
+            return {"agents": []} if args[:2] == ("agent", "list") else {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {"agent": {"agent_status": "working"}}
+        a = type("A", (), {"action": "start", "role": "planner", "title": "planner", "brief": "Go."})
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), \
+                mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
+                mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch.object(fc.fc_crew.fc_crewpick, "crew_pick_full", return_value=("pi:x/y", None, "test", [])), \
+                mock.patch.object(fc.fc_herdr, "PI_HERDR_EXT", self.ext), mock.patch.object(fc.fc_fleet, "start_teammate", return_value={"tab": "w9:t3", "pane": "w9:p7"}) as start, \
+                mock.patch.object(fc.fc_fleet, "agent_pids", return_value=[]), mock.patch.object(fc.fc_crew.fc_screens, "on", return_value=False), mock.patch.object(fc.fc_fleet, "prompt"), \
+                mock.patch.object(fc.fc_fleet, "pane_label"), mock.patch.object(fc.fc_fleet, "await_start"), mock.patch.object(fc.fc_fleet, "pane_processes", return_value=[]), \
+                mock.patch.object(fc.fc_fleet, "name_manager"), mock.patch("builtins.print"), contextlib.suppress(SystemExit):
+            fc.fc_crew.cmd_crew(a)
+        return start.call_args.args[8]
+
+    def test_a_pi_teammate_starts_with_the_answered_extension_and_keeps_the_herdr_one(self):
+        argv = self.start()
+        e = [i for i, v in enumerate(argv) if v == "-e"]
+        self.assertEqual([argv[i + 1] for i in e], [str(self.ext), str(fc.fc_crew.CLI_REPO / "bin" / "pi_answered.ts")])
+
+    def test_only_interactive_teammate_input_is_forwarded_unchanged_and_never_throws(self):
+        src = (Path(__file__).resolve().parents[1] / "bin" / "pi_answered.ts").read_text()
+        guard, spawn = src.index('event.source === "interactive"'), src.index("spawnSync(")
+        self.assertLess(guard, spawn)  # nothing is sent before the source is checked
+        self.assertIn("process.env.COMPOSE_TEAMMATE", src[guard:spawn])  # nor before the teammate env is checked
+        self.assertIn('spawnSync("python3"', src)
+        self.assertIn("fc_answered.py", src[spawn:])
+        self.assertIn('hook_event_name: "UserPromptSubmit"', src)
+        self.assertIn("prompt: event.text", src)  # the text itself, unchanged
+        self.assertIn("timeout: 8000", src)
+        self.assertLess(src.index("try {"), spawn)  # the send is wrapped, so it never throws
+        self.assertIn("catch", src[spawn:])
+        self.assertIn('{ action: "continue" }', src)  # and the input always continues, sent or not
 
 
 class RefusedReports(unittest.TestCase):

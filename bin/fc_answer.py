@@ -46,14 +46,15 @@ def _issue(message, proj) -> str:
     return m.group(1) if m else feature
 
 def _questions(slug, proj) -> list[dict]:
-    """Every needs-user report of the project's orchestrator; `nth` tells apart reports made in the same second."""
+    """Every needs-user report of the project's orchestrator that nobody answered in the teammate's terminal; `nth` tells apart reports made in the same second."""
     try:
         reports = fc_crew.crew_reports(proj, fc_herdr.agent_name(slug, "orchestrator"))
     except (ValueError, OSError):  # a torn or unreadable status file
         return []
+    answered = {r["answered"].get("to") for r in reports if isinstance(r, dict) and isinstance(r.get("answered"), dict)}
     out, seen = [], {}
     for r in reports:
-        if not isinstance(r, dict) or r.get("state") != "needs-user" or not isinstance(r.get("at"), str):
+        if not isinstance(r, dict) or r.get("state") != "needs-user" or not isinstance(r.get("at"), str) or r["at"] in answered:
             continue
         n = seen[r["at"]] = seen.get(r["at"], -1) + 1
         msg = str(r.get("message") or "")

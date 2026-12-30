@@ -3,7 +3,7 @@ get lost. Its durable state lives in files (Linear, the project's tasks, results
 fc_crew.handoff_path), so at a story boundary compose closes it and starts a new one under the same name, briefed to read them.
 `compose crew restart` is that step by hand; the factory does it before handing the next story. It never happens mid-turn or
 with work in flight."""
-import argparse, json, shutil, sys, time
+import argparse, contextlib, json, shutil, sys, time
 from pathlib import Path
 import fc_accounts, fc_links, fc_core, fc_herdr, fc_fleet, fc_tasks, fc_screens, fc_crew, fc_update
 
@@ -195,6 +195,9 @@ def steer(a):
         if not keys:
             sys.exit("crew keys needs the keys to press, e.g. esc")
         _question(target)
+        import fc_compactlog
+        with contextlib.suppress(OSError):  # logged before the press, so an answer these keys give is not taken for a person's
+            fc_compactlog.append("keys", agent=target)
         if not fc_fleet.send_keys(target, *keys):
             sys.exit(f"{target} did not take the keys: " + ("the host refused them (keys are names such as esc or enter; type a message with `crew prompt`)" if fc_fleet.agent(target) else "no live agent of that name"))
         print(f"pressed {' '.join(keys)} in {target}")
