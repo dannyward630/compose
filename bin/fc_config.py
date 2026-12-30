@@ -490,7 +490,7 @@ def openrouter_key():
 
 def key_file(key, name="openrouter.key"):
     """A 0600 file beside the config holding `key`, for a harness that reads its key from a file its config names, not from the env its tools inherit."""
-    f = CONFIG_PATH.parent / name
+    f = CONFIG_PATH.parent / (f"{PICKED['workspace']}.{name}" if PICKED else name)  # a turn under a picked workspace never shares the active one's
     if not (f.exists() and f.read_text() == key):
         f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")

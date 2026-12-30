@@ -17,10 +17,11 @@ class NotConnected(RuntimeError):
 
 def drop_copies(path, own):
     """Delete the copies compose writes beside the auth.json at `path` for OpenCode (fc_config.key_file), openrouter.key and
-    <provider>.key, that hold a key of `own`, one workspace's {kind: key}. A copy another workspace needs too is written again on its next
+    <provider>.key, alone or after a picked workspace's name and a dot, that hold a key of `own`, one workspace's {kind: key}. A copy another workspace needs too is written again on its next
     use. NotConnected when that cannot be told or done: call it before anything is changed."""
     names = ((re.fullmatch(r"openrouter|provider:([a-z0-9][a-z0-9_-]*)", kind), key) for kind, key in own.items())  # a provider name apply_config takes: no path
-    copies = [(Path(path).with_name(f"{m[1] or 'openrouter'}.key"), key) for m, key in names if m and key]
+    names = [(f"{m[1] or 'openrouter'}.key", key) for m, key in names if m and key]
+    copies = [(f, key) for name, key in names for f in (Path(path).with_name(name), *Path(path).parent.glob(f"*.{name}"))]  # any workspace's: one without a key uses the default's
     try:
         held = []
         for copy, key in copies:  # every one is read before the first is deleted

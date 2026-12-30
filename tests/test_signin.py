@@ -127,14 +127,14 @@ class RemoveKey(unittest.TestCase):
     def test_a_workspaces_copies_go_together_or_not_at_all_and_only_from_the_folder(self):
         d = Path(tempfile.mkdtemp()) / "in"
         d.mkdir()
-        files = {n: d / f"{n}.key" for n in ("openrouter", "lm-studio", "ollama", "../out")}
+        files = {n: d / f"{n}.key" for n in ("openrouter", "work.openrouter", "lm-studio", "work.lm-studio", "ollama", "work.ollama", "../out")}  # work.: of a turn under a picked workspace
         def put():
             for f in files.values():
                 f.write_text("sk-a")
         own = {"openrouter": "sk-a", "linear": "sk-a", "provider:lm-studio": "sk-a", "provider:ollama": "sk-b", "provider:../out": "sk-a", "provider:gone": "sk-a"}
         put()
         fc_signin.drop_copies(d / "auth.json", own)
-        self.assertEqual([n for n, f in files.items() if f.exists()], ["ollama", "../out"])
+        self.assertEqual([n for n, f in files.items() if f.exists()], ["ollama", "work.ollama", "../out"])
         put()
         files["lm-studio"].chmod(0)
         with self.assertRaisesRegex(fc_signin.NotConnected, "lm-studio.key, "):

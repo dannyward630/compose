@@ -209,6 +209,32 @@ class Turn(Host):
                 self.assertTrue(all(map(gone, pids)))
                 self.assertEqual(tree(self.wt), before)
 
+    def test_the_persons_own_opencode_config_stays_here_unless_head_holds_the_very_file(self):
+        (self.wt / "opencode.json").write_text("{}")
+        fc_readguard.write_guard(self.wt, ["a.txt", "opencode.json"], "", extra=[self.wt / "opencode.json"])
+        self.act("out['reply'] = str(os.path.exists('opencode.json'))")
+        for held in (False, True):
+            with mock.patch.object(fc_turnhost, "committed", return_value=held) as asked:
+                self.assertEqual(self.turn()[1], str(held))
+            asked.assert_called_with(self.wt, "opencode.json")
+        for listed, differs, held in (("", 0, False), ("opencode.json\n", 1, False), ("opencode.json\n", 0, True)):  # what git says of HEAD, never of the index
+            with mock.patch.object(fc_core, "sh", side_effect=[mock.Mock(returncode=0, stdout=listed), mock.Mock(returncode=differs)]):
+                self.assertIs(fc_turnhost.committed(self.wt, "opencode.json"), held)
+
+    def test_files_that_cannot_be_taken_over_or_read_hide_neither_the_end_of_the_turn_nor_its_cost(self):
+        link = "os.symlink('sub', 'l'); "
+        self.act(link + "sys.stderr.write('429'); out['reply'] = ''")
+        with self.assertRaisesRegex(fc_models.RateLimited, "rate-limited.*l is a link") as c:
+            self.turn()
+        self.assertEqual(c.exception.usage["cost"], 0.5)
+        self.act(link + "out['error'] = '402 payment required'")
+        with self.assertRaisesRegex(fc_models.PaymentRequired, "payment required.*l is a link"):
+            self.turn()
+        self.act("os.chmod('a.txt', 0)")
+        with self.assertRaisesRegex(RuntimeError, "could not be read"):
+            self.turn()
+        self.assertEqual(fc_core.LEDGER.rows["openrouter"]["calls"], 2)
+
     def test_a_task_that_installs_is_never_sent(self):
         fc_readguard.write_guard(self.wt, ["a.txt"], "", installs=["npm"])
         with self.assertRaisesRegex(RuntimeError, "install"):
@@ -226,7 +252,7 @@ class Place(unittest.TestCase):
         (self.wt / "a.txt").write_text("a"); (self.wt / "sub" / "b.txt").write_text("b"); (self.wt / "kept").write_text("ignored")
         (self.wt / "node_modules").symlink_to(self.outside)
 
-    def place(self, entries, gone=()):
+    def place(self, entries, gone=(), sent=("a.txt", "sub/b.txt")):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
             for name, what in entries:
@@ -237,28 +263,49 @@ class Place(unittest.TestCase):
                 else:
                     m.size = len(what)
                     tar.addfile(m, io.BytesIO(what))
-        fc_turnhost.place(self.wt, base64.b64encode(buf.getvalue()).decode(), list(gone), {"a.txt", "sub/b.txt"})
+        fc_turnhost.place(self.wt, base64.b64encode(buf.getvalue()).decode(), list(gone), set(sent))
 
     def test_an_answer_that_would_reach_past_the_clones_own_files_is_refused_whole(self):
         link = lambda to: (tarfile.SYMTYPE, to)
         bad = {"absolute": ([(str(self.outside / "x"), b"x")], ()), "up": ([("../outside/x", b"x")], ()), "up inside": ([("sub/../../outside/x", b"x")], ()),
                "git": ([(".git/hooks/pre-commit", b"x")], ()), "git in another case": ([("sub/.GIT/config", b"x")], ()), "compose": ([(".compose/x", b"x")], ()),
-               "link up": ([("l", link("../outside"))], ()), "absolute link": ([("l", link("/etc"))], ()), "link down then up": ([("l", link("sub/../../outside"))], ()),
-               "link to git": ([("l", link(".git/config"))], ()), "link through the clone's link": ([("l", link("node_modules/x"))], ()),
+               "link up": ([("l", link("../outside"))], ()), "link inside": ([("l", link("sub"))], ()), "two links that leave together": ([("b", link(".")), ("l", link("b/.env"))], ()),
+               "a name in two forms": ([("caf\u00e9", link("sub")), ("cafe\u0301/vendor/x", b"x")], ()), "a file in two forms": ([("\u00e9", b"1"), ("e\u0301", b"2")], ()),
+               "through a file in another form": ([("\u00e9", b"1"), ("E\u0301/x", b"2")], ()), "over a file it never had": ([("kept", b"x")], ()),
                "through the clone's link": ([("node_modules/x", b"x")], ()), "through its own link": ([("l", link("sub")), ("L/x", b"x")], ()),
                "hard link": ([("l", (tarfile.LNKTYPE, "a.txt"))], ()), "device": ([("l", (tarfile.CHRTYPE, ""))], ()), "twice": ([("n", b"1"), ("n", b"2")], ()),
                "a folder with files it never had": ([("sub", b"x")], ()), "a file as a folder": ([("a.txt/x", b"x")], ()),
                "deletes up": ([], ["../outside/keep"]), "deletes what was not sent": ([], ["kept"])}
-        (self.outside / "keep").write_text("keep")
-        before = tree(self.wt.parent)
         for why, (entries, gone) in bad.items():
-            with self.subTest(why), self.assertRaises(RuntimeError):
-                self.place([("a.txt", b"new"), *entries] if entries else entries, gone)
-            self.assertEqual(tree(self.wt.parent), before, why)
+            with self.subTest(why):
+                self.setUp()
+                (self.outside / "keep").write_text("keep"); (self.wt / "sub" / "vendor").symlink_to(self.outside)
+                before = tree(self.wt.parent)
+                try:
+                    self.place([("a.txt", b"new"), *entries] if entries else entries, gone)
+                except RuntimeError:
+                    self.assertEqual(tree(self.wt.parent), before)
+                else:
+                    self.fail("it was taken over")
 
-    def test_a_file_becomes_a_folder_a_folder_a_file_and_a_link_that_stays_inside_is_made(self):
-        self.place([("a.txt/x", b"x"), ("sub", b"now a file"), ("deep/l", (tarfile.SYMTYPE, "../sub"))], ["a.txt", "sub/b.txt"])
-        self.assertEqual(tree(self.wt), {"a.txt/x": "x", "deep/l": "../sub", "kept": "ignored", "node_modules": str(self.outside), "sub": "now a file"})
+    def test_a_file_or_a_link_becomes_a_folder_and_a_folder_a_file(self):
+        (self.wt / "l").symlink_to("sub")
+        self.place([("a.txt/x", b"x"), ("sub", b"now a file"), ("l/b.txt", b"real")], ["a.txt", "sub/b.txt", "l"], ("a.txt", "sub/b.txt", "l"))
+        self.assertEqual(tree(self.wt), {"a.txt/x": "x", "l/b.txt": "real", "kept": "ignored", "node_modules": str(self.outside), "sub": "now a file"})
+
+    def test_an_error_half_way_puts_everything_back(self):
+        (self.wt / "ro").mkdir(); (self.wt / "ro").chmod(0o555)
+        self.addCleanup((self.wt / "ro").chmod, 0o755)
+        before = tree(self.wt.parent)
+        with self.assertRaises(OSError):
+            self.place([("a.txt", b"new"), ("new/deep/x", b"x"), ("ro/x", b"x")], ["sub/b.txt"])
+        self.assertEqual(tree(self.wt.parent), before)
+        self.assertFalse((self.wt / "new").exists())
+
+    def test_no_file_is_moved_in_where_its_real_folder_is_outside_whatever_the_check_said(self):
+        with mock.patch.object(fc_turnhost, "_why_not", return_value=None), self.assertRaises(RuntimeError):
+            self.place([("node_modules/x", b"x")])
+        self.assertEqual(list(self.outside.iterdir()), [])
 
 
 class Ready(Host):

@@ -5,7 +5,7 @@ What goes: the files git knows, the files the read guard lets the model read, th
 and the workspace's name. Never a key, a token or an environment: the programs, the sign-ins and the keys are that machine's own.
 What comes back is one line: how the turn ended, what it cost, and the clone's files it created, changed or deleted. They are checked whole before the
 first one is touched. The standard input of the turn's ssh stays open for as long as this side waits, and that side ends the turn once it closes."""
-import base64, hashlib, io, json, os, re, shlex, shutil, subprocess, tarfile, tempfile, threading, uuid
+import base64, hashlib, io, json, os, re, shlex, shutil, subprocess, tarfile, tempfile, threading, unicodedata, uuid
 from pathlib import Path
 import fc_claude, fc_config, fc_core, fc_harness, fc_models, fc_proc, fc_providers, fc_readguard, fc_vhost
 
@@ -13,6 +13,7 @@ ANSWER = "compose-hostrun-answer "  # starts the one line that is an answer: a l
 BEAT, SILENCE = 5, 30  # seconds between two signs of life sent to the host, and without one until it takes the connection for dead
 SEND_LIMIT = 1800  # seconds the copy may take
 LONGEST = 900  # seconds: Claude Code's turn has this limit of its own, whatever the task's is
+OPENCODE = ("opencode.json", "opencode.jsonc")  # the person's own, which a run copies into the clone (fc_implement.run_task), may hold a key
 SPARE = 600  # seconds past the turn's own limit, which the host keeps, before this side gives up on the answer
 
 
@@ -49,12 +50,19 @@ def problem(host, models, workspace):
     return f"{host} cannot build: {why}." if why else None
 
 
+def committed(root, name):
+    """Whether the file `name` of the clone `root` is exactly the one HEAD holds. Never asked of the index: a run adds every file to it after a turn."""
+    held = fc_core.sh(["git", "ls-tree", "--name-only", "HEAD", "--", name], root, check=False)
+    return bool(held.stdout.strip()) and fc_core.sh(["git", "diff", "--quiet", "--no-ext-diff", "HEAD", "--", name], root, check=False).returncode == 0
+
+
 def pack(wt, request, allow, into):
     """Write the archive the host unpacks to the file `into`: `request.json`, the clone's files under `clone/`, and those of `allow` outside it under
-    `beside/` with their whole path. Returns the names of the clone's files."""
+    `beside/` with their whole path. An OpenCode config that is not the repository's own stays here. Returns the names of the clone's files."""
     root = Path(wt).resolve()
-    there = [Path(f) for f in allow if Path(f).is_file()]
+    there = [Path(f) for f in allow if Path(f).is_file() and (root in Path(f).parents or Path(f).name.casefold() not in OPENCODE)]
     names = {*fc_vhost.tracked(root), *(str(f.relative_to(root)) for f in there if root in f.parents)}
+    names -= {n for n in names if n.casefold() in OPENCODE and not committed(root, n)}
     with tarfile.open(fileobj=into, mode="w:gz") as tar:
         data = json.dumps(request).encode()
         info = tarfile.TarInfo("request.json")
@@ -93,22 +101,28 @@ def turn(host, wt, model, prompt, session, task, timeout):
         raise RuntimeError(f"the turn on {host} ended without an answer: {said(p)}")
     try:
         usage = book(model, out)  # first: what it cost was billed, whatever becomes of its files
-        place(wt, out["files"], out["gone"], names)
+        ended, text, reply = out["ended"], fc_core.scrub(out["text"]), (out["session"], out["tools"])
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise RuntimeError(f"the turn on {host} gave an answer this compose cannot use: {type(e).__name__}: {e}")
+    lost = ""  # why its files were not taken over: said with how the turn ended, never in its place, since the run waits on a rate limit and halts on a bill
+    try:
         if guard and out["refused"]:
             with open(guard["log"], "a") as f:  # the run counts the guard's refusals here
                 f.writelines(" ".join(line.splitlines()) + "\n" for line in out["refused"])
-        ended, text = out["ended"], fc_core.scrub(out["text"])
-        if ended == "ok":
-            return out["session"], text, out["tools"], usage
+        place(wt, out["files"], out["gone"], names)
+    except RuntimeError as e:
+        lost = f"; {e}"
     except (KeyError, TypeError, ValueError, AttributeError, OSError, EOFError, tarfile.TarError) as e:
-        raise RuntimeError(f"the turn on {host} gave an answer this compose cannot use: {type(e).__name__}: {e}")
+        lost = f"; nothing the turn changed was taken over: {type(e).__name__}: {e}"
     if ended == "RateLimited":
-        raise fc_models.RateLimited(usage, text)
+        raise fc_models.RateLimited(usage, text + lost)
     if ended == "PaymentRequired":
-        raise fc_models.PaymentRequired(str(out.get("provider")), f"{text} (the account {host} uses)")
+        raise fc_models.PaymentRequired(str(out.get("provider")), f"{text} (the account {host} uses){lost}")
     if ended == "TimeoutExpired":
-        raise subprocess.TimeoutExpired(f"the turn on {host}", timeout or LONGEST)
-    raise RuntimeError(f"{host}: {text}")
+        raise subprocess.TimeoutExpired(f"the turn on {host}{lost}", timeout or LONGEST)
+    if ended != "ok" or lost:
+        raise RuntimeError(f"{host}: {text if ended != 'ok' else 'the turn ended'}{lost}")
+    return reply[0], text, reply[1], usage
 
 
 def held_open(argv, limit):
@@ -149,60 +163,81 @@ def _private(part):
     return part.casefold().encode("ascii", "ignore") in (b".git", b".compose")
 
 
+def _fold(name):
+    """`name` as the file system compares it: a Mac's takes upper and lower case, and the composed and decomposed forms of a letter, for one name."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+
+
 def _why_not(root, member, name, others, gone, sent):
-    """Why the entry `name` that came back may not touch the clone `root`, or None. `member` is its tar entry, None for a deletion."""
+    """Why the entry `name` that came back may not touch the clone `root`, or None. `member` is its tar entry, None for a deletion. The three sets hold folded names."""
     parts = name.split("/")
     if "\0" in name or any(p in ("", ".", "..") for p in parts):
         return "is no path inside the clone"
     if any(map(_private, parts)):
         return "is git's or compose's own"
     path, above = root / name, ["/".join(parts[:i]) for i in range(1, len(parts))]
-    if any((root / a).is_symlink() or member is not None and a.casefold() in others for a in above):  # what is deleted goes first
-        return "leads through a link or a file"
     if member is None:
-        return None if name in sent and not (path.is_dir() and not path.is_symlink()) else "was never sent"
-    if any((root / a).is_file() and a not in gone for a in above):
-        return "leads through a file"
-    if path.is_dir() and not path.is_symlink() and any(str(Path(d, f).relative_to(root)) not in gone for d, dirs, files in os.walk(path)
-                                                       for f in [*files, *(x for x in dirs if os.path.islink(os.path.join(d, x)))]):
-        return "is a folder that holds other files"
+        if any((root / a).is_symlink() for a in above):
+            return "leads through a link"
+        return None if _fold(name) in sent and not (path.is_dir() and not path.is_symlink()) else "was never sent"
     if member.issym():
-        steps = member.linkname.split("/")
-        up = next((i for i, s in enumerate(steps) if s != ".."), len(steps))  # a `..` after a name may follow another link up, so only leading ones count
-        real = Path(os.path.realpath(path.parent / member.linkname))
-        if member.linkname.startswith("/") or up > len(above) or ".." in steps[up:] or any(map(_private, steps)) or not (real == root or root in real.parents):
-            return "is a link that leaves the clone"
-    elif not member.isreg():
-        return "is neither a file nor a link"
-    return None
+        return "is a link: a turn on another machine may not make or change one"
+    if not member.isreg():
+        return "is not a file"
+    if any(_fold(a) in others for a in above):
+        return "leads through a file"
+    if any(_fold(a) in gone for a in above):  # a file or a link that becomes a folder: nothing is under it yet
+        return None
+    if any((root / a).is_symlink() or (root / a).is_file() for a in above):
+        return "leads through a link or a file"
+    if path.is_dir() and not path.is_symlink():
+        held = (Path(d, f) for d, dirs, files in os.walk(path) for f in [*files, *(x for x in dirs if os.path.islink(os.path.join(d, x)))])
+        return "is a folder that holds other files" if any(_fold(str(f.relative_to(root))) not in gone for f in held) else None
+    return "is a file here that was never sent" if os.path.lexists(path) and _fold(name) not in sent else None
 
 
 def place(wt, files, gone, sent):
     """Put what a turn changed into the clone `wt`: the base64 tar `files`, and the names `gone` it deleted, each of which must be in `sent`. Everything is
-    checked, then written beside the clone, and only then moved in. One entry that may not be there refuses the whole with a RuntimeError."""
-    root, gone = Path(wt).resolve(), set(gone)
+    checked, then written beside the clone, and only then moved in. One entry that may not be there refuses the whole with a RuntimeError, and an error
+    on the way puts back what was moved: the clone is wholly changed or as it was."""
+    root, gone = Path(wt).resolve(), sorted(set(gone))
     with tarfile.open(fileobj=io.BytesIO(base64.b64decode(files)), mode="r:gz") as tar:
         got = [(m, tar.extractfile(m).read() if m.isreg() else None) for m in tar.getmembers()]
-    others = {m.name.casefold() for m, _ in got}
+    others, less, had = {_fold(m.name) for m, _ in got}, set(map(_fold, gone)), set(map(_fold, sent))
     bad = "one file came back twice" if len(others) != len(got) else next(
-        (f"{name} {why}" for m, name in [*((m, m.name) for m, _ in got), *((None, n) for n in sorted(gone))] if (why := _why_not(root, m, name, others, gone, sent))), None)
+        (f"{name} {why}" for m, name in [*((m, m.name) for m, _ in got), *((None, n) for n in gone)] if (why := _why_not(root, m, name, others, less, had))), None)
     if bad:
         raise RuntimeError(f"nothing the turn changed was taken over: {bad}")
-    fresh = Path(tempfile.mkdtemp(prefix=f"{root.name}.back-", dir=root.parent))  # the clone's own disk, so each file moves in whole
+    fresh, undo = Path(tempfile.mkdtemp(prefix=f"{root.name}.back-", dir=root.parent)), []  # on the clone's own disk, so each file moves whole
+    def folder(path):  # asked again just before each change, of the disk itself
+        real = Path(os.path.realpath(path.parent))
+        if real != root and root not in real.parents:
+            raise RuntimeError(f"nothing the turn changed was taken over: {path.relative_to(root)} leads out of the clone")
     try:
         for i, (m, data) in enumerate(got):
-            if data is None:
-                (fresh / str(i)).symlink_to(m.linkname)
-            else:
-                with open(fresh / str(i), "wb", opener=lambda f, flags: os.open(f, flags, 0o777 if m.mode & 0o100 else 0o666)) as f:  # less this Mac's umask, as git does
-                    f.write(data)
-        for name in gone:
-            (root / name).unlink(missing_ok=True)
+            with open(fresh / str(i), "wb", opener=lambda f, flags: os.open(f, flags, 0o777 if m.mode & 0o100 else 0o666)) as f:  # less this Mac's umask, as git does
+                f.write(data)
+        for n, path in enumerate(root / name for name in [*gone, *(m.name for m, _ in got)]):
+            if os.path.lexists(path):
+                folder(path)
+                os.rename(path, fresh / f"old{n}")
+                undo.append((os.rename, fresh / f"old{n}", path))
         for i, (m, _) in enumerate(got):
             path = root / m.name
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path)  # only empty folders are left in it
-            path.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(fresh / str(i), path)
-    finally:
+            for d in reversed([d for d in path.parents if root in d.parents]):
+                if not d.exists():
+                    folder(d)
+                    d.mkdir()
+                    undo.append((os.rmdir, d))
+            folder(path)
+            os.rename(fresh / str(i), path)
+            undo.append((os.unlink, path))
+    except BaseException as e:
+        try:
+            for back, *paths in reversed(undo):
+                back(*paths)
+        except OSError as stuck:
+            raise RuntimeError(f"the clone is half changed, and its old files are in {fresh}: {stuck}") from e
         shutil.rmtree(fresh, ignore_errors=True)
+        raise
+    shutil.rmtree(fresh, ignore_errors=True)

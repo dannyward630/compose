@@ -11,6 +11,16 @@ _spec.loader.exec_module(fc)
 import fc_config
 
 
+class KeyFile(unittest.TestCase):
+    def test_a_picked_workspace_has_a_key_file_of_its_own(self):
+        with mock.patch.object(fc_config, "CONFIG_PATH", Path(tempfile.mkdtemp()) / "config.json"):
+            shared = fc_config.key_file("sk-active")
+            with mock.patch.object(fc_config, "PICKED", {"workspace": "work"}):
+                own = [fc_config.key_file("sk-work"), fc_config.key_file("sk-lm", "lm.key")]
+            self.assertEqual([p.name for p in (shared, *own)], ["openrouter.key", "work.openrouter.key", "work.lm.key"])
+            self.assertEqual(shared.read_text(), "sk-active")
+
+
 class CompactConfig(unittest.TestCase):
     def setUp(self):
         saved = dict(vars(fc_config)); self.addCleanup(lambda: vars(fc_config).update(saved))

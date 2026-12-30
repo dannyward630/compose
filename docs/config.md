@@ -484,7 +484,7 @@ All of these live in `~/.compose/` (the folder of `config.json`).
 | `.env` | `TEXT_MODEL*` settings for the fast model (the review when `models.review` is unset) and jev's text helper, and `JEV_MODEL` for Jev (`jev-latest` by default). The process environment wins over it. | Yes, for those settings. |
 | `model-probe.json` | The day's cached crew model probes, and the ten-minute pass of the Figma sign-in check a design role's start makes. | No. `compose models --probe` clears it. |
 | `pi-providers.js` | The pi extension generated from `providers`. | No. It is rewritten when `providers` changes. |
-| `<name>.key` | A 0600 key file for OpenCode: `openrouter.key`, or `<provider>.key` for a keyed local provider. | No. `compose` writes it. |
+| `<name>.key` | A 0600 key file for OpenCode: `openrouter.key`, or `<provider>.key` for a keyed local provider. A turn run for another Mac under a named workspace has its own: `<workspace>.<name>.key`. | No. `compose` writes it. |
 | `usage/` | What was counted of each Claude Code session log, so a log is not read whole again. Once a day the files of logs that are gone are deleted, and of logs reached through a link out of `~/.claude/projects`; none while a folder in there cannot be read. | No. A deleted file costs one read of its log. |
 
 ## The access record

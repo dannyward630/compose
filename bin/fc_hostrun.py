@@ -138,9 +138,9 @@ def take(lock):
 
 
 def made_by_tools(name):
-    """Whether a new file is trail's graph or an install, which git ignores in the clone and which the clone has of its own: not the turn's work."""
+    """Whether a new file is trail's graph, an install or a test runner's cache, which git ignores in the clone and which the clone has of its own: not the turn's work."""
     folders = name.split("/")[:-1]
-    return folders[:1] == ["graft"] or folders[:1] == [".trail"] and folders[1:2] != ["learnings"] or not {"node_modules", ".venv"}.isdisjoint(folders)
+    return folders[:1] == ["graft"] or folders[:1] == [".trail"] and folders[1:2] != ["learnings"] or not {"node_modules", ".venv", "__pycache__", ".pytest_cache"}.isdisjoint(folders)
 
 
 def turn(request):
@@ -152,24 +152,38 @@ def turn(request):
     with open(f"{copy}.lock", "a") as lock:
         if why := under(req["workspace"]) or (None if take(lock) else "the turn before this one has not ended there"):
             out = {"ended": "RuntimeError", "text": why, "usage": None}
-            before = after = {}
+            before = None
         else:
             there, back = lay_out(sent, copy, req)
             before = state(copy)
             out = run(copy, req, there)
-            after = state(copy)
-            out["text"] = back(out["text"])
         if fc_proc.STOP.is_set():
             watcher.join()  # it ends this process, once everything the turn started is gone
-        changed = sorted(n for n in after if before.get(n) != after[n] and (n in before or not made_by_tools(n)))
-        log = Path(f"{copy}.refused")
-        out = json.loads(fc_core.scrub(json.dumps({"session": None, "tools": 0, **out, "ledger": fc_core.LEDGER.rows, "gone": sorted(before.keys() - after.keys()),
-                                                   "refused": [back(l) for l in log.read_text().splitlines()] if before and log.exists() else []})))
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            for n in changed:
-                tar.add(copy / n, arcname=n, recursive=False)
-        answer({**out, "files": base64.b64encode(buf.getvalue()).decode()})
+        found = {"gone": [], "refused": [], "files": packed(copy, [])}
+        if before is not None:
+            try:
+                found = changes(copy, before, back)
+            except Exception as e:  # noqa: BLE001 - the turn was billed: how it ended and what it cost are told all the same
+                out = {**out, "ended": "RuntimeError" if out["ended"] == "ok" else out["ended"],
+                       "text": f"{'' if out['ended'] == 'ok' else out['text'] + '; '}what the turn changed could not be read there: {e}"}
+            out["text"] = back(out["text"])
+        files = found.pop("files")
+        answer({**json.loads(fc_core.scrub(json.dumps({"session": None, "tools": 0, **out, "ledger": fc_core.LEDGER.rows, **found}))), "files": files})
+
+
+def packed(copy, names):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for n in names:
+            tar.add(copy / n, arcname=n, recursive=False)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def changes(copy, before, back):
+    """What the turn did to the copy since `before`: the files it created or changed, the names it deleted, and the calls the guard refused."""
+    after, log = state(copy), Path(f"{copy}.refused")
+    return {"files": packed(copy, sorted(n for n in after if before.get(n) != after[n] and (n in before or not made_by_tools(n)))), "gone": sorted(before.keys() - after.keys()),
+            "refused": [back(l) for l in log.read_text().splitlines()] if log.exists() else []}
 
 
 def lay_out(sent, copy, req):
