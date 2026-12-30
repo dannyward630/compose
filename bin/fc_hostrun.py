@@ -8,7 +8,7 @@
   outside the clone, the harness's sessions.
 - `ready <models> --workspace <name>` (fc_turnhost): what this machine lacks to run such a turn.
 The last two answer on one line of their own (fc_turnhost.ANSWER). Imports only lower modules."""
-import base64, fcntl, hashlib, io, json, os, select, shutil, subprocess, sys, tarfile, threading, time
+import base64, fcntl, hashlib, io, json, os, select, shutil, stat, subprocess, sys, tarfile, threading, time
 from pathlib import Path
 import fc_accounts, fc_config, fc_core, fc_e2e, fc_implement, fc_models, fc_pi, fc_proc, fc_providers, fc_readguard, fc_ready, fc_turnhost, fc_vhost
 
@@ -114,14 +114,17 @@ def end_with_the_line():
 
 
 def state(root):
-    """{path: what it holds} of the files and links under `root`."""
+    """{path: what it holds} of the files and links under `root`. What cannot be read raises, a `root` that is gone too: it must never pass for deleted files."""
     out = {}
-    for d, dirs, files in os.walk(root):
+    if os.path.islink(root):
+        raise OSError(f"{root} is a link now")  # what it leads to is this machine's own
+    for d, dirs, files in os.walk(root, onerror=fc_turnhost.unreadable):
         for p in (os.path.join(d, n) for n in dirs + files):
-            if os.path.islink(p):
+            mode = os.lstat(p).st_mode
+            if stat.S_ISLNK(mode):
                 out[os.path.relpath(p, root)] = ("link", os.readlink(p))
-            elif os.path.isfile(p):
-                out[os.path.relpath(p, root)] = (bool(os.stat(p).st_mode & 0o100), hashlib.sha256(Path(p).read_bytes()).hexdigest())
+            elif stat.S_ISREG(mode):
+                out[os.path.relpath(p, root)] = (bool(mode & 0o100), hashlib.sha256(Path(p).read_bytes()).hexdigest())
     return out
 
 
@@ -191,7 +194,14 @@ def lay_out(sent, copy, req):
     working Mac's paths as this machine's, and the way back."""
     beside, clone = f"{copy}.beside", req["clone"]
     for old in (copy, Path(beside), *(p for p in sent.parent.glob(f"{req['name']}.*.sent") if p != sent)):  # the last: of a turn that never began
-        if old.exists():
+        if old.is_symlink():
+            old.unlink()
+        elif old.exists():
+            old.chmod(0o700)
+            for d, dirs, _ in os.walk(old):
+                for n in dirs:  # a folder an earlier turn closed is opened, before the walk goes into it, or no turn could follow
+                    if not os.path.islink(os.path.join(d, n)):
+                        os.chmod(os.path.join(d, n), 0o700)
             shutil.rmtree(old)
     for part in ("clone", "beside"):
         (sent / part).mkdir(exist_ok=True)

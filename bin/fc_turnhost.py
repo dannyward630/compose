@@ -51,9 +51,10 @@ def problem(host, models, workspace):
 
 
 def committed(root, name):
-    """Whether the file `name` of the clone `root` is exactly the one HEAD holds. Never asked of the index: a run adds every file to it after a turn."""
-    held = fc_core.sh(["git", "ls-tree", "--name-only", "HEAD", "--", name], root, check=False)
-    return bool(held.stdout.strip()) and fc_core.sh(["git", "diff", "--quiet", "--no-ext-diff", "HEAD", "--", name], root, check=False).returncode == 0
+    """Whether the file `name` of the clone `root` is byte for byte the one HEAD holds. Never asked of the index: a run adds every file to it after a turn,
+    and a mark or a filter there can hide a change."""
+    held = fc_core.sh(["git", "ls-tree", "HEAD", "--", name], root, check=False).stdout.split()  # <mode> blob <id> <name>
+    return len(held) > 2 and held[2] == fc_core.sh(["git", "hash-object", "--no-filters", "--", name], root, check=False).stdout.strip()
 
 
 def pack(wt, request, allow, into):
@@ -168,6 +169,11 @@ def _fold(name):
     return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
 
+def unreadable(error):
+    """os.walk's onerror: a folder that cannot be read is an error, never an empty one."""
+    raise error
+
+
 def _why_not(root, member, name, others, gone, sent):
     """Why the entry `name` that came back may not touch the clone `root`, or None. `member` is its tar entry, None for a deletion. The three sets hold folded names."""
     parts = name.split("/")
@@ -191,7 +197,7 @@ def _why_not(root, member, name, others, gone, sent):
     if any((root / a).is_symlink() or (root / a).is_file() for a in above):
         return "leads through a link or a file"
     if path.is_dir() and not path.is_symlink():
-        held = (Path(d, f) for d, dirs, files in os.walk(path) for f in [*files, *(x for x in dirs if os.path.islink(os.path.join(d, x)))])
+        held = (Path(d, f) for d, dirs, files in os.walk(path, onerror=unreadable) for f in [*files, *(x for x in dirs if os.path.islink(os.path.join(d, x)))])
         return "is a folder that holds other files" if any(_fold(str(f.relative_to(root))) not in gone for f in held) else None
     return "is a file here that was never sent" if os.path.lexists(path) and _fold(name) not in sent else None
 
@@ -199,7 +205,7 @@ def _why_not(root, member, name, others, gone, sent):
 def place(wt, files, gone, sent):
     """Put what a turn changed into the clone `wt`: the base64 tar `files`, and the names `gone` it deleted, each of which must be in `sent`. Everything is
     checked, then written beside the clone, and only then moved in. One entry that may not be there refuses the whole with a RuntimeError, and an error
-    on the way puts back what was moved: the clone is wholly changed or as it was."""
+    or an interrupt on the way puts back what was moved: the clone is wholly changed or as it was."""
     root, gone = Path(wt).resolve(), sorted(set(gone))
     with tarfile.open(fileobj=io.BytesIO(base64.b64decode(files)), mode="r:gz") as tar:
         got = [(m, tar.extractfile(m).read() if m.isreg() else None) for m in tar.getmembers()]
@@ -220,24 +226,42 @@ def place(wt, files, gone, sent):
         for n, path in enumerate(root / name for name in [*gone, *(m.name for m, _ in got)]):
             if os.path.lexists(path):
                 folder(path)
+                undo.append(("aside", fresh / f"old{n}", path))  # each step is noted before it is made: an interrupt may come right after it
                 os.rename(path, fresh / f"old{n}")
-                undo.append((os.rename, fresh / f"old{n}", path))
         for i, (m, _) in enumerate(got):
             path = root / m.name
             for d in reversed([d for d in path.parents if root in d.parents]):
                 if not d.exists():
                     folder(d)
+                    undo.append(("made", None, d))
                     d.mkdir()
-                    undo.append((os.rmdir, d))
             folder(path)
+            undo.append(("in", fresh / str(i), path))
             os.rename(fresh / str(i), path)
-            undo.append((os.unlink, path))
     except BaseException as e:
-        try:
-            for back, *paths in reversed(undo):
-                back(*paths)
-        except OSError as stuck:
-            raise RuntimeError(f"the clone is half changed, and its old files are in {fresh}: {stuck}") from e
-        shutil.rmtree(fresh, ignore_errors=True)
+        if stuck := put_back(undo):
+            text = f"the clone is only partly as it was, and what could not be put back is in {fresh}: {'; '.join(stuck)}"
+            if isinstance(e, Exception):
+                raise RuntimeError(text) from e
+            fc_core.say(text)
+        else:
+            shutil.rmtree(fresh, ignore_errors=True)
         raise
     shutil.rmtree(fresh, ignore_errors=True)
+
+
+def put_back(undo):
+    """Take back the steps of `place`, the last one first, whatever becomes of one of them. Returns a line for each that failed: (what, the file beside the
+    clone, the path in it) names a step, and one that was noted but never made is left out."""
+    stuck = []
+    for what, beside, path in reversed(undo):
+        try:
+            if what == "aside" and os.path.lexists(beside):
+                os.rename(beside, path)
+            elif what == "made" and path.is_dir():
+                path.rmdir()
+            elif what == "in" and not beside.exists():
+                path.unlink()
+        except OSError as e:
+            stuck.append(f"{path} is {beside.name} there ({e.strerror or e})" if what == "aside" else f"{path} is new and still in the clone ({e.strerror or e})")
+    return stuck

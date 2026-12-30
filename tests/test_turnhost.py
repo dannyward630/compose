@@ -217,8 +217,8 @@ class Turn(Host):
             with mock.patch.object(fc_turnhost, "committed", return_value=held) as asked:
                 self.assertEqual(self.turn()[1], str(held))
             asked.assert_called_with(self.wt, "opencode.json")
-        for listed, differs, held in (("", 0, False), ("opencode.json\n", 1, False), ("opencode.json\n", 0, True)):  # what git says of HEAD, never of the index
-            with mock.patch.object(fc_core, "sh", side_effect=[mock.Mock(returncode=0, stdout=listed), mock.Mock(returncode=differs)]):
+        for listed, held in (("", False), ("100644 blob abc\topencode.json\n", False), ("100644 blob def\topencode.json\n", True)):  # the bytes on disk against HEAD's
+            with mock.patch.object(fc_core, "sh", side_effect=[mock.Mock(stdout=listed), mock.Mock(stdout="def\n")]):
                 self.assertIs(fc_turnhost.committed(self.wt, "opencode.json"), held)
 
     def test_files_that_cannot_be_taken_over_or_read_hide_neither_the_end_of_the_turn_nor_its_cost(self):
@@ -234,6 +234,14 @@ class Turn(Host):
         with self.assertRaisesRegex(RuntimeError, "could not be read"):
             self.turn()
         self.assertEqual(fc_core.LEDGER.rows["openrouter"]["calls"], 2)
+        before = tree(self.wt)
+        for n, act in enumerate(("os.chmod('sub', 0)", "os.chmod('sub', 0o444)", "import shutil; shutil.rmtree(os.getcwd())",
+                                  "import shutil; at = os.getcwd(); shutil.rmtree(at); os.symlink(host + '/bin', at)", "os.chmod('.', 0)", "os.chmod('.', 0)"), 3):  # what cannot be read was not deleted
+            with self.subTest(act):
+                self.act(act)
+                with self.assertRaisesRegex(RuntimeError, "could not be read"):
+                    self.turn()
+                self.assertEqual((tree(self.wt), fc_core.LEDGER.rows["openrouter"]["calls"]), (before, n))
 
     def test_a_task_that_installs_is_never_sent(self):
         fc_readguard.write_guard(self.wt, ["a.txt"], "", installs=["npm"])
@@ -301,6 +309,50 @@ class Place(unittest.TestCase):
             self.place([("a.txt", b"new"), ("new/deep/x", b"x"), ("ro/x", b"x")], ["sub/b.txt"])
         self.assertEqual(tree(self.wt.parent), before)
         self.assertFalse((self.wt / "new").exists())
+
+    def test_an_interrupt_at_any_rename_loses_no_file(self):
+        real = os.rename
+        for after in (False, True):
+            for nth in range(1, 9):
+                self.setUp()
+                before, calls = tree(self.wt.parent), []
+                def cut(a, b):
+                    calls.append(a)
+                    if len(calls) != nth or after:
+                        real(a, b)
+                    if len(calls) == nth:
+                        raise KeyboardInterrupt
+                try:
+                    with mock.patch.object(os, "rename", cut):
+                        self.place([("a.txt", b"new"), ("new/x", b"x")], ["sub/b.txt"])
+                except KeyboardInterrupt:
+                    self.assertEqual(tree(self.wt.parent), before, (after, nth))
+                else:
+                    break
+            self.assertEqual(nth, 5)  # two files moved aside and two moved in: each was cut once
+
+    def test_what_cannot_be_put_back_is_named_and_kept_and_the_rest_is_put_back(self):
+        (self.wt / "ro").mkdir(); (self.wt / "ro").chmod(0o555)
+        self.addCleanup((self.wt / "ro").chmod, 0o755)
+        real = os.rename
+        def stuck(a, b):
+            if Path(b) == self.wt / "a.txt" and Path(a).name.startswith("old"):
+                raise OSError("stuck")
+            real(a, b)
+        with mock.patch.object(os, "rename", stuck), self.assertRaisesRegex(RuntimeError, "a.txt") as c:
+            self.place([("a.txt", b"new"), ("ro/x", b"x")], ["sub/b.txt"])
+        self.assertNotIn("sub/b.txt", str(c.exception))
+        self.assertEqual((self.wt / "sub" / "b.txt").read_text(), "b")
+        kept = next(self.wt.parent.glob("T1.back-*"))
+        self.assertIn(str(kept), str(c.exception))
+        self.assertIn("a", [p.read_text() for p in kept.iterdir()])
+
+    def test_a_folder_that_cannot_be_read_is_not_taken_for_an_empty_one(self):
+        (self.wt / "sub").chmod(0o300)  # it can be moved, only not listed
+        with self.assertRaises(OSError):
+            self.place([("sub", b"x")])
+        (self.wt / "sub").chmod(0o755)
+        self.assertEqual((self.wt / "sub" / "b.txt").read_text(), "b")
 
     def test_no_file_is_moved_in_where_its_real_folder_is_outside_whatever_the_check_said(self):
         with mock.patch.object(fc_turnhost, "_why_not", return_value=None), self.assertRaises(RuntimeError):
