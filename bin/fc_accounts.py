@@ -17,7 +17,10 @@ SHARED = {"claude": ("projects", "session-env", "file-history", "shell-snapshots
                      "skills", "plugins", "commands", "agents", "CLAUDE.md", "settings.json"),
           "codex": _LIKE_CODEX, "grok": _LIKE_CODEX}
 HISTORY = ("projects", "sessions")  # made in the person's own folder when missing, so an account's conversations are found there
-SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY")  # each would stand in for the new sign-in
+# Each would stand in for the account's own sign-in, or (the last) lead Claude Code to another folder's in the keychain.
+SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
+LOGOUT = {"claude": ("auth", "logout"), "codex": ("logout",), "grok": ("logout",)}
+LOGOUT_TIMEOUT = 30  # seconds
 
 
 def _persons_own():
@@ -96,25 +99,48 @@ def prepare(program, home):
     if program == "claude" and not (state := home / ".claude.json").exists():
         fc_core.atomic_write(state, json.dumps(_first_state(), indent=2), keep_secrets=True)  # a path is kept exactly
 
+def _run(account, words, **kw):
+    """The exit code of the account's program run with `words`. Every sign-in and sign-out goes through here, so none runs without the folder variable, which
+    would reach the person's own sign-in, and both spell the folder alike: Claude Code names its keychain entry by a hash of that text."""
+    row = ROWS[account["program"]]
+    env = {k: v for k, v in os.environ.items() if k not in SIGN_IN_VARS}
+    return subprocess.run([row["exe"], *words], env={**env, **row.get("env", {}), row["home_env"]: str(home(account["id"]))}, **kw).returncode
+
+def _sign_out(account):
+    """Run the program's own sign-out before the account's folder goes: after that nothing can reach a sign-in kept in the keychain."""
+    if (folder := home(account["id"])).is_symlink():
+        raise ValueError(f"{folder} is a link, which compose never makes: it may lead to your own sign-in, so nothing was removed.")
+    try:
+        done = _run(account, LOGOUT[account["program"]], timeout=LOGOUT_TIMEOUT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+    except (OSError, subprocess.TimeoutExpired):
+        done = False
+    if not done:
+        print(f"{ROWS[account['program']]['name']} could not sign this account out: its sign-in may still be stored on this Mac.", file=sys.stderr)
+
 def _sign_in(account):
     """Run the program's own sign-in against the account's folder, in this terminal. compose sees no token."""
-    row, folder = ROWS[account["program"]], home(account["id"])
+    row = ROWS[account["program"]]
     if not shutil.which(row["exe"]):
         raise ValueError(f"{row['name']} is not installed: there is no `{row['exe']}` on PATH.")
-    prepare(account["program"], folder)
-    env = {k: v for k, v in os.environ.items() if k not in SIGN_IN_VARS}
-    if subprocess.run([row["exe"], *row["login"]], env={**env, **row.get("env", {}), row["home_env"]: str(folder)}).returncode:
+    prepare(account["program"], home(account["id"]))
+    if _run(account, row["login"]):
         raise ValueError(f"The sign-in to {row['name']} did not finish.")
 
 def add(program, name=None):
     accounts()  # a damaged record stops here, before the person signs in
     account = {"id": f"a{secrets.token_hex(8)}", "program": program, "name": name}
+    signed_in = False
     try:
         _sign_in(account)
+        signed_in = True
         with _changing() as records:
             records.append(account)
     except BaseException:  # a Ctrl-C in the sign-in too
-        shutil.rmtree(home(account["id"]), ignore_errors=True)
+        try:
+            if signed_in:
+                _sign_out(account)
+        finally:
+            shutil.rmtree(home(account["id"]), ignore_errors=True)
         raise
     return account
 
@@ -124,7 +150,9 @@ def rename(account_id, name):
 
 def remove(account_id):
     with _changing() as records:
-        records.remove(_find(records, account_id))
+        account = _find(records, account_id)
+        _sign_out(account)
+        records.remove(account)
         if (folder := home(account_id)).exists():
             shutil.rmtree(folder)  # it takes a link away, never what the link leads to
 

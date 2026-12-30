@@ -10,7 +10,7 @@ for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost"
 _spec.loader.exec_module(fc)
 import fc_accounts, fc_config
 
-SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY")
+SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
 
 
 class Accounts(unittest.TestCase):
@@ -24,10 +24,10 @@ class Accounts(unittest.TestCase):
         for exe in ("claude", "codex", "grok"): self.stand_in(exe)
 
     def stand_in(self, exe, code=0):
-        """A program that writes down its arguments, its folder and which sign-in variables it was given, signs in to its folder and exits with `code`."""
+        """A program that writes down its arguments, its folder and which sign-in variables it was given, signs in to its folder, which must be there, and exits with `code`."""
         path = self.programs / exe
         path.write_text(f'#!/bin/sh\n{{ echo "$@"; echo "${fc_accounts.PROGRAMS[exe]}"; for v in {" ".join(SIGN_IN_VARS)}; do eval "[ -n \\"\\${{$v+x}}\\" ]" && echo "$v"; done; }} > "{self.home}/ran"\n'
-                        f'echo signed > "${fc_accounts.PROGRAMS[exe]}/token"\nexit {code}\n')
+                        f'echo signed > "${fc_accounts.PROGRAMS[exe]}/token" || exit 9\nexit {code}\n')
         path.chmod(0o755)
 
     def run_cmd(self, *args):
@@ -108,6 +108,42 @@ class Accounts(unittest.TestCase):
         self.run_cmd("remove", first)
         self.assertEqual((fc_accounts.home(first).exists(), skill.read_text(), [x["id"] for x in fc_accounts.accounts()]), (False, "mine", [other]))
         for args in (("remove", first), ("remove", "default"), ("signin", first), ("rename", first, "x")): self.assertIn("no account", self.refused(*args))
+
+    def test_remove_signs_the_account_out_first_and_never_the_persons_own_sign_in(self):
+        for program, command in (("claude", "auth logout"), ("codex", "logout"), ("grok", "logout")):
+            for own in (None, "", str(self.home / ".claude")):  # what the program's variable says where `remove` is run
+                with self.subTest(program, own=own), mock.patch.dict(os.environ, dict.fromkeys(SIGN_IN_VARS, "x")), mock.patch("sys.stderr", io.StringIO()) as err:
+                    os.environ.pop(fc_accounts.PROGRAMS[program], None)
+                    if own is not None: os.environ[fc_accounts.PROGRAMS[program]] = own
+                    self.run_cmd("add", program)
+                    signed_in = (self.home / "ran").read_text().splitlines()[1]
+                    self.run_cmd("remove", fc_accounts.accounts()[0]["id"])
+                    self.assertEqual((self.home / "ran").read_text().splitlines(), [command, signed_in])
+                    self.assertEqual((Path(signed_in).exists(), fc_accounts.accounts(), err.getvalue()), (False, [], ""))
+        self.run_cmd("add", "claude")
+        folder = fc_accounts.home(fc_accounts.accounts()[0]["id"])
+        folder.rename(self.home / "moved"); folder.symlink_to(self.home / ".claude"); (self.home / "ran").unlink()
+        self.assertIn("is a link", self.refused("remove", folder.name))
+        self.assertEqual(((self.home / "ran").exists(), len(fc_accounts.accounts())), (False, 1))
+
+    def test_an_account_whose_sign_out_fails_is_removed_and_the_person_is_told(self):
+        run = fc_accounts.subprocess.run
+        def slow(argv, **k):
+            if k.get("timeout"): raise fc_accounts.subprocess.TimeoutExpired(argv, k["timeout"])
+            return run(argv, **k)
+        for how, broken in (("fails", lambda: self.stand_in("codex", 1)), ("missing", (self.programs / "codex").unlink), ("hangs", lambda: None)):
+            self.stand_in("codex")
+            self.run_cmd("add", "codex")
+            broken()
+            with self.subTest(how), mock.patch.object(fc_accounts.subprocess, "run", slow if how == "hangs" else run), \
+                    mock.patch.dict(os.environ, {"PATH": f"{self.programs}:/bin:/usr/bin"}), mock.patch("sys.stderr", io.StringIO()) as err:
+                self.run_cmd("remove", fc_accounts.accounts()[0]["id"])
+                self.assertIn("sign-in may still be stored on this Mac", err.getvalue())
+                self.assertEqual((fc_accounts.accounts(), list(fc_accounts.root().iterdir())), ([], []))
+
+    def test_an_account_that_cannot_be_recorded_is_signed_out_again(self):
+        with mock.patch.object(fc_accounts, "_changing", side_effect=OSError("disk full")): self.assertEqual(self.refused("add", "codex"), "disk full")
+        self.assertEqual(((self.home / "ran").read_text().splitlines()[0], list(fc_accounts.root().iterdir())), ("logout", []))
 
     def test_an_agent_can_change_no_account(self):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
