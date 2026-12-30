@@ -182,10 +182,10 @@ class FleetView(unittest.TestCase):
         self.assertEqual(issues["JOB-12"], {"title": "Parse the page", "parent": "JOB-5", "url": "https://linear.app/acme/issue/JOB-12"})
         self.assertEqual(issues["JOB-5"]["parent"], "JOB-1")
 
-    def test_state_adds_where_the_project_stands_without_changing_the_waiting_list(self):
+    def test_state_adds_where_the_project_stands(self):
         (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": False, "rounds": [{"checks": [{"exit": 1}, {"exit": 0}]}]}))
         (self.proj / "results" / "waiting.json").write_text(json.dumps({"next": 3, "items": [
-            {"id": "WAIT1", "key": "report:a", "kind": "attend", "line": "Sign in to Linear", "recommendation": "", "stops": True, "opened": "2026-12-05 10:00:00", "seen": None, "closed": None},
+            {"id": "WAIT1", "key": "agent:a", "kind": "attend", "line": "Sign in to Linear", "recommendation": "", "stops": True, "opened": "2026-12-05 10:00:00", "seen": None, "closed": None},
             {"id": "WAIT2", "key": "d:1", "kind": "confirm", "line": "old", "stops": False, "opened": "2026-12-04 10:00:00", "closed": "2026-12-05 09:00:00"}]}))
         before = (self.proj / "results" / "waiting.json").read_text()
         rows = [{"id": "001", "state": "merged", "attempts": 1, "cost": 0.5, "reference_cost": 0.0}, {"id": "002", "state": "failed", "attempts": 2, "cost": 0.25, "reference_cost": 1.0}]
@@ -199,7 +199,7 @@ class FleetView(unittest.TestCase):
         self.assertEqual(v["board"], {"total": 2, "built": 1, "failed": ["002"]})
         self.assertEqual((v["run"], v["verify"]["passed"], v["verify"]["why"], v["in_flight"]), ("none", False, "checks 1/2 failed", ["verify since 10:00  3m"]))
         self.assertEqual([(w["id"], w["stops"], w["line"]) for w in v["waiting"]], [("WAIT1", True, "Sign in to Linear")])  # open items only
-        self.assertEqual((self.proj / "results" / "waiting.json").read_text(), before)  # read, never synced
+        self.assertEqual((self.proj / "results" / "waiting.json").read_text(), before)  # nothing new waits: nothing is written
         self.assertEqual(v["stories"], [{"id": "JOB-5", "title": "Import a job", "status": "", "url": "https://linear.app/acme/issue/JOB-5", "tasks": {"total": 1, "built": 1}, "team": [], "waits": False}])
         self.assertEqual((v["cost"]["real"], v["cost"]["list"], v["cost"]["rows"][0]["tokens_in"]), (0.75, 3.0, 15))
         self.assertEqual(v["prs"][0]["body"], self.BODY)  # the whole PR text, for a panel that shows it

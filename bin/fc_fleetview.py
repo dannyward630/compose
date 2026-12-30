@@ -188,7 +188,7 @@ def asked(proj, item, questions):
 
 def state(repo, proj, cache, feature, base):
     """Where the project stands: the board's count, the run, the last verify with why it failed, the runs in flight, the open items
-    of the waiting list as they are stored (read only: nothing is synced), its engineering manager (its host is asked whether the
+    of the waiting list, brought up to date first from the project's files (the host is not asked), its engineering manager (its host is asked whether the
     session still runs, nothing more), its stories and its cost; for the Mac app, the stage, the team, and who raised each waiting
     item with its options."""
     rows = fc_status.board(repo, proj)["rows"]
@@ -207,7 +207,7 @@ def state(repo, proj, cache, feature, base):
     in_flight = [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)]
     questions = map_questions(cache)
     try:
-        items = fc_waiting.open_items(proj)
+        items = fc_waiting.sync(proj, probe=False)
         shown = [{**i, "recommendation": ""} if str(i["key"]).startswith(("go:", "halt:")) else i for i in items]  # a command compose wrote for the manager, who reads it in `compose waiting`
         waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")}, **{k: i[k] for k in fc_waiting.STOP_KEYS if k in i}, **asked(proj, i, questions)}
                    for i in shown]

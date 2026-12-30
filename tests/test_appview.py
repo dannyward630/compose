@@ -537,6 +537,15 @@ class InFleet(unittest.TestCase):
         self.assertEqual(v["waiting"], [{"id": "WAIT1", "kind": "answer", "line": "Which resume?", "recommendation": "The one changed last", "stops": True,
                                          "opened": "2026-12-25 10:37:00", "seen": None, "by": "lead", "options": ["The one changed last", "The first one"]}])
 
+    def test_a_teammates_question_shows_at_once_and_goes_once_it_works_again_without_asking_the_host(self):
+        crew = self.proj / "results" / "crew"
+        (crew / "shop-explore.json").write_text(json.dumps({"role": "explore", "reports_to": "manager"}))
+        fc_fleetview.fc_waiting.open_item(self.proj, "attend", "agent:shop-explore-2", "it waits at a prompt")  # only the host knows whether it still does
+        for state, want in (("needs-user", ["WAIT1", "WAIT2", "WAIT3"]), ("working", ["WAIT1", "WAIT2"])):
+            (crew / "shop-explore.status").write_text(json.dumps({"at": "2026-12-25 11:00:00", "state": state, "message": "Blue?"}) + "\n")
+            with self.subTest(state), mock.patch.object(fc_fleetview.fc_fleet, "agents", side_effect=AssertionError("the host was asked")):
+                self.assertEqual([i["id"] for i in self.view()["waiting"]], want)
+
     def test_a_question_an_agent_stopped_at_carries_what_answers_it(self):
         stop = {"ask": "trust", "program": "claude", "folder": "/Users/me/shop", "pane": "w3:p4"}
         store = self.proj / "results" / "waiting.json"
@@ -544,6 +553,7 @@ class InFleet(unittest.TestCase):
         store.write_text(json.dumps({"next": 2, "items": [{**item, "key": "agent:shop-orchestrator-2", "kind": "attend", "ids": [], **stop}]}))
         record = self.proj / "results" / "crew" / "shop-orchestrator.json"
         record.write_text(json.dumps({**json.loads(record.read_text()), "agent": "shop-orchestrator-2"}))  # the host's name for it, which the item carries
+        record.with_suffix(".status").unlink()  # it asked nothing itself
         [got] = self.view()["waiting"]
         self.assertEqual(({k: got[k] for k in stop}, got["by"]), (stop, "lead"))
 
@@ -597,7 +607,7 @@ class InFleet(unittest.TestCase):
         (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {"id": "JOB-1"}, "tasks": [], "issues": {
             "JOB-2": {"title": "S", "labels": ["Story"], "parentId": "JOB-1"}, "JOB-3": {"title": "T", "parentId": "JOB-2"}}}))
         (self.proj / "results" / "waiting.json").write_text(json.dumps({"next": 2, "items": [
-            {"id": "WAIT1", "key": "report:shop-orchestrator:x", "kind": "answer", "line": "JOB-3: which?", "recommendation": "", "ids": [], "issue": "JOB-3",
+            {"id": "WAIT1", "key": "report:shop-orchestrator:2026-12-25 10:37:00", "kind": "answer", "line": "JOB-3: which?", "recommendation": "", "ids": [], "issue": "JOB-3",
              "stops": True, "opened": "2026-12-25 10:37:00", "seen": None, "closed": None}]}))
         fc_fleetview.fc_status.board.return_value = {"rows": [{**row("running", 1), "id": "T2", "linear": "JOB-3", "cost": 0, "reference_cost": 0}]}
         story = self.view()["stories"][0]
@@ -682,8 +692,8 @@ class InFleet(unittest.TestCase):
                 self.assertEqual((got["real"], got["unpriced"]), want)
 
     def test_the_managers_commands_are_no_choice_for_a_person(self):
-        fc_fleetview.fc_waiting.open_item(self.proj, "attend", "halt:t", "OpenRouter has no credit left.", "top up, then compose resume")
-        fc_fleetview.fc_waiting.open_item(self.proj, "go", "go:abc", "Put it up for review?", "compose stack --submit --project shop")
+        (self.proj / "results" / "resume.json").write_text(json.dumps({"halted_at": "t", "provider": "openrouter"}))
+        (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": True, "head": "abc"}))
         got = {i["kind"]: (i["recommendation"], i["options"]) for i in self.view()["waiting"]}
         self.assertEqual((got["attend"], got["go"]), (("", []), ("", ["Go", "Not yet"])))
         self.assertIn("compose resume", " ".join(fc_fleetview.fc_waiting.footer([{**i, "project": "shop"} for i in fc_fleetview.fc_waiting.open_items(self.proj) if i["key"] == "halt:t"])))
