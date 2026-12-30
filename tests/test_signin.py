@@ -432,6 +432,16 @@ class Linear(unittest.TestCase):
                         self.assertEqual((fc_auth.read_auth(self.path), self.kit.count("revoke") - revoked, self.kit.live, self.kit.refreshes), (held, 2, set(), set()))
                         self.assertEqual(fc_signlinear.UNSAVED, {})
 
+    def test_an_interruption_does_not_cut_the_revocation_of_a_refused_sign_in_short(self):
+        ask = fc_signin.request
+        def request(url, **kw):
+            if url.endswith("/revoke"):
+                signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+            return ask(url, **kw)
+        with mock.patch.object(self.kit, "scope", "read"), mock.patch.object(fc_signin, "request", request):
+            self.assertIn("read only", self.run_it(fc_signlinear.connect))
+        self.assertEqual((self.kit.count("revoke"), self.kit.live), (2, set()))
+
     def test_an_interruption_does_not_wait_long_for_a_revocation_nobody_answers(self):
         asked, ask = [], fc_signin.request
         def request(url, seconds=20, **kw):
