@@ -298,7 +298,7 @@ class OpenRouter(unittest.TestCase):
             r = subprocess.run([sys.executable, "-c", code, *(str(root / d) for d in ("bin", "tests", "scripts")), self.kit.url], capture_output=True, text=True, timeout=60, env={**os.environ, "TMPDIR": temp})
             self.assertEqual((r.stdout.count("passed: "), r.stdout.count("FAILED: "), r.returncode, r.stderr), (passed, failed, failed, ""), r.stdout)
             self.assertFalse([w for w in (*self.kit.made, "sk-or", "25.5") if w in r.stdout])
-            self.assertEqual(os.listdir(temp), [])
+            self.assertEqual(('If the sign-in made a key, named "Compose (default)" unless you changed that, delete it' in r.stdout, os.listdir(temp)), (bool(failed), []))
 
 
 class Linear(unittest.TestCase):

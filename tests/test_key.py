@@ -7,7 +7,7 @@ from unittest import mock
 os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-import fc_config, fc_key, fc_signin, fc_steprun, fc_steps
+import fc_auth, fc_config, fc_key, fc_signin, fc_steprun, fc_steps
 import oauth_kit
 
 KEY = "made-up-Zq7Xw2Kf9Lp4Rt6"
@@ -122,6 +122,20 @@ class Key(unittest.TestCase):
         self.assertEqual((sent["openrouter.ai"]["Authorization"], sent["api.linear.app"]["Authorization"], sent["api.figma.com"]["X-figma-token"]), (f"Bearer {KEY}", KEY, KEY))
         for r in self.requests:
             self.no_key_in(r.full_url + ("" if r.host == "api.figma.com" else str(r.headers)))  # what is in r.headers goes along on a redirect; Figma's call follows none
+
+    def test_a_key_saved_over_a_sign_in_says_which_key_is_left_and_is_no_sign_in_itself(self):
+        left = ' The key the sign-in made, named "Compose (acme)" unless you changed that, still exists at OpenRouter: delete it at openrouter.ai/settings/keys.'
+        for old, status, credit, sentence, signed_in in (
+                (OLD, 200, None, "Saved. The key works." + left, None), (OLD, 200, 0, "Saved. The key works, but it has no credit left." + left, None),
+                (KEY, 200, None, "Saved. The key works.", None),  # the sign-in's own key, pasted: none is left
+                (OLD, 401, None, "OpenRouter turned this key away. Nothing was saved.", "acme")):
+            with self.subTest(old=old, status=status, credit=credit):
+                auth = {"workspaces": {"acme": {"openrouter": old}}}
+                fc_auth.mark_browser(auth, "acme", "openrouter")
+                fc_auth.write_auth(self.auth, auth)
+                self.assertEqual(self.run_key("openrouter", answer=(status, {"data": {"limit_remaining": credit}}))[1], sentence)
+                now = fc_auth.read_auth(self.auth)
+                self.assertEqual((fc_auth.browser_key(now, "acme", "openrouter"), "openrouter" in now["oauth"]["acme"]), (signed_in, bool(signed_in)))
 
     def test_what_is_no_key_is_refused_without_a_call_and_only_its_ends_are_trimmed(self):
         for typed in (b"", b" \n", KEY.encode() + b"\nOTHER=2", KEY.encode() + b" x", KEY.encode() + b"\r\nX: y", KEY.encode() + b"\x00", "clé-Zq7".encode(), b"\xff\xfe", b"k" * 4097):

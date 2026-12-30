@@ -19,7 +19,7 @@ def say(ok, what, why=""):
     return ok
 
 def workspace(action):
-    """(whether `compose workspace <action> default` worked, its words without the name of the key)."""
+    """(whether `compose workspace <action> default` worked, its words)."""
     import fc_config, fc_core
     ok = True
     with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
@@ -27,7 +27,7 @@ def workspace(action):
             fc_config.cmd_workspace(argparse.Namespace(name=action, target="default", linear=False, provider=None))
         except SystemExit as e:
             ok = print(e.code) if isinstance(e.code, str) else False
-    text = re.sub(r' ?"[^"]*"', "", " ".join(out.getvalue().split()))
+    text = " ".join(out.getvalue().split())
     return ok is True, "words that hold a secret" if any(s in text for s in fc_core.SECRET_VALUES) else text
 
 def doctor():
