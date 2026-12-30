@@ -51,7 +51,7 @@ def _questions(slug, proj) -> list[dict]:
         reports = fc_crew.crew_reports(proj, fc_herdr.agent_name(slug, "orchestrator"))
     except (ValueError, OSError):  # a torn or unreadable status file
         return []
-    answered = {r["answered"].get("to") for r in reports if isinstance(r, dict) and isinstance(r.get("answered"), dict) and not r["answered"].get("stays")}
+    answered = {r["answered"].get("to") for r in reports if isinstance(r, dict) and isinstance(r.get("answered"), dict)}
     out, seen = [], {}
     for r in reports:
         if not isinstance(r, dict) or r.get("state") != "needs-user" or not isinstance(r.get("at"), str) or r["at"] in answered:

@@ -35,7 +35,7 @@ def handoff_gap(proj, name):
         return f"has no handoff file at {f}"
     if not text.strip():
         return f"has an empty handoff file at {f}"
-    reports = crew_reports(proj, name)
+    reports = [r for r in crew_reports(proj, name) if "answered" not in r]  # a person's answer is no report of the lead's
     since = next((r for r in reversed(reports[:-1]) if r["state"] == "done"), reports[0] if reports else None)
     if since and written < fc_core.report_time(since["at"]):
         return f"wrote its handoff before its last story began ({since['at']})"

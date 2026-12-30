@@ -27,24 +27,15 @@ class Answerline(unittest.TestCase):
                          "event crew=hw-worker answered=directly  (a person answered hw-worker in its own terminal. "
                          "It asked: 'Which database?'. They said: 'use SQLite'. "
                          "hw-worker has the answer and goes on: do not send it again and do not ask them again. "
-                         "If their words do not answer it, the question is still open.)")
+                         "If their words do not answer it, the question is still open but off the waiting list: "
+                         "hw-worker has to ask it again, in a line that starts `reminder:`.)")
 
     def test_ids_add_the_compose_decide_sentence_and_blocked_says_it_was_stopped_by(self):
         line = fc_answerline.line("hw-worker", row(AT, answered=answered(AT, ids=["Q1", "Q2"])))
-        self.assertTrue(line.endswith("the question is still open. If they do, record it for Q1, Q2 with compose decide, quoting their words.)"))
+        self.assertTrue(line.endswith("in a line that starts `reminder:`. If they do, record it for Q1, Q2 with compose decide, quoting their words.)"))
         blocked = fc_answerline.line("hw-worker", row(AT, state="blocked", answered=answered(AT, state="blocked", ids=["Q1"])))
         self.assertIn("It was stopped by: 'Which database?'.", blocked)
         self.assertNotIn("It asked:", blocked)
-
-    def test_a_stays_row_gives_the_wrote_line_and_news_keeps_its_question(self):
-        q = row("2026-01-02 03:04:05")
-        wrote = row("2026-01-02 03:05:05", state="working", message="still going", answered=answered(q["at"], ids=["Q1"], stays=True))
-        self.assertEqual(fc_answerline.line("hw-worker", wrote),
-                         "event crew=hw-worker wrote=directly  (a person wrote to hw-worker in its own terminal while its question waits. "
-                         "It asked: 'Which database?'. They wrote: 'use SQLite'. "
-                         "If that is the answer, record it for Q1 with compose decide, quoting their words; the question waits until then. "
-                         "Do not send it to hw-worker again.)")
-        self.assertEqual(fc_answerline.news([q, wrote]), [q, wrote])
 
     def test_news_drops_a_row_whose_answer_follows_and_keeps_one_nothing_answered(self):
         q1 = row("2026-01-02 03:04:05")
@@ -67,7 +58,8 @@ class Answerline(unittest.TestCase):
                          "event crew=hw-worker answered=directly  (a person answered hw-worker in its own terminal. "
                          "It asked: 'Which database?'. They said: 'use SQLite'. "
                          "hw-worker has the answer and goes on: do not send it again and do not ask them again. "
-                         "If their words do not answer it, the question is still open.)")
+                         "If their words do not answer it, the question is still open but off the waiting list: "
+                         "hw-worker has to ask it again, in a line that starts `reminder:`.)")
         self.assertEqual(fc_answerline.news([q, bare]), [q, bare])
 
 

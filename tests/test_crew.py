@@ -542,6 +542,9 @@ class Crew(unittest.TestCase):
         self.assertIn("before", fc.fc_crew.handoff_gap(self.proj, name))  # the second story never touched it: the first story's write is old news
         handoff("2026-10-30 10:30:00")
         self.assertIsNone(fc.fc_crew.handoff_gap(self.proj, name))
+        with open(fc.fc_crew.crew_dir(self.proj) / f"{name}.status", "a") as f:  # a person wrote to it after its `done`
+            f.write(json.dumps({"at": "2026-10-30 11:00:00", "state": "done", "message": "x", "answered": {}}) + "\n")
+        self.assertIsNone(fc.fc_crew.handoff_gap(self.proj, name))
         fc.fc_crew.handoff_path(self.proj, name).write_text("  \n")
         self.assertIn("empty", fc.fc_crew.handoff_gap(self.proj, name))
 

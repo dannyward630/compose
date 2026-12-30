@@ -417,23 +417,16 @@ class Answerer(unittest.TestCase):
         self.reply(); fa.run_answer(self.repo, "sign-in", "2026-10-27 01:05:00")
         self.assertEqual(fa.answer_step(self.repo, self.state, 100.0), []); self.spawn.assert_not_called()
 
-    def answered(self, to, stays=False):
+    def answered(self, to):
         a = {"to": to, "state": "needs-user", "question": "q", "reply": "30 days", "ids": []}
-        if stays:
-            a["stays"] = True
         with open(self.proj / "results" / "crew" / "sign-in-orchestrator.status", "a") as f:
             f.write(json.dumps({"at": "2026-10-27 01:06:00", "state": "working", "message": "answered in its own terminal", "answered": a}) + "\n")
 
     def test_a_report_answered_in_the_teammate_s_terminal_is_not_a_question(self):
         self.report("needs-user", "NEB-10: keep sessions?", "2026-10-27 01:05:00")
-        self.answered("2026-10-27 01:05:00")
-        self.assertEqual(fa._questions("sign-in", self.proj), [])
-
-    def test_a_report_with_no_answer_or_only_a_stays_answer_is_still_a_question(self):
-        self.report("needs-user", "NEB-10: keep sessions?", "2026-10-27 01:05:00")
         self.report("needs-user", "NEB-11: which provider?", "2026-10-27 01:10:00")
-        self.answered("2026-10-27 01:10:00", stays=True)
-        self.assertEqual([q["at"] for q in fa._questions("sign-in", self.proj)], ["2026-10-27 01:05:00", "2026-10-27 01:10:00"])
+        self.answered("2026-10-27 01:05:00")
+        self.assertEqual([q["at"] for q in fa._questions("sign-in", self.proj)], ["2026-10-27 01:10:00"])
 
     def test_reports_before_the_night_are_not_questions(self):
         self.report("needs-user", "NEB-10: old", "2026-10-26 20:00:00")

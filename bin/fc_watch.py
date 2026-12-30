@@ -255,7 +255,7 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
         lt, what = snap.get("last") or (0, "")
         if (pending or on_hold or working or snap["run"]) and lt and now_s - lt >= limit:
             fire(f"quiet:{lt}", f"quiet{who} nothing moved for {fc_core.fmt(now_s - lt)}, last: {what} at {hm(lt)}")
-        if lead and rep and rep["state"] in ("working", "needs-user") and orch not in closed and (gap := fc_crew.parallel_gap(rep["message"])):
+        if lead and rep and rep["state"] in ("working", "needs-user") and not rep.get("answered") and orch not in closed and (gap := fc_crew.parallel_gap(rep["message"])):
             fire(f"serial:{rep['at']}", f"serial agent={orch} its {rep['state']} report of {rep['at']} {gap}; nudge it to start what can start now")  # under-applying SKILL.md's parallel rule
         tests = {n: v for n, v in last.items() if re.search(r"-tests-\d+$", n)}
         if tests and all(st == "done" or n in closed for n, (st, _) in tests.items()) and not snap["run"] and pending \
@@ -432,10 +432,10 @@ def cmd_watch(a, rewake=False):
     quiet = is_quiet(a, proj, sources or lead_sources(proj))
     if a.now:
         cur = watch_snapshot(repo, proj)
-        empty = {"tasks": {}, "agents": {}, "run": cur["run"] or cur.get("ended"), "verify": None, "halt": None,
-                 "crew": {n: r[:-1] for n, r in cur["crew"].items()}}  # each teammate's latest report, once
+        empty = {"tasks": {}, "agents": {}, "run": cur["run"] or cur.get("ended"), "verify": None, "halt": None, "crew": {}}
+        told = (watch_base(proj, key) or cur).get("crew", {})
         direct, others = watch_scope(proj, cur)
-        lines = yolo_mark(proj, watch_filter(watch_events(empty, cur, started=True), proj.name, sources or lead_sources(proj, others), direct, others))
+        lines = yolo_mark(proj, watch_filter(watch_events(empty, {**cur, "crew": {n: fc_answerline.latest(r, len(told.get(n, []))) for n, r in cur["crew"].items()}}, started=True), proj.name, sources or lead_sources(proj, others), direct, others))
         if y := fc_tasks.yolo_state(proj):
             lines.insert(0, f"event {y['mode']}=on push={'yes' if y.get('push') else 'no'} since={y['since']!r} by={fc_tasks.yolo_by(y)!r} words={y.get('words', '')!r}")
         if fc_tasks.submit_after_verify(proj):

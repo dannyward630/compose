@@ -1,17 +1,24 @@
 """A person's reply typed to a teammate that waits on a question, or a choice picked in its question box: the report log records it and the waiting item closes."""
 import argparse
+import contextlib
+import io
 import json
 import os
+import re
 import sys
 import time
 
 import fc_ask
 import fc_compactlog
+import fc_config
 import fc_core
 import fc_transcript
 import fc_waiting
 
 NOTE = "answered in its own terminal"
+SLASH_COMMAND = re.compile(r"/[\w:.-]+(\s|$)")  # `/compact`, not an answer that starts with a path
+REPLY_MAX = 4000  # characters of a reply that are kept
+KEYS_SECONDS = 20  # a box closes within moments of the keys that answer it: a pick later than this is a person's
 
 
 def _last(path):
@@ -19,37 +26,52 @@ def _last(path):
     return json.loads(rows[-1])
 
 
+def _record(proj, name):
+    """The teammate's crew record, {} when there is none."""
+    path = proj / "results" / "crew" / f"{name}.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def _learn_secrets():
+    """Load the workspace's keys, so that a reply holding one is scrubbed: the hooks run without the config. One that cannot be read stops nothing."""
+    with contextlib.suppress(Exception, SystemExit), contextlib.redirect_stderr(io.StringIO()):
+        fc_config.apply_config(move=False)
+
+
+def _reply(text):
+    """The person's words on one line; a cut says so, for the reader is told not to ask again."""
+    text = " ".join(fc_core.scrub(text).split())
+    return text if len(text) <= REPLY_MAX else text[:REPLY_MAX] + " [cut here: compose crew read shows the rest]"
+
+
 def answer(proj, name, pane, prompt):
     """True when the reply was recorded in the teammate's report log. Never raises."""
     try:
         text = (prompt or "").strip()
-        if not text or text.startswith("/") or text.startswith(tuple(fc_transcript.MACHINE_PREFIXES)):
+        if not text or SLASH_COMMAND.match(text) or text.startswith(tuple(fc_transcript.MACHINE_PREFIXES)):
+            return False
+        # before the question is looked for: each prompt uses up its own entry, and one may have queued since before the question
+        if fc_compactlog.take_typed(pane, text, _record(proj, name).get("started_at")):
             return False
         path = proj / "results" / "crew" / f"{name}.status"
         last = _last(path)
-        since = time.strftime(fc_compactlog.TIME_FORMAT, time.gmtime(fc_core.report_time(last["at"])))
-        if fc_compactlog.was_typed(pane, text, since):
-            return False
-        words = fc_waiting._one_line(fc_core.scrub(text))
-        now = time.strftime("%Y-%m-%d %H:%M:%S")
-        waits = last.get("state") in ("needs-user", "blocked") and not last.get("asked")
-        if waits:
-            ids = fc_ask.question_ids(last.get("message", "")) if last["state"] == "needs-user" else []
+        prefix = f"report:{name}:"
+        if last.get("state") in ("needs-user", "blocked") and not last.get("asked"):
             fc_waiting.sync(proj, probe=False)
-            row = {"at": now, "state": "working", "message": NOTE,
-                   "answered": {"to": last["at"], "state": last["state"],
-                                "question": fc_waiting._one_line(fc_core.scrub(last.get("message", ""))), "reply": words, "ids": ids}}
-        else:
-            held = [i for i in fc_waiting.open_items(proj) if i["kind"] == "answer" and i["key"].startswith(f"report:{name}:") and i.get("ids")]
+            to, state, question = last["at"], last["state"], last.get("message", "")
+            ids = fc_ask.question_ids(question) if state == "needs-user" else []
+            row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": "working", "message": NOTE}
+        else:  # it reported again since it asked: the newest question that still waits, and its last report stands as it is
+            held = [i for i in fc_waiting.open_items(proj) if i["kind"] == "answer" and i["key"].startswith(prefix) and i.get("ids")]
             if not held:
                 return False
-            row = {**last, "at": now,
-                   "answered": {"to": held[0]["key"][len(f"report:{name}:"):], "state": last.get("state"),
-                                "question": fc_waiting._one_line(fc_core.scrub(held[0]["line"])), "reply": words, "ids": held[0]["ids"], "stays": True}}
+            item = max(held, key=lambda i: i["key"])
+            to, state, question, ids, row = item["key"][len(prefix):], "needs-user", item["line"], item["ids"], last
+        _learn_secrets()
+        row = {**row, "answered": {"to": to, "state": state, "question": fc_waiting._one_line(fc_core.scrub(question)), "reply": _reply(text), "ids": ids}}
         with path.open("a") as f:
             f.write(json.dumps(row) + "\n")
-        if waits:
-            fc_waiting.close_item(proj, f"report:{name}:{last['at']}", NOTE)
+        fc_waiting.close_item(proj, prefix + to, NOTE)
         return True
     except Exception:
         return False
@@ -61,23 +83,24 @@ def picked(proj, name, response):
         answers = response.get("answers")
         if not isinstance(answers, dict) or not answers:
             return False
-        crew = proj / "results" / "crew" / f"{name}.json"
-        agent = (json.loads(crew.read_text()).get("agent") if crew.exists() else "") or name
-        if any(r.get("kind") == "keys" and r.get("agent") == agent for r in fc_compactlog.read(since=time.time() - 120)):
+        agent = _record(proj, name).get("agent") or name
+        if any(r.get("kind") == "keys" and r.get("agent") == agent for r in fc_compactlog.read(since=time.time() - KEYS_SECONDS)):
             return False
+        _learn_secrets()
         questions = [q if isinstance(q, str) else q["question"] for q in response.get("questions") or []]
         question = fc_waiting._one_line(fc_core.scrub("; ".join(questions or answers)))
-        words = fc_waiting._one_line(fc_core.scrub("; ".join(answers.values())))
         path = proj / "results" / "crew" / f"{name}.status"
         try:
             last = _last(path)
         except Exception:
             last = {"at": "", "state": "working"}
+        ids = fc_ask.question_ids(last.get("message", "")) if last.get("state") == "needs-user" else []
         row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": "working", "message": NOTE,
-               "answered": {"to": last["at"], "state": last.get("state"), "question": question, "reply": words, "ids": []}}
+               "answered": {"to": last["at"], "state": last.get("state"), "question": question, "reply": _reply("; ".join(answers.values())), "ids": ids}}
         with path.open("a") as f:
             f.write(json.dumps(row) + "\n")
         fc_waiting.close_item(proj, f"agent:{agent}", NOTE)
+        fc_waiting.close_item(proj, f"report:{name}:{last['at']}", NOTE)
         return True
     except Exception:
         return False
