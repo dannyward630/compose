@@ -122,7 +122,10 @@ class Choice(unittest.TestCase):
                 with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(fc_accounts.home(WORK))}), self.assertRaises(SystemExit) as c: fc_links.ready_account("claude")
                 self.assertIn(name, str(c.exception.code))
         self.assertFalse(fc_choice.file().exists())
-        self.new("--account", f"codex={CODEX}")  # nothing of Codex's is set there
+        (self.home / "profile").write_text("export CODEX_API_KEY=sEcret OPENAI_API_KEY=sEcret\n")
+        self.assertIn("startup files set CODEX_API_KEY,", self.refused("manager", "new", "--account", f"codex={CODEX}"))
+        (self.home / "profile").write_text("export OPENAI_API_KEY=sEcret\n")
+        self.new("--account", f"codex={CODEX}")  # Codex's own turns do not read that one
         (self.home / "asked").unlink()
         m = self.new("--machine", "air")["id"]; self.run_cmd("manager", "set", m, "--account", "claude=default"); fc_links.ready_account("claude"); fc_links.ready_account(None)
         self.assertFalse((self.home / "asked").exists())  # no chosen account, no shell

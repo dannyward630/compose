@@ -136,6 +136,7 @@ def check_shell(homes):
     want = {}
     for program, folder in homes.items():
         want.update({fc_accounts.PROGRAMS[program]: str(folder), **dict.fromkeys(fc_accounts.SIGN_IN_VARS[program], "")})
+    want.pop("OPENAI_API_KEY", None)  # Codex's turns read CODEX_API_KEY or the account's sign-in, never this one, which many people export for other tools
     if not want:
         return
     given = {k: os.environ[k] for k in ("USER", "LOGNAME", "SHELL", "TERM", "LANG", "TMPDIR", "ZDOTDIR", "XDG_CONFIG_HOME") if k in os.environ}

@@ -512,6 +512,7 @@ A key or token in your own shared settings, such as the `env` of `~/.claude/sett
 What your shell's startup files export wins over what compose sets in a terminal it opens: a key or token there takes the place of the account's sign-in, and a `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME` there leads the program to another folder.
 So `compose manager new` and `set`, and the start of a teammate on an added account, start your shell as a new terminal does and refuse when it changes one of these variables.
 The refusal names the variable, never its value; take it out of the startup file, such as `~/.zshrc`, and try again.
+An `OPENAI_API_KEY` there is no reason to refuse: Codex runs its turns on `CODEX_API_KEY` or the account's sign-in, not on that one.
 A shell that does not answer in 5 seconds is said on stderr and holds nothing up.
 Codex records the trust of a hook by the folder `hooks.json` is in, with links in the folder's path followed but not one at `hooks.json` itself.
 If your own `~/.codex/hooks.json` is a link, run `compose setup` once more after this update: an older compose recorded the trust under the file it leads to, which Codex does not read.
