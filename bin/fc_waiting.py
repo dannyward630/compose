@@ -101,10 +101,11 @@ def open_stop(proj, agent, words, pane, screen):
                      stop={**(screen or {"ask": "unknown"}), "pane": pane})
 
 def open_trust(proj, folder):
-    """The item of a start refused because Claude Code never trusted `folder`: one per main checkout, whose yes covers all of it."""
+    """The item of a start refused because Claude Code never trusted `folder`: one per main checkout, whose yes covers all of it. `file` is
+    where this account keeps its trust: a reader on another account (the app's) judges the item by it too."""
     main = fc_access._resolve(folder)[1]
     return open_item(proj, "attend", f"trust:{main}", f"Claude Code has never trusted {main}, so no teammate can start there",
-                     stop={"ask": "trust", "program": "claude", "folder": str(main)})
+                     stop={"ask": "trust", "program": "claude", "folder": str(main), "file": str(fc_claude.state_file())})
 
 def close_item(proj, key, by):
     """Close the open item with that key, recording what closed it (`by`). True when one was closed, False when none was open."""
@@ -425,16 +426,17 @@ def _sync(proj, events, probe=True):
             if not text.strip() and any(i["key"] == f"agent:{m[1]}" for i in open_items(proj)):
                 continue  # nothing was read: what is known of its question stays
             open_stop(proj, m[1], at, (fc_fleet.agent(m[1]) or {}).get("pane_id") if probe else None, fc_screens.known(text))
+    held = {i["id"] for i in open_items(proj)}  # before the files are read: an item another reader opens meanwhile is not judged by them
     wanted = conditions(proj)  # a source that cannot be read changes nothing more
     if probe:
         _sync_agents(proj)  # before the reports: an answered question no longer stands for its teammate's next report
     for c in wanted:
         _open_wanted(proj, c)
     keys, pushed = {c["key"] for c in wanted}, (go[0] if (go := _go(proj)) and go[1] else None)
-    for item in [i for i in load(proj)["items"] if _is_open(i)]:
+    for item in [i for i in load(proj)["items"] if _is_open(i) and i["id"] in held]:
         if str(item["key"]).startswith(("report:", "halt:", "go:")) and item["key"] not in keys and not (item["key"].startswith("report:") and item.get("ids")):
             close_item(proj, item["key"], "pushed" if item["key"] == pushed else "settled")  # an ask that names questions closes only by `compose decide`
-        if str(item["key"]).startswith("trust:") and (not (folder := Path(item["key"][len("trust:"):])).is_dir() or fc_claude.claude_trusted(folder) is not False):
+        if str(item["key"]).startswith("trust:") and (not (folder := Path(item["key"][len("trust:"):])).is_dir() or fc_claude.claude_trusted(folder, Path(item["file"]) if item.get("file") else None) is not False):
             close_item(proj, item["key"], "settled")
     return open_items(proj)
 

@@ -473,6 +473,26 @@ class Conditions(unittest.TestCase):
         with self.host(hw_planner="working"):
             self.assertEqual([i["line"] for i in fc_waiting.sync(self.proj)], ["no key for the maps API"])
 
+    def test_a_refused_trust_is_judged_by_the_account_that_was_refused(self):
+        folder, account = Path(tempfile.mkdtemp()).resolve(), Path(tempfile.mkdtemp())
+        trust = lambda yes: json.dumps({"projects": {str(folder): {"hasTrustDialogAccepted": yes}}})
+        (account / ".claude.json").write_text(trust(False))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(account)}):
+            fc_waiting.open_trust(self.proj, folder)
+        other = Path(tempfile.mkdtemp())
+        (other / ".claude.json").write_text(trust(True))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(other)}):  # a reader on another account, such as the app
+            self.assertEqual(len(fc_waiting.sync(self.proj, probe=False)), 1)
+            (account / ".claude.json").write_text(trust(True))
+            self.assertEqual(fc_waiting.sync(self.proj, probe=False), [])
+
+    def test_a_question_another_reader_opened_meanwhile_stays(self):
+        def meanwhile(proj):
+            fc_waiting.open_item(proj, "answer", "report:hw-orchestrator:t2", "which one?")
+            return []  # what this reader found before it was asked
+        with mock.patch.object(fc_waiting, "conditions", side_effect=meanwhile):
+            self.assertEqual([i["id"] for i in fc_waiting.sync(self.proj, probe=False)], ["WAIT1"])
+
     def test_a_refused_trust_is_one_item_per_folder_and_closes_with_the_trust(self):
         folder = Path(tempfile.mkdtemp()).resolve()
         for _ in range(2):

@@ -6,7 +6,8 @@ with the text compose wrote for each (pr_text.json), and the Linear pages built 
 So it answers in milliseconds and can be polled by the Herdr app's compose panel (docs/hosts.md). `--live` adds each PR's state on
 GitHub (open, draft, merged, closed, and its review decision), one GraphQL call per repository. `--state` adds where the project
 stands, as `status --digest` says it in words: tasks built, the run, the last verify, what waits on the product owner, each story's
-progress and what the project cost, and what the Mac app draws (fc_appview): the stage, the team, the product. `--workspaces`
+progress and what the project cost, and what the Mac app draws (fc_appview): the stage, the team, the product; it brings the waiting
+list (results/waiting.json) up to date first, its only write. `--workspaces`
 instead prints every workspace with the repositories recorded under it and which one is active, so a panel can show one
 workspace's projects alone; it holds no key and needs no repository. `--machines` instead prints how this Mac, the browser and
 verify hosts and the machines managers build on are doing (fc_machines): the only mode that logs in to another machine, over ssh, and never to one Tailscale says is offline.
