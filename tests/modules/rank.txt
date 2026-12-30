@@ -56,8 +56,8 @@ fc_costevent
 fc_reviewfix
 fc_fast
 fc_figmaauth
-fc_claude
 fc_accounts
+fc_claude
 fc_access
 fc_prd
 fc_delivery
@@ -73,6 +73,7 @@ fc_routejev
 fc_route
 fc_quick
 fc_herdr
+fc_choice
 fc_blocks
 fc_fleet
 fc_installs
@@ -80,6 +81,7 @@ fc_stackhold
 fc_worktree
 fc_sidetrees
 fc_checks
+fc_links
 fc_pi
 fc_keys
 fc_perms
@@ -129,7 +131,6 @@ fc_init
 fc_ready
 fc_clean
 fc_herdrconf
-fc_links
 fc_defaults
 fc_steprun
 fc_finish

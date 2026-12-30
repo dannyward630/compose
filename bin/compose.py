@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fc_cost, fc_mcp  # noqa: E402
-import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_auth, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_accounts, fc_access, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_ready, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_key, fc_taskbase, fc_briefs, fc_handtest, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview, fc_autoland, fc_wake, fc_hostrun, fc_usage  # noqa: E402
+import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_auth, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_accounts, fc_choice, fc_links, fc_access, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_ready, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_key, fc_taskbase, fc_briefs, fc_handtest, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview, fc_autoland, fc_wake, fc_hostrun, fc_usage  # noqa: E402
 
 DETACHED = fc_detach.DETACHED
 
@@ -540,7 +540,8 @@ def main():
             s.add_argument("--prototype", action="store_true", help="after `run`: capture each verify.json `prototype` screen of the built app into results/prototype.md to compare with its reference")
             s.add_argument("--parallel", type=int, help="how many tasks, layers, e2e shards and fixers verify works on at once (default: verify_parallel in verify.json, else in ~/.compose/config.json, else its parallel, else 6)")
             s.add_argument("--fix", type=int, default=2, help="auto-fix rounds with the fast model before escalating (0 = report only)")
-    fc_accounts.add_command(sub)
+    fc_accounts.add_command(sub, fc_choice.remove_account, fc_links.trust_signed_in)
+    fc_choice.add_command(sub)
     if len(sys.argv) == 1:
         fc_fleet.attach()
         ap.print_help(sys.stderr)
@@ -559,6 +560,8 @@ def main():
         sub.choices[a.cmd].error(f"unrecognized arguments: {' '.join(extra)}")
     if a.cmd == "tool-bug" and not a.body:
         sub.choices[a.cmd].error("tool-bug file needs --body")
+    hook = a.cmd in fc_manager.HOOKS  # it runs in every session, and never fails one
+    fc_choice.for_command(a, hook)  # before a program's folder is read or a process starts
     fc_config.refuse_scratch(a.cmd, getattr(a, "action", None))  # before run, verify, or resume detaches and logs
     if a.cmd in fc_recover.CMDS:  # a result file lost in a move is rebuilt from the task branches and Linear, before anything reads it
         fc_recover.restore_cli(a)
@@ -581,10 +584,11 @@ def main():
         proj = fc_core.project_dir(ns)
         fc_update.hold(a.cmd, proj.name, ns.repo)
         fc_pin.pin(proj, ns.repo)
-    if a.fn not in (fc_access.cmd_access, fc_accounts.cmd_account, fc_config.cmd_workspace, fc_key.cmd_key, fc_hooks.cmd_guard, fc_rewake.cmd_rewake, fc_hooks.cmd_skillcheck):  # the hooks run in every session: no config, no output
+    if a.fn not in (fc_access.cmd_access, fc_accounts.cmd_account, fc_choice.cmd_manager, fc_config.cmd_workspace, fc_key.cmd_key, fc_hooks.cmd_guard, fc_rewake.cmd_rewake, fc_hooks.cmd_skillcheck):  # the hooks run in every session: no config, no output
         report = a.cmd == "doctor" and a.json  # for the app's setup screen
         read_only = getattr(a, "dry_run", False) or report
         ws = fc_config.apply_config(move=not read_only, harness=getattr(a, "harness", None), report=report, keyless=getattr(a, "no_keys", False))  # "default" when no workspace is chosen
+        fc_choice.for_command(a, hook)  # again: the config's `env` may name another account's folder or token
         sys.stdout, sys.stderr = fc_core.Scrubbed(sys.stdout), fc_core.Scrubbed(sys.stderr)
         if a.cmd in ("run", "verify", "review", "bench", "resume"):  # the commands that spend; `watch` output stays one line
             fc_core.say(f"workspace {ws}")
@@ -592,10 +596,7 @@ def main():
         fc_auth.refuse_damaged(fc_config.CONFIG_PATH)
     report_only = a.cmd == "doctor" and a.json  # no crew env to restore, and finding it asks git with no time limit
     if not report_only and fc_core.session_id() and not os.environ.get("COMPOSE_ROLE") and hasattr(a, "repo"):  # a restored teammate pane has lost its env: no role looks like an engineering manager
-        try:
-            fc_hooks.restore_crew_env(fc_core.project_dir(argparse.Namespace(repo=a.repo, project=getattr(a, "project", None))))
-        except SystemExit:  # no such project, or none named: this is no teammate's command
-            pass
+        fc_hooks.restore_command_env(a, hook)
         fc_manager.note_conversation(a.cmd, a.repo)
     try:
         a.fn(a)

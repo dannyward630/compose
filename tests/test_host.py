@@ -94,11 +94,11 @@ class Installed(unittest.TestCase):
 
 class PaneEnv(unittest.TestCase):
     def test_the_variables_a_new_pane_gets_in_order(self):
-        with mock.patch.dict(os.environ, {"COMPOSE_CONFIG": "/s/config.json", "HOME": "/s/home", "PATH": "/c/bin", "CODEX_HOME": ""}):
+        with mock.patch.dict(os.environ, {"COMPOSE_CONFIG": "/s/config.json", "HOME": "/s/home", "PATH": "/c/bin", "CODEX_HOME": "", "COMPOSE_MANAGER_ID": "m1"}):
             env = fc_host.pane_env()
         self.assertEqual(list(env.items())[:2], [("DISABLE_AUTO_UPDATE", "true"), ("DISABLE_UPDATE_PROMPT", "true")])
-        self.assertEqual([k for k in env if k not in ("DISABLE_AUTO_UPDATE", "DISABLE_UPDATE_PROMPT")], ["COMPOSE_CONFIG", "HOME", "PATH"])
-        self.assertEqual((env["COMPOSE_CONFIG"], env["HOME"], env["PATH"]), ("/s/config.json", "/s/home", "/c/bin"))
+        self.assertEqual([k for k in env if k not in ("DISABLE_AUTO_UPDATE", "DISABLE_UPDATE_PROMPT")], ["COMPOSE_CONFIG", "COMPOSE_MANAGER_ID", "HOME", "PATH"])
+        self.assertEqual((env["COMPOSE_CONFIG"], env["COMPOSE_MANAGER_ID"], env["HOME"], env["PATH"]), ("/s/config.json", "m1", "/s/home", "/c/bin"))
 
     def test_with_env_wraps_the_program_in_env_only_when_there_is_something_to_set(self):
         self.assertEqual(fc_host.with_env({"A": "1", "B": "x y"}, ["pi", "--model", "m"]), ["env", "A=1", "B=x y", "pi", "--model", "m"])

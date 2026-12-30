@@ -1292,10 +1292,10 @@ class ResolvedTrustKey(unittest.TestCase):
         self.assertEqual(self.state(), {**self.records(self.file), **self.records(self.real / "hooks.json")})
         self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (True, ""))
 
-    def test_a_hooks_file_that_is_itself_a_symlink_is_keyed_by_its_target(self):
+    def test_a_hooks_file_that_is_itself_a_symlink_is_keyed_by_the_folder_it_is_in(self):
         (self.tmp / "dot").mkdir(); (self.tmp / "dot/hooks.json").write_text(self.file.read_text()); self.file.unlink(); self.file.symlink_to(self.tmp / "dot/hooks.json")
         fc_links.trust_hooks("codex", "/c")
-        self.assertEqual(self.state(), self.records(self.tmp / "dot/hooks.json"))
+        self.assertEqual(self.state(), self.records(self.real / "hooks.json"))
         self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (True, ""))
 
 

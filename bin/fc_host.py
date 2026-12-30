@@ -122,14 +122,16 @@ SHELL_GUARD = (("DISABLE_AUTO_UPDATE", "true"), ("DISABLE_UPDATE_PROMPT", "true"
 # prompt that shell asks first swallows the command. oh-my-zsh's update prompt is the known one; both variables are its
 # old-style switches (an explicit `zstyle ':omz:update' mode` in the user's files outranks them: fc_herdr.shell_startup_check).
 
+MANAGER_VAR = "COMPOSE_MANAGER_ID"  # the manager a session belongs to, whose accounts and machines it uses (fc_choice)
+
 def pane_env():
     """The variables a new pane gets from the caller, as {name: value}: SHELL_GUARD, then the caller's COMPOSE_CONFIG and HOME (a scratch
-    config stays scratch in the CLI, agent, or teammate that pane runs), each harness row's home variable when set (the pane's harness
+    config stays scratch in the CLI, agent, or teammate that pane runs), its MANAGER_VAR, each harness row's home variable when set (the pane's harness
     must use the home compose wrote hooks, trust and skills into, and its sign-in), CLAUDE_CONFIG_DIR made absolute (the pane's Claude Code reads folder trust in the file compose does), and PATH (compose decides a harness is installed by
     its own PATH, so the pane must run with that PATH)."""
     out = dict(SHELL_GUARD)
     homes = [h for k in fc_harness.rows() if (h := fc_harness.HARNESSES[k].get("home_env")) and os.environ.get(h)]
-    out.update({k: os.environ[k] for k in ("COMPOSE_CONFIG", "HOME", *homes, "PATH") if os.environ.get(k)})
+    out.update({k: os.environ[k] for k in ("COMPOSE_CONFIG", MANAGER_VAR, "HOME", *homes, "PATH") if os.environ.get(k)})
     if own := os.environ.get("CLAUDE_CONFIG_DIR"):
         out["CLAUDE_CONFIG_DIR"] = str(Path(own).absolute())
     return out

@@ -8,9 +8,9 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_accounts, fc_config
+import fc_accounts, fc_checks, fc_config, fc_core, fc_links
 
-SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
+SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "XAI_API_KEY", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
 
 
 class Accounts(unittest.TestCase):
@@ -125,6 +125,36 @@ class Accounts(unittest.TestCase):
         folder.rename(self.home / "moved"); folder.symlink_to(self.home / ".claude"); (self.home / "ran").unlink()
         self.assertIn("is a link", self.refused("remove", folder.name))
         self.assertEqual(((self.home / "ran").exists(), len(fc_accounts.accounts())), (False, 1))
+
+    def test_a_sign_in_names_what_the_account_keeps_for_itself(self):
+        self.run_cmd("add", "claude")
+        account = fc_accounts.accounts()[0]["id"]
+        for folder in (self.home / ".claude", fc_accounts.home(account)):
+            for name in ("CLAUDE.md", "keybindings.json"): (folder / name).write_text("x")
+        (fc_accounts.home(account) / "agents").mkdir()  # the person has none: nothing to share
+        with mock.patch("sys.stderr", io.StringIO()) as err: self.run_cmd("signin", account)
+        self.assertEqual([l.split(" is ")[0] for l in err.getvalue().splitlines()], [str(fc_accounts.home(account) / n) for n in ("CLAUDE.md", "keybindings.json")])
+
+    def test_a_codex_account_trusts_composes_hooks_through_its_links(self):
+        own = self.home / ".codex"; own.mkdir()
+        with mock.patch.dict(os.environ): os.environ.pop("CODEX_HOME", None); fc_links.write_hooks("codex", fc_core.CLI_CHECKOUT)
+        (own / "config.toml").write_text('experimental_bearer_token = "sk-or-v1-0123456789abcdef0123456789abcdef"\n'); (own / "config.toml").chmod(0o600)
+        self.run_cmd("add", "codex")
+        home = fc_accounts.home(fc_accounts.accounts()[0]["id"])
+        def trusted():
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}): return fc_checks.hooks_ok("codex", fc_core.CLI_CHECKOUT)
+        config = (own / "config.toml").read_text()
+        self.assertEqual((trusted(), (home / "config.toml").is_symlink(), (own / "config.toml").stat().st_mode & 0o777), ((True, ""), True, 0o600))
+        self.assertTrue(config.startswith('experimental_bearer_token = "sk-or-v1-0123456789abcdef0123456789abcdef"\n'))
+        self.assertIn(f"{home.resolve()}/hooks.json:pre_tool_use:0:0", config)
+        (own / "config.toml").write_text(""); (home / "hooks.json").unlink()  # before a teammate starts: links and trust are put back
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}): fc_links.trust_account("codex")
+        self.assertEqual((trusted(), (home / "hooks.json").is_symlink()), ((True, ""), True))
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(own)}): fc_links.trust_account("codex")  # the person's own is setup's, never this
+        self.assertNotIn(f"{own.resolve()}/hooks.json", (own / "config.toml").read_text())
+        (own / "hooks.json").write_text("{")
+        with mock.patch("sys.stderr", io.StringIO()) as err: self.run_cmd("signin", home.name)  # the sign-in stands
+        self.assertIn("hooks.json", err.getvalue())
 
     def test_an_account_whose_sign_out_fails_is_removed_and_the_person_is_told(self):
         run = fc_accounts.subprocess.run

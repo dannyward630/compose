@@ -2,7 +2,7 @@
 the attempt's diff into the implementer's next brief, as a reflection in three labelled lines: DID (what the change did), WHY (each
 failing case, expected versus got, file:line) and NEXT (the one change to try, a hypothesis). Every earlier reflection goes with it,
 so a later attempt never tries what an earlier one ruled out. The test, never the reflection, decides whether an attempt passed."""
-import fc_config, fc_claude, fc_harness, fc_proc
+import fc_accounts, fc_config, fc_claude, fc_harness, fc_proc
 
 READER_TIMEOUT = 120  # seconds the test reader may take before the raw tail goes back alone
 DIFF_CAP = 4000  # characters of the attempt's diff the reader sees: the test output, not the whole change, is what it reads first
@@ -47,7 +47,7 @@ def read_failure(wt, meta, output, log_path, diff="", earlier=()):
     try:
         if fc_harness.harness_of(fc_config.TEST_READER):
             p = fc_proc.run(fc_harness.once_command(fc_config.TEST_READER, wt, prompt, read_only=True), cwd=wt,
-                            env={**fc_claude.headless_env(), **fc_harness.env(fc_config.TEST_READER)}, timeout=READER_TIMEOUT)
+                            env={**fc_claude.headless_env(), **fc_harness.env(fc_config.TEST_READER), **fc_accounts.blanks(fc_harness.harness_of(fc_config.TEST_READER))}, timeout=READER_TIMEOUT)
             _, reply, _, usage = fc_harness.once_result(fc_config.TEST_READER, p)
         else:
             _, reply, _, usage = fc_claude.claude_once(wt, prompt, timeout=READER_TIMEOUT, model=fc_claude.claude_id(fc_config.TEST_READER), tools="Read,Grep,Glob")

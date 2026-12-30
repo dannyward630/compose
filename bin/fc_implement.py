@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_routerec, fc_testrule
+import fc_accounts, fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_routerec, fc_testrule
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -12,7 +12,7 @@ def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
         raise fc_models.PaymentRequired(fake, "Payment required to access this resource (simulated)")
     prompt = fc_core.scrub(prompt)
     if fc_harness.harness_of(model):
-        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env={**fc_claude.headless_env(), **fc_where.bp_env((task or {}).get("proj")), **fc_harness.env(model)},
+        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env={**fc_claude.headless_env(), **fc_where.bp_env((task or {}).get("proj")), **fc_harness.env(model), **fc_accounts.blanks(fc_harness.harness_of(model))},
                         timeout=timeout or 900)  # a scratch config: the browser host reaches its headed `bp launch` as BP_HOST
         return fc_harness.once_result(model, p)
     if fc_claude.is_claude(model):

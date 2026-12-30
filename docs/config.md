@@ -508,6 +508,20 @@ The accounts you added with `compose account` are in `accounts.json` beside the 
 The program's own variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME`) leads it to the folder.
 What you set up for the program, and its conversations, are links from there to `~/.claude`, `~/.codex` or `~/.grok`; the sign-in and the program's own state stay in the folder.
 Change them through `compose account`, never by hand.
+A key or token in your own shared settings, such as the `env` of `~/.claude/settings.json`, reaches every account and takes the place of its sign-in.
+So does one your shell profile exports, in each terminal compose opens: compose empties the variable for a teammate on an added account, but the profile runs after that and sets it again.
+
+## The managers
+
+The choice of each manager made with `compose manager new` is in `managers.json` beside the access record.
+It holds `{"managers": {"m<16 hex>": {"accounts": {"claude": "a<16 hex>"}, "machines": ["here", "<name>"]}}}`: a program that is not named uses its own sign-in, and no `machines` means this Mac.
+A manager's terminal carries its id in `COMPOSE_MANAGER_ID`, and each terminal compose opens for its team gets it too.
+Every compose command and hook that finds the id points each program with a chosen account at that account's folder, and takes out the variables that only that program reads for a sign-in: `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` for Claude Code, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for Codex.
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and `XAI_API_KEY` stay for pi, OpenCode and your project's own tests, and are emptied only for the program itself when it starts on an added account.
+A folder an earlier choice left in the environment is taken out again.
+The id is also written to a project's `results/manager.json` when the manager claims the project, so a terminal that lost its environment finds it there.
+A manager with no id, and an id that is in no record, works as if nothing was chosen.
+Change the choice through `compose manager`, never by hand.
 
 ## When the config is wrong
 
@@ -516,7 +530,8 @@ A bad entry stops the command with one line that names the entry.
 | Line | Fix |
 |---|---|
 | `<path>/access.json is not what compose wrote there: fix it or delete it.` | Delete it, then run `compose access set full` or `checked` and trust your folders again. |
-| `<path>/accounts.json is not what compose wrote there: fix it or delete it.` | Fix it; after deleting it, add your accounts again and delete the folders left in `accounts/`. |
+| `<path>/accounts.json is not what compose wrote there: fix it or delete it.` | Fix it; after deleting it, add your accounts again and delete the folders left in `accounts/`. Deleting a folder by hand leaves its sign-in stored on this Mac, so sign out first, with the folder's full path: `CLAUDE_CONFIG_DIR=<path>/accounts/<id> claude auth logout`, `CODEX_HOME=<path>/accounts/<id> codex logout` or `GROK_HOME=<path>/accounts/<id> grok logout`. |
+| `<path>/managers.json is not what compose wrote there: fix it or delete it.` | Every command of a manager stops until you do, so that nothing bills another account. After deleting it, each manager is back on the programs' own sign-ins, and one that needs a choice is made again. |
 | `env may not set HOME to another folder, or TMPDIR to one that opens <path>/access.json` | Remove that name from `env`: it would point agents at another access record, or let them write this one. |
 | `active workspace '<name>' is not under "workspaces"` | Add the workspace, or set `workspace` to one that exists. |
 | `provider names are lowercase letters, digits, - and _: '<name>'` | Rename the provider. |

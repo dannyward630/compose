@@ -143,6 +143,7 @@ The fences live in `bin/fc_harness.py`: `_codex_argv` and `_grok_argv` for a cre
   The cost is that writable folders you set in your own `~/.codex/config.toml` do not reach a fenced session.
   A teammate whose own folder would open the record, such as the home folder, does not start.
 - Claude Code with the safety check: a deny rule on the record's folder for its own editing tools and the shell writes it recognises, and the safety check for every other command.
+  A teammate on an added account keeps its memory and plans in a folder in there, so for it the rule names files instead: every record and its lock, and every file with a dot in its name directly in an account's folder, such as its sign-in.
 - pi and Grok: nothing, since they have no check and always run with full access.
 - An agent with full access can do anything.
 - A one-shot Claude Code turn (an implementer or a fix round) has the same deny rule, for its editing tools and the shell writes it recognises; nothing else holds its shell.

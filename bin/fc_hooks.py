@@ -1,7 +1,7 @@
 import hashlib, json, os, re, shlex, sys, time
 from datetime import datetime
 from pathlib import Path
-import fc_auth, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
+import fc_auth, fc_choice, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
 
 # ---------- Claude Code hooks: `guard` keeps the planner out of code, `skillcheck` names changed skill files ----------
 
@@ -30,11 +30,30 @@ def restore_crew_env(proj):
             os.environ.update(COMPOSE_ROLE=env_role(c["role"]), COMPOSE_TEAMMATE=c["name"], COMPOSE_PROJECT=Path(proj).name, COMPOSE_REPO=str(Path(proj).resolve().parents[1]))
             return
 
+def restore_command_env(a, hook=False):
+    """For a command: restore_crew_env in the project it is about, and the choice of this session's manager when the terminal lost its id too. A command that names
+    no project, such as the factory's, starts agents as well, so then every project is asked which manager this is."""
+    repo, name = Path(a.repo).expanduser().resolve(), getattr(a, "project", None)
+    try:
+        found = {n: proj for n, (_, proj) in fc_core.all_projects(repo).items()} if repo.is_dir() else {}
+    except SystemExit:
+        return
+    about = found.get(name) if name else next(iter(found.values())) if len(found) == 1 else None
+    if about:
+        restore_crew_env(about)
+    restore_choice([about] if about else found.values(), hook)
+
+def restore_choice(projects, hook):
+    for proj in projects:
+        if fc_choice.VAR not in os.environ:
+            fc_choice.inherit(proj, quiet=hook)
+
 def restore_pane_env(cwd):
-    """restore_crew_env for a hook: the project is found by the hook's cwd, over every worktree of its repo."""
+    """restore_command_env for a hook: the project is found by the hook's cwd, over every worktree of its repo."""
     if fc_core.session_id() and not os.environ.get("COMPOSE_ROLE"):
         for _, proj in fc_core.all_projects(cwd or ".").values():
             restore_crew_env(proj)
+            restore_choice([proj], True)
             if os.environ.get("COMPOSE_ROLE"):
                 break
 
@@ -389,7 +408,8 @@ def hook_program():
     if not path:
         return fc_harness.HARNESSES.get(fc_config.session_harness(), {})
     above = {*Path(path).parents, *Path(path).resolve().parents}  # as spelled too: a sessions folder may be a link to another disk
-    key = next((k for k in fc_harness.rows() if above & {fc_harness.home_dir(k), fc_harness.home_dir(k).resolve()}), None)
+    # its sessions folder too: an added account's is a link to the person's own, and the session may still run on the account chosen before
+    key = next((k for k in fc_harness.rows() if above & {home := fc_harness.home_dir(k), home.resolve(), (home / "sessions").resolve()}), None)
     return fc_harness.HARNESSES.get(key, {})
 
 def cmd_skillcheck(a):

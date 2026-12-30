@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, signal, subprocess, sys, threading, time
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_harness, fc_proc, fc_compactlog, fc_models, fc_host, fc_hc, fc_rex, fc_herdr, fc_blocks
+import fc_core, fc_config, fc_tasks, fc_harness, fc_proc, fc_compactlog, fc_models, fc_host, fc_hc, fc_rex, fc_herdr, fc_choice, fc_blocks
 
 # ---------- the fleet, whichever terminal host shows it ----------
 # Every command that starts, steers, reads or closes an agent goes through here. Inside herdr (fc_herdr) the calls are the herdr CLI's;
@@ -572,12 +572,12 @@ def manager_claim(proj, takeover=False, hook=False):
     with fc_herdr.herdr_manager_lock(proj):
         if judged := manager_record(proj) == rec:
             if ours:
-                fc_herdr.herdr_manager_write(proj, {**rec, **said}, backfill=True)  # a record made before it named the herdr session gets the name
+                fc_herdr.herdr_manager_write(proj, {**rec, **fc_choice.claimed(), **said}, backfill=True)  # a record made before it named the herdr session gets the name
                 return None
             if owner and (live is not False or fc_herdr.herdr_elsewhere(rec)):  # a gone pane's number in another herdr session may be a live stranger's here
                 fc_herdr.herdr_move_crew(proj, owner, mine)
             taken = {"from": {k: rec.get(k) for k in ("session", "since", "herdr") if k != "herdr" or k in rec}} if live is not False else {}
-            fc_herdr.herdr_manager_write(proj, {"session": mine, "since": time.strftime("%Y-%m-%d %H:%M:%S"), **said, **taken})
+            fc_herdr.herdr_manager_write(proj, {"session": mine, "since": time.strftime("%Y-%m-%d %H:%M:%S"), **fc_choice.claimed(), **said, **taken})
     return {"from": owner if taken else None} if judged else manager_claim(proj, takeover, hook)  # another claim landed meanwhile
 
 # ---------- bare `compose` ----------

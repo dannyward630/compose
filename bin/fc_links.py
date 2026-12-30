@@ -2,7 +2,9 @@
 import json
 import os
 import re
+import sys
 from pathlib import Path
+import fc_accounts
 import fc_checks
 import fc_core
 import fc_harness
@@ -40,13 +42,21 @@ def write_commands(key, checkout):
             lines.append(f"wrote {copy}")
     return lines
 
+def _write(path, text):
+    """Write a file of the person's own as it is, through a link to it: an added account's leads to theirs, and replacing the link would cut the two apart."""
+    path = path.resolve()
+    mode = path.stat().st_mode & 0o777 if path.exists() else None
+    fc_core.atomic_write(path, text, keep_secrets=True)
+    if mode is not None:
+        path.chmod(mode)
+
 def write_hooks(key, checkout):
     """Write compose's hook groups (fc_harness.hook_groups) into the row's hooks file, merged into what is there, never replaced:
     a missing file is written as {"hooks": {<event>: [groups]}}; per event a wanted group matches the first existing group with the
     same matcher (both absent counts as the same) whose first handler's command ends in /bin/compose" <sub> for the same sub, so the
     two PreToolUse guard groups are told apart by matcher, is replaced in place when it differs and kept when equal, and a wanted
     group with no match is appended after the event's other groups, so groups that are not compose's keep their content and index.
-    Other events and keys are kept. Written with fc_core.atomic_write, indent=2, only when the content changed; returns the written
+    Other events and keys are kept. Written with _write, indent=2, only when the content changed; returns the written
     paths, [] when nothing changed. A file that is not valid JSON exits naming it, and nothing is written."""
     want = fc_harness.hook_groups(key, checkout)
     if not want:
@@ -77,21 +87,21 @@ def write_hooks(key, checkout):
     if not changed:
         return []
     path.parent.mkdir(parents=True, exist_ok=True)
-    fc_core.atomic_write(path, json.dumps(doc, indent=2) + "\n")
+    _write(path, json.dumps(doc, indent=2) + "\n")
     return [path]
 
-def trust_hooks(key, checkout):
+def trust_hooks(key, checkout, home=None):
     """Merge a trust record for each of compose's hook handlers found in the hooks file (fc_checks.hook_records) into the row's
     trust file: a missing key is appended as [hooks.state.<json key>] with trusted_hash, a wrong hash has only its trusted_hash
-    line replaced, every other byte stays. Written with fc_core.atomic_write only on change; returns the written paths. Invalid
+    line replaced, every other byte stays. Written with _write only on change; returns the written paths. Invalid
     TOML, or a header not found as text, exits naming the file and nothing is written."""
-    path = fc_harness.home_dir(key) / fc_harness.HARNESSES[key]["trust_file"]
+    path = Path(home or fc_harness.home_dir(key)) / fc_harness.HARNESSES[key]["trust_file"]
     text = old = path.read_text() if path.exists() else ""
     try:
         state = fc_checks.trust_state(text)
     except ValueError as e:
         raise SystemExit(f"{path}: {e}")
-    for _, k, h in fc_checks.hook_records(key, checkout):
+    for _, k, h in fc_checks.hook_records(key, checkout, home):
         if k is None or state.get(k, {}).get("trusted_hash") == h:
             continue
         header = f"[hooks.state.{json.dumps(k)}]"
@@ -106,8 +116,28 @@ def trust_hooks(key, checkout):
     if text == old:
         return []
     path.parent.mkdir(parents=True, exist_ok=True)
-    fc_core.atomic_write(path, text)
+    _write(path, text)
     return [path]
+
+def trust_account(key, home=None):
+    """Bring the added account of `key` in `home` (default: the folder the program's variable names) up to date before the program starts there: its links, and
+    the trust of compose's hooks, which Codex records by folder. Nothing for a program without hooks or on its own sign-in. Exits as trust_hooks does."""
+    home = home or os.environ.get(fc_accounts.PROGRAMS.get(key, ""))
+    row = fc_harness.HARNESSES.get(key, {})
+    if not row.get("hooks") or not fc_accounts.holds(home):
+        return
+    try:
+        fc_accounts.prepare(key, home)
+        trust_hooks(key, fc_core.CLI_CHECKOUT, home)
+    except (ValueError, OSError) as e:
+        raise SystemExit(f"compose could not have its hooks trusted in {home} ({row['hooks_file']}, {row['trust_file']}): {e}")
+
+def trust_signed_in(account):
+    """trust_account after a sign-in, which stands whatever happens here: the start of a teammate tries again."""
+    try:
+        trust_account(account["program"], fc_accounts.home(account["id"]))
+    except SystemExit as e:
+        print(f"compose's hooks are not trusted in this account yet: {e}", file=sys.stderr)
 
 def relink_owned(checkout):
     """ensure_link for each fc_checks.owned_links(checkout), then the command copies of each installed harness row; one line

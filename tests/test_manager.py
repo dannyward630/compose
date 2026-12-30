@@ -129,6 +129,18 @@ class Takeover(Seat):
         self.assertIn("ask the product owner nothing more", text)
         self.assertEqual(said, f"took over chat-ui from the engineering manager session in herdr pane {OLD}; it was told to stop.\n")
 
+    def test_a_claim_writes_the_managers_id_and_a_takeover_by_a_session_without_one_leaves_none(self):
+        first, second = "m" + "1" * 16, "m" + "2" * 16
+        got = lambda: fc.fc_herdr.herdr_manager_record(self.proj("chat-ui")).get("id")
+        def claim(pane, takeover=False, **env):
+            with self.as_session(pane, **env), redirect_stderr(io.StringIO()): fc.fc_fleet.manager_claim(self.proj("chat-ui"), takeover)
+            return got()
+        self.assertIsNone(claim(OLD, COMPOSE_MANAGER_ID="../x"))
+        self.assertEqual(claim(OLD, COMPOSE_MANAGER_ID=first), first)
+        self.assertEqual(claim(OLD), first)  # its terminal lost the environment: the record is where it is found again
+        self.assertIsNone(claim(NEW, True))
+        self.assertEqual(claim(OLD, True, COMPOSE_MANAGER_ID=second), second)
+
     def test_a_takeover_carries_every_project_the_old_session_held_and_the_factory(self):
         for name in ("chat-ui", "billing"):
             self.claim(OLD, name)

@@ -170,7 +170,7 @@ class PlannerChain(unittest.TestCase):
         argv, seen = json.loads((d / "call.json").read_text())
         tools = "Read,Edit,Write,Bash,Grep,Glob"
         for flags in (["--restricted"], ["--strict-mcp-config"], ["--model", "claude-haiku-5-5"], ["--tools", tools], ["--allowedTools", tools],
-                      ["--settings", json.dumps({**json.loads(fc.fc_claude.NO_ATTRIBUTION), "permissions": {"deny": [fc.fc_claude.record_rule()]}})]):
+                      ["--settings", json.dumps({**json.loads(fc.fc_claude.NO_ATTRIBUTION), "permissions": {"deny": fc.fc_claude.record_rules()}})]):
             self.assertIn(flags, [argv[i:i + len(flags)] for i in range(len(argv))])
         own = argv[argv.index("--append-system-prompt") + 1]  # --restricted drops every CLAUDE.md: the repo's own come back here, the user's do not
         self.assertEqual([own.index(t) < own.index(u) for t, u in (("Use tabs.", "Run make."), ("Run make.", "Keep it short."))], [True, True])
@@ -312,7 +312,7 @@ class ClaudeReadGuard(unittest.TestCase):
             settings = json.loads(self.claude(d)[1])
         self.assertEqual([str(a) for (a,), _ in command.call_args_list], [str(guard)])
         hook = line(guard) + " || exit 2"
-        self.assertEqual(settings, {**json.loads(fc.fc_claude.NO_ATTRIBUTION), "permissions": {"deny": [fc.fc_claude.record_rule()]}, "hooks": {"PreToolUse": [
+        self.assertEqual(settings, {**json.loads(fc.fc_claude.NO_ATTRIBUTION), "permissions": {"deny": fc.fc_claude.record_rules()}, "hooks": {"PreToolUse": [
             {"matcher": "Read|Grep|Glob|Bash", "hooks": [{"type": "command", "command": hook}]}]}})
         event = json.dumps({"tool_name": "Read", "tool_input": {"file_path": "x"}})
         deny = '{"hookSpecificOutput": {"permissionDecision": "deny"}}'

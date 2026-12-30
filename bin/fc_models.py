@@ -1,6 +1,6 @@
 import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.request, uuid
 from pathlib import Path
-import fc_core, fc_config, fc_where, fc_claude, fc_textmodel, fc_harness, fc_proc, fc_readguard, fc_providers, fc_tiers, fc_notify
+import fc_accounts, fc_core, fc_config, fc_where, fc_claude, fc_textmodel, fc_harness, fc_proc, fc_readguard, fc_providers, fc_tiers, fc_notify
 
 
 def opencode(cwd, model, prompt, session=None, timeout=600, effort=None, proj=None):
@@ -359,7 +359,7 @@ TRANSIENT = re.compile(r"overloaded|rate.?limit|too many requests|\b(5\d\d|429)\
 def probe_once(model, timeout):
     """(ok, why, transient) from one probe turn. Only a clear answer (ok, or a refusal such as an unknown model) is definite."""
     try:
-        env = {**fc_claude.headless_env(), **fc_harness.env(model)}
+        env = {**fc_claude.headless_env(), **fc_harness.env(model), **fc_accounts.blanks(fc_harness.harness_of(model))}
         if model.startswith("pi:") and "OPENROUTER_API_KEY" in os.environ:  # pi's custom providers read the key from env, never argv
             env["OPENROUTER_API_KEY"] = os.environ["OPENROUTER_API_KEY"]
         if model.startswith("pi:"):

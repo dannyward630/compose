@@ -37,11 +37,12 @@ def commands_ok(key, checkout):
             return False, f"{fc_core.tilde(copy)} is stale"
     return True, ""
 
-def hook_records(key, checkout):
+def hook_records(key, checkout, home=None):
     """[(sub, trust key, hash)] for each handler of compose's wanted hook groups found in the row's hooks file; the key and hash
-    are None for a group the file lacks."""
+    are None for a group the file lacks. Codex names a hook by its folder with links followed and the file's name as it is, so a linked hooks file
+    (an added account's) is not named by what it leads to: codex-cli 0.163.0 was seen to. `home` is that folder, else the one the row's variable names."""
     row, out = fc_harness.HARNESSES[key], []
-    path = fc_harness.home_dir(key) / row["hooks_file"]
+    path = Path(home or fc_harness.home_dir(key)) / row["hooks_file"]
     have = json.loads(path.read_text()).get("hooks", {}) if path.exists() else {}
     for ev, groups in fc_harness.hook_groups(key, checkout).items():
         for g in groups:
@@ -51,7 +52,7 @@ def hook_records(key, checkout):
                 out.append((sub, None, None))
                 continue
             snake = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", ev).lower()
-            out += [(sub, f"{path.resolve()}:{snake}:{i}:{j}", row["hash"](ev, g)) for j in range(len(g["hooks"]))]
+            out += [(sub, f"{path.parent.resolve() / path.name}:{snake}:{i}:{j}", row["hash"](ev, g)) for j in range(len(g["hooks"]))]
     return out
 
 def marked_records(key, marker):
@@ -62,7 +63,7 @@ def marked_records(key, marker):
     have, out = json.loads(path.read_text()).get("hooks", {}) if path.exists() else {}, []
     for ev, groups in have.items():
         snake = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", ev).lower()
-        out += [(marker, f"{path.resolve()}:{snake}:{i}:{j}", row["hash"](ev, {**g, "hooks": [h]}))
+        out += [(marker, f"{path.parent.resolve() / path.name}:{snake}:{i}:{j}", row["hash"](ev, {**g, "hooks": [h]}))
                 for i, g in enumerate(groups) for j, h in enumerate(g.get("hooks") or ()) if marker in h.get("command", "")]
     return out
 

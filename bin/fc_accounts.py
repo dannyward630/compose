@@ -12,13 +12,17 @@ ID = re.compile(r"a[0-9a-f]{16}")
 # What an account shares with the person's own folder, by link; all else there (sign-in files, databases, live sessions) stays its own.
 # Files too: Claude Code 2.1.358 and codex-cli 0.163.0 were both seen to write settings.json and config.toml through a link and keep it.
 # Grok was not there to try: it is treated like Codex.
-_LIKE_CODEX = ("sessions", "skills", "prompts", "plugins", "AGENTS.md", "config.toml", "hooks.json")
+_LIKE_CODEX = ("sessions", "skills", "prompts", "plugins", "rules", "AGENTS.md", "config.toml", "hooks.json")
 SHARED = {"claude": ("projects", "session-env", "file-history", "shell-snapshots", "todos", "paste-cache", "tasks", "plans", "transcripts",
-                     "skills", "plugins", "commands", "agents", "CLAUDE.md", "settings.json"),
+                     "skills", "plugins", "commands", "agents", "rules", "output-styles", "CLAUDE.md", "settings.json", "keybindings.json"),
           "codex": _LIKE_CODEX, "grok": _LIKE_CODEX}
 HISTORY = ("projects", "sessions")  # made in the person's own folder when missing, so an account's conversations are found there
-# Each would stand in for the account's own sign-in, or (the last) lead Claude Code to another folder's in the keychain.
-SIGN_IN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
+KEYCHAIN_VAR = "CLAUDE_SECURESTORAGE_CONFIG_DIR"  # leads Claude Code to another folder's sign-in in the keychain
+# By program: each would stand in for the account's own sign-in.
+SIGN_IN_VARS = {"claude": ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", KEYCHAIN_VAR),
+                "codex": ("CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY"), "grok": ("XAI_API_KEY",)}
+# pi, OpenCode and a project's own tests read these too, so they stay in compose's environment and are emptied only where the program starts (blanks).
+READ_BY_OTHERS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "XAI_API_KEY")
 LOGOUT = {"claude": ("auth", "logout"), "codex": ("logout",), "grok": ("logout",)}
 LOGOUT_TIMEOUT = 30  # seconds
 
@@ -38,6 +42,17 @@ def home(account_id) -> Path:
     if not ID.fullmatch(account_id):  # it names a folder that `remove` deletes
         raise ValueError(f"There is no account {account_id}: see `compose account list`.")
     return root() / account_id
+
+def holds(folder) -> bool:
+    """Whether `folder`, what a program's variable names, is an added account's."""
+    return bool(folder) and (root() in Path(folder).absolute().parents or root().resolve() in Path(folder).resolve().parents)
+
+def blanks(program) -> dict:
+    """{variable: ""} for a start of `program` on an added account: a new pane's own environment may hold a key that would stand in for the account's sign-in.
+    A key others read too is emptied only when it is set here: an empty one would keep a project's .env from giving its tests theirs."""
+    if program not in PROGRAMS or not holds(os.environ.get(PROGRAMS[program])):
+        return {}
+    return {v: "" for v in SIGN_IN_VARS[program] if v != KEYCHAIN_VAR and (v not in READ_BY_OTHERS or os.environ.get(v))}
 
 def accounts() -> list[dict]:
     """[{"id", "program", "name"}], the name None until the person gives one. A damaged record raises ValueError: it is never read as none."""
@@ -79,7 +94,9 @@ def _first_state():
             "projects": {p: {"hasTrustDialogAccepted": True} for p, e in projects.items() if isinstance(e, dict) and e.get("hasTrustDialogAccepted") is True}}
 
 def prepare(program, home):
-    """Make the account's folder `home`, or repair it: each SHARED name leads to the person's own. What the account holds itself is left alone."""
+    """Make the account's folder `home`, or repair it: each SHARED name leads to the person's own. What the account holds itself is left alone:
+    the names of those the person has too are returned."""
+    kept = []
     home, own = Path(home), Path(os.path.expanduser(ROWS[program]["home"]))
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     home.chmod(0o700)
@@ -94,16 +111,18 @@ def prepare(program, home):
         elif link.is_dir() and not any(link.iterdir()):
             link.rmdir()
         elif link.exists():
+            kept.append(name)
             continue
         link.symlink_to(target)
     if program == "claude" and not (state := home / ".claude.json").exists():
         fc_core.atomic_write(state, json.dumps(_first_state(), indent=2), keep_secrets=True)  # a path is kept exactly
+    return kept
 
 def _run(account, words, **kw):
     """The exit code of the account's program run with `words`. Every sign-in and sign-out goes through here, so none runs without the folder variable, which
     would reach the person's own sign-in, and both spell the folder alike: Claude Code names its keychain entry by a hash of that text."""
     row = ROWS[account["program"]]
-    env = {k: v for k, v in os.environ.items() if k not in SIGN_IN_VARS}
+    env = {k: v for k, v in os.environ.items() if not any(k in names for names in SIGN_IN_VARS.values())}
     return subprocess.run([row["exe"], *words], env={**env, **row.get("env", {}), row["home_env"]: str(home(account["id"]))}, **kw).returncode
 
 def _sign_out(account):
@@ -122,7 +141,8 @@ def _sign_in(account):
     row = ROWS[account["program"]]
     if not shutil.which(row["exe"]):
         raise ValueError(f"{row['name']} is not installed: there is no `{row['exe']}` on PATH.")
-    prepare(account["program"], home(account["id"]))
+    for name in prepare(account["program"], folder := home(account["id"])):
+        print(f"{folder / name} is this account's own, so it does not share your {row['home']}/{name}. To share yours, move it away and sign in again.", file=sys.stderr)
     if _run(account, row["login"]):
         raise ValueError(f"The sign-in to {row['name']} did not finish.")
 
@@ -159,13 +179,14 @@ def remove(account_id):
 USAGE = "list [--json] | add claude|codex|grok [--name <name>] | signin <id> | rename <id> <name> | remove <id>"
 WORDS = {"list": 0, "add": 1, "signin": 1, "rename": 2, "remove": 1}  # how many words follow each action
 
-def add_command(sub):
+def add_command(sub, remove, signed_in):
+    """`remove(id)` removes an account and returns the managers it moved to `default`; `signed_in(account)` runs after a sign-in. Both live in higher modules."""
     s = sub.add_parser("account", help="the Claude Code, Codex and Grok accounts on this Mac: " + USAGE)
     s.add_argument("action", choices=WORDS)
     s.add_argument("words", nargs="*", help="add: the program; signin, remove: the account's id; rename: its id and the new name")
     s.add_argument("--name", help="add: what to call the account")
     s.add_argument("--json", action="store_true", help="list: one JSON list")
-    s.set_defaults(fn=cmd_account)
+    s.set_defaults(fn=cmd_account, remove=remove, signed_in=signed_in)
 
 def cmd_account(a):
     if len(a.words) != WORDS[a.action] or (a.action == "add" and a.words[0] not in PROGRAMS):
@@ -178,15 +199,20 @@ def cmd_account(a):
             return
         _persons_own()
         if a.action == "add":
-            print(f"added: {add(a.words[0], a.name)['id']}")
+            account = add(a.words[0], a.name)
+            a.signed_in(account)
+            print(f"added: {account['id']}")
         elif a.action == "signin":
-            _sign_in(_find(accounts(), a.words[0]))
+            _sign_in(account := _find(accounts(), a.words[0]))
+            a.signed_in(account)
             print(f"signed in: {a.words[0]}")
         elif a.action == "rename":
             rename(*a.words)
             print(f"renamed: {a.words[0]}")
         else:
-            remove(a.words[0])
+            moved = a.remove(a.words[0])
             print(f"removed: {a.words[0]}")
+            if moved:
+                print(f"back on {ROWS[moved[0][1]]['name']}'s own sign-in: {', '.join(m for m, _ in moved)}")
     except (ValueError, OSError) as e:
         sys.exit(str(e))
