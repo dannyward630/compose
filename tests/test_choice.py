@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, io, json, os, sys, tempfile, unittest
+import importlib.machinery, importlib.util, io, json, os, shutil, sys, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -16,11 +16,12 @@ HERE = {"HERDR_ENV": "1", "HERDR_SOCKET_PATH": "/s", "HERDR_PANE_ID": "w1:p1"}
 
 class Choice(unittest.TestCase):
     def setUp(self):
-        for k in ("CLAUDECODE", "COMPOSE_HARNESS", "COMPOSE_ROLE", "CODEX_THREAD_ID", "GROK_SESSION_ID", "PI_CODING_AGENT", "COMPOSE_MANAGER_ID",  # the suite run by an agent is not one here
+        for k in ("CLAUDECODE", "COMPOSE_HARNESS", "COMPOSE_ROLE", "CODEX_THREAD_ID", "GROK_SESSION_ID", "PI_CODING_AGENT", "COMPOSE_MANAGER_ID", "CLAUDE_CODE_SESSION_ID",  # the suite run by an agent is not one here
                   *fc_accounts.PROGRAMS.values(), *(v for names in fc_accounts.SIGN_IN_VARS.values() for v in names)): os.environ.pop(k, None)
         fc_accounts.file().parent.mkdir(parents=True)
         fc_accounts.file().write_text(json.dumps({"accounts": [{"id": i, "program": p, "name": n} for i, p, n in ((WORK, "claude", "Work"), (OTHER, "claude", None), (CODEX, "codex", None))]}))
         self.home = Path(os.environ["HOME"])
+        self.addCleanup(shutil.rmtree, fc_config.CONFIG_PATH.parent / "account-told", ignore_errors=True)  # beside the config, whose path is the file's and not the test's
         shell = self.home / "shell"  # the person's: it reads its startup file, then runs what `-c` gives it
         shell.write_text('#!/bin/sh\ntouch "$HOME/asked"\n[ -f "$HOME/profile" ] && . "$HOME/profile"\neval "$4"\n'); shell.chmod(0o755)
         os.environ["SHELL"] = str(shell)
@@ -135,6 +136,61 @@ class Choice(unittest.TestCase):
             with self.subTest(pane=pane, session=session), mock.patch.dict(os.environ, {**HERE, "HERDR_PANE_ID": pane, "HERDR_SESSION": session}):
                 fc_choice.apply(self.proj)
                 self.assertEqual((os.environ.get("COMPOSE_MANAGER_ID"), "CLAUDE_CONFIG_DIR" in os.environ), (found, bool(found)))
+
+    def test_a_new_session_in_a_pane_whose_number_was_given_out_again_is_not_the_old_manager(self):
+        m = self.new("--account", f"claude={WORK}")["id"]
+        held = {"session": "w1:p1", "id": m, "conversation": {"agent": "claude", "value": "old"}}
+        for record, mine, found in ((held, {"CLAUDE_CODE_SESSION_ID": "new"}, None), (held, {"CODEX_THREAD_ID": "new"}, None), (held, {"CLAUDE_CODE_SESSION_ID": "old"}, m), (held, {}, m),
+                                    ({**held, "conversation": None}, {"CLAUDE_CODE_SESSION_ID": "new"}, m)):
+            (self.proj / "results" / "manager.json").write_text(json.dumps(record))
+            with self.subTest(record=record, mine=mine), mock.patch.dict(os.environ, {**HERE, **mine}):
+                fc_choice.apply(self.proj)
+                self.assertEqual(os.environ.get("COMPOSE_MANAGER_ID"), found)
+
+    def prompted(self, session="s1", folder=".claude/projects", **env):
+        """What the agent of a session is told with a prompt; the hook is a process of its own, started with `env`."""
+        said = {"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "go", "cwd": ".", "transcript_path": str(self.home / folder / "x" / f"{session}.jsonl")}
+        with mock.patch.dict(os.environ, {**HERE, "HERDR_SESSION": "work", **env}), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(said))), \
+                mock.patch.object(fc_core, "all_projects", return_value={p.name: (p, p) for p in (self.proj.with_name("web"), self.proj)}):
+            out = self.run_cmd("skillcheck")
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def test_an_agent_that_runs_on_another_account_than_the_chosen_one_is_told_once(self):
+        m = self.new("--account", f"claude={WORK}", "--account", f"codex={CODEX}")["id"]
+        for account in (WORK, OTHER): fc_accounts.prepare("claude", fc_accounts.home(account))
+        fc_accounts.prepare("codex", fc_accounts.home(CODEX))
+        on = lambda account: {"COMPOSE_MANAGER_ID": m, "CLAUDE_CONFIG_DIR": str(fc_accounts.home(account))}
+        self.assertEqual((self.prompted(), self.prompted(**on(WORK))), ("", ""))  # no manager of its own; the chosen account
+        self.assertEqual(list(fc_config.CONFIG_PATH.parent.glob("account-told/*")), [])
+        said = self.prompted(**on(OTHER))  # the choice changed while it runs
+        self.assertRegex(said, f"Claude Code in this session runs on the account {OTHER}, but the account Work is chosen.*started again")
+        self.assertEqual((self.prompted(**on(OTHER)), self.prompted(**on(WORK))), ("", ""))
+        (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "w1:p1", "herdr": "work", "id": m, "conversation": {"agent": "claude", "value": "s1"}}))
+        self.assertRegex(self.prompted(), "runs on its own sign-in, but the account Work")  # the same session, restored after a restart of the Mac
+        self.assertEqual((self.prompted(), self.prompted("s2"), self.prompted("s3", COMPOSE_ACCOUNT_LOOKED="1", **on(OTHER))), ("", "", ""))  # told; another session in the pane; started by a compose that looked
+        self.assertRegex(self.prompted("s4", ".codex/sessions", COMPOSE_MANAGER_ID=m), f"Codex in this session runs on its own sign-in, but the account {CODEX}")
+
+    def test_a_teammate_restored_after_a_takeover_from_another_terminal_session_is_told_too(self):
+        m = self.new("--account", f"claude={WORK}")["id"]
+        proj = self.proj.parent / ".compose" / "shop"; proj.parent.mkdir(); self.proj = self.proj.rename(proj)
+        (proj / "results" / "manager.json").write_text(json.dumps({"session": "w1:p9", "herdr": "another", "id": m}))
+        (proj / "results" / "crew" / "shop-tests.json").write_text(json.dumps({"name": "shop-tests", "role": "tests", "pane": "w1:p2"}))
+        self.assertRegex(self.prompted(HERDR_PANE_ID="w1:p2"), "its own sign-in, but the account Work")
+        self.assertEqual(self.prompted("s2", HERDR_PANE_ID="w1:p3"), "")
+        (proj / "results" / "manager.json").write_text(json.dumps({"session": "w1:p9"}))  # taken over by a manager with no choice
+        self.assertRegex(self.prompted("s3", COMPOSE_ROLE="crew", COMPOSE_REPO=str(proj.parents[1]), COMPOSE_PROJECT="shop", COMPOSE_MANAGER_ID=m, CLAUDE_CONFIG_DIR=str(fc_accounts.home(WORK))),
+                         "runs on the account Work, but its own sign-in is chosen")
+
+    def test_a_command_says_it_on_stderr_and_a_damaged_record_stops_no_hook(self):
+        m = self.new("--account", f"claude={WORK}")["id"]
+        def said(**env):
+            with mock.patch.dict(os.environ, {"COMPOSE_MANAGER_ID": m, "CLAUDE_CODE_SESSION_ID": "s1", **env}), mock.patch("sys.stderr", io.StringIO()) as err, \
+                    mock.patch.object(fc_core, "all_projects", return_value={}): self.refused("projects")
+            return err.getvalue()
+        self.assertRegex(said(), "Claude Code in this session runs on its own sign-in, but the account Work")
+        self.assertEqual((said(), said(CLAUDE_CODE_SESSION_ID="s2", CODEX_THREAD_ID="t"), self.prompted(COMPOSE_MANAGER_ID=m)), ("", "", ""))  # once; which of two programs runs here is not known; the hook of the same session
+        fc_choice.file().write_text("{")
+        self.assertEqual(self.prompted("s3", COMPOSE_MANAGER_ID=m), "")
 
     def test_a_teammate_uses_the_manager_that_holds_its_project_now(self):
         first, second = (self.new("--account", f"claude={i}")["id"] for i in (WORK, OTHER))

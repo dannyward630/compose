@@ -170,10 +170,14 @@ def after_project(repo, plan, feature):
                 return got[0]
     return None
 
-def compose_cli(args, stdin=None, pane=None, herdr=None, manager=None):
-    """Run one compose command as the engineering manager, from its pane when given (the loop's own may be stale) and
+def seat_of(state):
+    """The factory's manager seat in `state`, as seat_env takes it."""
+    return {"pane": state.get("manager_pane"), "herdr": state.get("manager_herdr"), "manager": state.get("manager_id")}
+
+def seat_env(pane=None, herdr=None, manager=None):
+    """The environment of a compose command run as the engineering manager, from its pane when given (the loop's own may be stale) and
     under the manager id `manager` (None: that one has no accounts of its own), named by the herdr session `herdr` that pane is in, which its claim is judged by; herdr itself is still reached at the loop's HERDR_SOCKET_PATH, which outranks
-    that name. Its stdout, or RuntimeError with its stderr."""
+    that name."""
     env = {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}
     if pane:
         env[fc_fleet.session_var()] = pane
@@ -182,6 +186,11 @@ def compose_cli(args, stdin=None, pane=None, herdr=None, manager=None):
             env["HERDR_SESSION"] = herdr
             if herdr != fc_herdr.herdr_name():  # the loop's own conversation is not that manager's
                 env = {k: v for k, v in env.items() if k not in fc_harness.conversation_vars().values()}
+    return env
+
+def compose_cli(args, stdin=None, **seat):
+    """Run one compose command as the engineering manager in `seat` (seat_env). Its stdout, or RuntimeError with its stderr."""
+    env = seat_env(**seat)
     try:
         p = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "compose.py"), *map(str, args)], input=stdin,
                            stdin=None if stdin is not None else subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=CLI_TIMEOUT)
@@ -254,7 +263,7 @@ def dispatch(repo, plan, entry, kind, state, now):
     leads = leads_or_none(repo)
     if leads is None:
         raise HerdrDown(f"{HERDR_DOWN}; the next turn tries again")
-    seat = {"pane": state.get("manager_pane"), "herdr": state.get("manager_herdr"), "manager": state.get("manager_id")}
+    seat = seat_of(state)
     slug, wt, proj = project_for(repo, feature) or _new_project(repo, plan, feature, title, None if kind == TICKET else story, **seat)
     prompt = lead_prompt(story, feature, title, kind)
     lead, how, why = leads.get(slug), "", ""

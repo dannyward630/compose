@@ -507,6 +507,9 @@ The accounts you added with `compose account` are in `accounts.json` beside the 
 `accounts.json` holds `{"accounts": [{"id": "a<16 hex>", "program": "claude" | "codex" | "grok", "name": "<name>" | null}]}`, and no token.
 The program's own variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME`) leads it to the folder.
 What you set up for the program, and its conversations, are links from there to `~/.claude`, `~/.codex` or `~/.grok`; the sign-in and the program's own state stay in the folder.
+A Claude Code account also gets compose's own Framelink entry (`framelink-figma`) from your `~/.claude.json`, which the design roles read Figma through, when you add it, when you sign in again and before a teammate starts there.
+That entry names the file with your Figma token and never the token; one you changed, or that holds anything else, is left out.
+Your other MCP servers are not shared, since their entries can hold keys: add them in the account itself.
 Change them through `compose account`, never by hand.
 A key or token in your own shared settings, such as the `env` of `~/.claude/settings.json`, reaches every account and takes the place of its sign-in.
 What your shell's startup files export wins over what compose sets in a terminal it opens: a key or token there takes the place of the account's sign-in, and a `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME` there leads the program to another folder.
@@ -514,6 +517,7 @@ So `compose manager new` and `set`, and the start of a teammate on an added acco
 The refusal names the variable, never its value; take it out of the startup file, such as `~/.zshrc`, and try again.
 An `OPENAI_API_KEY` there is no reason to refuse: Codex runs its turns on `CODEX_API_KEY` or the account's sign-in, not on that one.
 A shell that does not answer in 5 seconds is said on stderr and holds nothing up.
+One case compose cannot see: a key that only the terminal server has in its environment, and not the session that starts the teammate, reaches the new terminal and can stand in for the account's sign-in.
 Codex records the trust of a hook by the folder `hooks.json` is in, with links in the folder's path followed but not one at `hooks.json` itself.
 If your own `~/.codex/hooks.json` is a link, run `compose setup` once more after this update: an older compose recorded the trust under the file it leads to, which Codex does not read.
 
@@ -527,10 +531,16 @@ A manager's terminal carries its id in `COMPOSE_MANAGER_ID`, and each terminal c
 Every compose command and hook that finds the id points each program with a chosen account at that account's folder, and takes out the variables that only that program reads for a sign-in: `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` for Claude Code, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for Codex.
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and `XAI_API_KEY` stay for pi, OpenCode and your project's own tests, and are emptied only for the program itself when it starts on an added account; compose leaves the emptied ones out again when it starts pi, OpenCode or a project's tests from there.
 A folder an earlier choice left in the environment is taken out again.
-The id is also written to a project's `results/manager.json` when the manager claims the project, so a terminal that lost its environment finds it there.
+The id is also written to a project's `results/manager.json` when the manager claims the project, so the compose commands and hooks of a terminal that lost its environment, as after a restart of the Mac, find it there.
+The program that already runs in that terminal does not: it was started again without its account's folder, so it goes on with the program's own sign-in until it is started again from Compose.
+When a program runs on another account than the chosen one, after a restart or because the choice changed, compose tells its agent once, with its next prompt or on stderr of its next compose command, and the agent tells you.
+A teammate restored after its project was taken over from another terminal session is told the same.
+An agent can write `results/manager.json`, so it could move its project to another manager's accounts, but only to ones you chose for some manager.
 A teammate goes by the manager that holds its project now: after a takeover its next commands use the new manager's accounts, or none when that one has no id.
 The factory does the same with the manager that holds its seat.
 A restored terminal is matched by its pane only in the terminal session the project was claimed from, and never by a teammate that was closed.
+A closed pane's number is given out again, so where both conversations are known the id counts only for the one the project was claimed in, and a new session that takes the project or the factory's seat without an id leaves none behind.
+`compose crew start` and the start of `compose run` name the account they use.
 A manager with no id, and an id that is in no record, works as if nothing was chosen.
 Change the choice through `compose manager`, never by hand.
 

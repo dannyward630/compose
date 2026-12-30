@@ -171,11 +171,12 @@ What still could change the record, or start an agent past its level:
 ### Hooks, panes and signing in
 
 - For Codex, `compose setup` writes compose's hooks into the harness home's `hooks.json` and their trust records into its `config.toml`, merged into whatever is already there, never replaced.
-- Each trust record is keyed by the resolved `hooks.json` path, so a symlinked `CODEX_HOME` still matches.
+- Each trust record is keyed by the resolved folder and the file's name, so a symlinked `CODEX_HOME` still matches, and a `hooks.json` that is itself a link is keyed by where the link is, not by where it leads.
 - compose never passes `--dangerously-bypass-hook-trust`.
 
 - herdr gives every new pane the row's `home_env` (`CODEX_HOME`, `GROK_HOME`) when the caller has it set, `CLAUDE_CONFIG_DIR` the same way, made absolute, and `PATH`; the pane rules are in [herdr.md](herdr.md).
-  Compose reads session logs from `~/.claude/projects` alone, so with `CLAUDE_CONFIG_DIR` set `compose usage` counts Claude Code teammates as `uncounted`.
+  Compose reads session logs from `~/.claude/projects` alone, so with `CLAUDE_CONFIG_DIR` set to a folder of your own `compose usage` counts Claude Code teammates as `uncounted`.
+  Those on an account added with `compose account` are counted: its `projects` folder is a link to yours.
 - Before a Codex `crew start`, it runs the row's read-only sign-in check, `codex login status`, with the pane's home.
 - Before a Grok start compose runs `grok models`, which reads the sign-in and starts no agent, and asks once more if the first answer does not say you are logged in, since an expired token is said to be refreshed by the first.
 - compose never signs in, and it never presses a key on a sign-in screen it can tell: a failed check exits with `login_message`'s text, which names the `codex login` or `grok login` to run yourself, or says that the program is not installed.

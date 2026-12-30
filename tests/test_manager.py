@@ -79,13 +79,13 @@ class Seat(unittest.TestCase):
 
 class Conversation(Seat):
     """The record names the manager's conversation, so that another agent in its pane is not taken for it."""
-    def after(self, cmd, loaded="new", **env):
+    def after(self, cmd, loaded="new", id=None, **env):
         """The conversation each project's record names once the pane's agent, now in conversation `new`, has run `cmd`; `loaded` is the one that loaded the compose skill."""
         seen = self.repo / "skill-seen"
         seen.mkdir(exist_ok=True)
         (seen / f"{loaded}.json").write_text("{}")
         for name, (pane, herdr) in {"chat-ui": (OLD, "personal"), "billing": (OLD, "work"), "docs": (NEW, "personal")}.items():
-            (self.proj(name) / "results" / "manager.json").write_text(json.dumps({"session": pane, "since": "10:00", "herdr": herdr, "conversation": {"agent": "claude", "value": "old"}}))
+            (self.proj(name) / "results" / "manager.json").write_text(json.dumps({"session": pane, "since": "10:00", "herdr": herdr, "conversation": {"agent": "claude", "value": "old"}, **({"id": id} if id else {})}))
         self.herdr = lambda *a: {"agent": {"agent_session": {"agent": "claude", "kind": "id", "value": "new"}}}
         with mock.patch.object(fc.fc_hooks, "SKILL_SEEN", seen), self.as_session(OLD, **{"HERDR_SESSION": "personal", "CLAUDE_CODE_SESSION_ID": "new", **env}):
             fc.fc_manager.note_conversation(cmd, self.repo)
@@ -93,6 +93,17 @@ class Conversation(Seat):
 
     def test_the_managers_next_command_after_a_clear_renews_its_own_projects_alone(self):
         self.assertEqual(self.after("status"), ["new", "old", "old"])  # the second is another herdr session's, the third another pane's
+
+    def test_a_new_session_that_takes_the_project_without_an_id_leaves_none_behind(self):
+        ids = ("m" + "1" * 16, "m" + "2" * 16)
+        record = {"session": OLD, "since": "10:00", "herdr": "personal", "id": ids[0], "conversation": {"agent": "claude", "value": "old"}}
+        for how, env, want in (("command", {}, None), ("command", {"COMPOSE_MANAGER_ID": ids[1]}, ids[1]), ("crew start", {}, None), ("crew start", {"CLAUDE_CODE_SESSION_ID": "old"}, ids[0]), ("hook", {}, ids[0])):
+            with self.subTest(how=how, env=env):
+                if how == "command": self.after("status", id=ids[0], **env)
+                else:
+                    (self.proj("chat-ui") / "results" / "manager.json").write_text(json.dumps(record))
+                    with self.as_session(OLD, **{"HERDR_SESSION": "personal", "CLAUDE_CODE_SESSION_ID": "new", **env}): fc.fc_fleet.manager_claim(self.proj("chat-ui"), hook=how == "hook")
+                self.assertEqual(fc.fc_herdr.herdr_manager_record(self.proj("chat-ui")).get("id"), want)
 
     def test_a_hook_a_teammate_and_a_nested_agent_renew_nothing(self):
         for cmd, env in (("guard", {}), ("status", {"COMPOSE_ROLE": "crew"}), ("status", {"CLAUDE_CODE_SESSION_ID": "nested"})):
@@ -381,6 +392,9 @@ class FactorySeat(Seat):
         got = lambda: fc.fc_factorystate.load_state(self.repo)["manager_id"]
         for pane, env, takeover, want in ((OLD, {}, False, None), (OLD, {"COMPOSE_MANAGER_ID": first}, False, first), (OLD, {}, False, first), (NEW, {"COMPOSE_MANAGER_ID": second}, True, second), (OLD, {}, True, None)):
             with self.as_session(pane, **env), redirect_stderr(io.StringIO()): fc.fc_manager.factory_claim(self.repo, takeover)
+            self.assertEqual(got(), want)
+        for conversation, env, want in (("a", {"COMPOSE_MANAGER_ID": first}, first), ("a", {}, first), ("b", {"COMPOSE_MANAGER_ID": first}, first), ("b", {}, first), ("c", {}, None)):  # the last: a new session in the pane
+            with self.as_session(OLD, CLAUDE_CODE_SESSION_ID=conversation, **env): fc.fc_manager.factory_claim(self.repo)
             self.assertEqual(got(), want)
 
     def test_the_first_watcher_takes_the_seat_and_the_same_one_again_changes_nothing(self):

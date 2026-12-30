@@ -1,4 +1,4 @@
-import hashlib, json, os, re, shlex, sys, time
+import contextlib, hashlib, json, os, re, shlex, sys, time
 from datetime import datetime
 from pathlib import Path
 import fc_auth, fc_choice, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
@@ -42,6 +42,8 @@ def restore_command_env(a, quiet=False):
     if about:
         restore_crew_env(about)
     restore_choice([about] if about else found.values(), quiet)
+    if not quiet:
+        fc_choice.tell()
 
 def restore_choice(projects, quiet):
     for proj in projects:
@@ -398,6 +400,20 @@ def wake_notes(session, repo):
     the manager's pane, so one that never loaded the skill gets no record of it here (loaded_skill)."""
     return _notes(lambda: skill_notice(session) if os.environ.get("COMPOSE_ROLE") or loaded_skill(session) else None, lambda: waiting_note({"cwd": str(repo)}))
 
+def transcript_program(path):
+    """The fc_harness key of the program whose transcript is the file `path`, None for Claude Code."""
+    above = {*Path(path).parents, *Path(path).resolve().parents}  # as spelled too: a sessions folder may be a link to another disk
+    # its sessions folder too: an added account's is a link to the person's own, and the session may still run on the account chosen before
+    return next((k for k in fc_harness.rows() if above & {home := fc_harness.home_dir(k), home.resolve(), (home / "sessions").resolve()}), None)
+
+def account_note(ev, session):
+    """fc_choice.mismatch for the session of a prompt hook. compose.py has put back what a restored pane lost, but no teammate's role where the repo has several projects."""
+    path = ev.get("transcript_path")
+    if path and fc_choice.VAR not in os.environ and fc_choice.file().exists():
+        with contextlib.suppress(SystemExit):  # a project that cannot be read
+            restore_pane_env(ev.get("cwd"))
+    return fc_choice.mismatch(transcript_program(path) or "claude", session) if path else None
+
 def hook_program():
     """The fc_harness row of the program this hook runs in, {} for Claude Code. The transcript in the hook's input tells it first: Codex gives
     a hook no $CODEX_THREAD_ID, and a session started from another program's shell still carries that one's variable."""
@@ -405,17 +421,13 @@ def hook_program():
         path = json.load(sys.stdin).get("transcript_path")
     except (OSError, ValueError, AttributeError):
         path = None
-    if not path:
-        return fc_harness.HARNESSES.get(fc_config.session_harness(), {})
-    above = {*Path(path).parents, *Path(path).resolve().parents}  # as spelled too: a sessions folder may be a link to another disk
-    # its sessions folder too: an added account's is a link to the person's own, and the session may still run on the account chosen before
-    key = next((k for k in fc_harness.rows() if above & {home := fc_harness.home_dir(k), home.resolve(), (home / "sessions").resolve()}), None)
-    return fc_harness.HARNESSES.get(key, {})
+    return fc_harness.HARNESSES.get(transcript_program(path) if path else fc_config.session_harness(), {})
 
 def cmd_skillcheck(a):
     """Claude Code UserPromptSubmit and PostToolUse(Skill) hook: a session with a role, or one that loaded the compose skill
     (the Skill tool, or a typed /compose command), hears once when the skill's files changed, and a session the product owner prompts
-    hears when that prompt comes after a while away (return_note) and what waits on them (waiting_note). A note that fails leaves the others;
+    hears when that prompt comes after a while away (return_note) and what waits on them (waiting_note). Any session under a manager
+    hears once that it runs on another account than the chosen one (account_note). A note that fails leaves the others;
     any other error prints nothing."""
     try:
         ev = json.load(sys.stdin)
@@ -431,6 +443,8 @@ def cmd_skillcheck(a):
             notes = _notes(lambda: waiting_note(ev)) if prompted else []  # what waits on the product owner opens a new session's first message
         elif os.environ.get("COMPOSE_ROLE") or loaded_skill(session):
             notes = _notes(lambda: skill_notice(session), lambda: return_note(ev), lambda: waiting_note(ev)) if prompted else []
+        if prompted:
+            notes += _notes(lambda: account_note(ev, session))
         if notes:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(notes)}}))
     except Exception:

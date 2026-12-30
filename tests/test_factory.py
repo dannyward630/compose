@@ -321,6 +321,15 @@ class ComposeCli(unittest.TestCase):
             ft.compose_cli(["status"], pane="p9")
         self.assertEqual([[c.kwargs["env"].get(k) for k in ("COMPOSE_MANAGER_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME")] for c in run.call_args_list], [[second, None, "/me/codex"], [None, None, "/me/codex"]])
 
+    def test_a_worker_of_the_loop_runs_as_the_seats_manager_too(self):
+        repo, first, second = Path(tempfile.mkdtemp()), "m" + "1" * 16, "m" + "2" * 16
+        with unittest.mock.patch.object(ft.fc_core, "repo_link", return_value=repo / ".compose" / "linear.json"), unittest.mock.patch.object(fc.fc_factory.fc_night.fc_nightstate.subprocess, "Popen") as start, \
+             unittest.mock.patch.dict(os.environ, {"HERDR_PANE_ID": "old", "HERDR_SESSION": "work", "COMPOSE_ROLE": "orchestrator", "CLAUDE_CODE_SESSION_ID": "loop", "COMPOSE_MANAGER_ID": first, "CLAUDE_CONFIG_DIR": str(fc_accounts.home("a" + "1" * 16))}):
+            with st.edit(repo) as s: s.update(manager_pane="p9", manager_herdr="personal", manager_id=second)
+            fc.fc_factory.fc_night.fc_nightstate.spawn_once(repo, ["factory", "prep"], "night-prep.log")
+        env = start.call_args.kwargs["env"]
+        self.assertEqual([env.get(k) for k in ("HERDR_PANE_ID", "HERDR_SESSION", "COMPOSE_MANAGER_ID", "CLAUDE_CONFIG_DIR", "COMPOSE_ROLE", "CLAUDE_CODE_SESSION_ID")], ["p9", "personal", second, None, None, None])
+
 
 FEATURE = "## Decisions so far\n\n- D1: Google only (product owner)\n- D2: 30 day sessions\n"
 

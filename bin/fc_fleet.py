@@ -572,7 +572,7 @@ def manager_claim(proj, takeover=False, hook=False):
     with fc_herdr.herdr_manager_lock(proj):
         if judged := manager_record(proj) == rec:
             if ours:
-                fc_herdr.herdr_manager_write(proj, {**rec, **fc_choice.claimed(), **said}, backfill=True)  # a record made before it named the herdr session gets the name
+                fc_herdr.herdr_manager_write(proj, {**rec, **fc_choice.claimed(None if hook else rec), **said}, backfill=True)  # a record made before it named the herdr session gets the name
                 return None
             if owner and (live is not False or fc_herdr.herdr_elsewhere(rec)):  # a gone pane's number in another herdr session may be a live stranger's here
                 fc_herdr.herdr_move_crew(proj, owner, mine)

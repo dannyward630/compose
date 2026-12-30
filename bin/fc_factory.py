@@ -65,7 +65,7 @@ def running(repo):
         fcntl.flock(f, fcntl.LOCK_UN)
     return False
 
-HUMAN_KEYS = ("stopped", "day_tickets", "planning", "declined_until", "manager_pane", "manager_herdr", "manager_id", "mode")  # set by verbs while a turn runs: the disk's value wins
+HUMAN_KEYS = ("stopped", "day_tickets", "planning", "declined_until", "manager_pane", "manager_herdr", "manager_id", "manager_conversation", "mode")  # set by verbs while a turn runs: the disk's value wins
 
 def _night(turn, before, disk):
     """The night record both the loop and the verbs write. A night the verbs started, ended or lifted meanwhile (another `since`) is the disk's;

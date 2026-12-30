@@ -62,11 +62,11 @@ def notes_tail(repo, n=8000) -> str:
         return ""
 
 def spawn_once(repo, args: list[str], log: str) -> int:
-    """compose with `args` as a process of its own, out of this session; its output is appended to .compose/<log>. Returns its pid."""
+    """compose with `args` as a process of its own, out of this session, run as the manager in the factory's seat: that one pays. Its output is appended to .compose/<log>. Returns its pid."""
     path = fc_core.repo_link(repo).with_name(log)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a") as out:
-        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "compose.py"), *args],
+        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "compose.py"), *args], env=fc_factoryturn.seat_env(**fc_factoryturn.seat_of(fc_factorystate.load_state(repo))),
                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=out, stderr=out)
     return p.pid
 

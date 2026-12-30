@@ -1,7 +1,7 @@
 import argparse, json, os, signal, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush, fc_reviewfix, fc_reviews, fc_choice, fc_turnhost
+import fc_accounts, fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush, fc_reviewfix, fc_reviews, fc_choice, fc_turnhost
 
 
 TRIAGE_BAR = ("Flag the layer only for: a change outside its listed files; hardening, flags, helpers, or abstractions the brief "
@@ -308,6 +308,8 @@ def run_tasks(repo, proj, tasks, a):
     write_marker()
     fc_history.record(proj, repo, "run-start", tasks=len(tasks), parallel=a.parallel, attempts=a.attempts)
     fc_core.say(f"run start project={proj.name} tasks={len(tasks)} parallel={a.parallel} attempts={a.attempts}")
+    if on := ", ".join(filter(None, map(fc_accounts.named_in_use, fc_accounts.PROGRAMS))):
+        fc_core.say(f"runs with the {on}")
     for line in fc_framelink.stored_file_notes(proj, tasks) + fc_reviews.escalated(proj):
         fc_core.say(line)
     # Dependency order: a task runs once every `after:` task in this run has passed (it then stacks on that branch) or was

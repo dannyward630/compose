@@ -348,7 +348,7 @@ def cmd_crew(a):
     for p in fc_fleet.pane_processes(pane)[:1]:  # a teammate works for hours: the Mac stays awake for as long as its session lives
         fc_proc.keep_awake(p["pid"])
     fc_fleet.name_manager(proj)
-    print(f"teammate {name} started in tab {title!r} of space {slug} on {model}{f' ({effort} effort)' if effort else ''}{f' from {why_model}' if why_model else ''}; it reports with `compose report`, `watch` wakes on it")
+    print(f"teammate {name} started in tab {title!r} of space {slug} on {model}{f' ({effort} effort)' if effort else ''}{f' from {why_model}' if why_model else ''}{f' with the {on}' if (on := fc_accounts.named_in_use(fc_accounts.program_of(model))) else ''}; it reports with `compose report`, `watch` wakes on it")
 
 def write_report(proj, name, state, message, **more):
     with open(crew_dir(proj) / f"{name}.status", "a") as f:

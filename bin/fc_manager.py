@@ -75,8 +75,10 @@ def factory_seat(state):
     return {"session": state["manager_pane"], "herdr": state["manager_herdr"]}
 
 def sit(state):
-    """Give the factory's seat in `state` to this session."""
-    state.update(manager_pane=fc_core.session_id(), manager_herdr=fc_herdr.herdr_name() if fc_herdr.herdr_env() else None, manager_id=fc_choice.claimed().get("id"))
+    """Give the factory's seat in `state` to this session, with its manager id, and then its conversation too, by which factory_claim knows it again."""
+    own, mine = fc_choice.claimed().get("id"), fc_harness.conversations()
+    state.update(manager_pane=fc_core.session_id(), manager_herdr=fc_herdr.herdr_name() if fc_herdr.herdr_env() else None, manager_id=own,
+                 manager_conversation=dict(zip(("agent", "value"), *mine.items())) if own and len(mine) == 1 else None)
 
 def holds_factory(repo, pane):
     """Whether pane `pane` holds the factory's manager seat."""
@@ -119,7 +121,7 @@ def note_conversation(cmd, repo):
             for p, rec in old.items():
                 with fc_herdr.herdr_manager_lock(p):
                     if fc_fleet.manager_record(p) == rec:  # else a claim moved it meanwhile
-                        fc_herdr.herdr_manager_write(p, {**rec, **said}, backfill=True)
+                        fc_herdr.herdr_manager_write(p, {**rec, **fc_choice.claimed(rec), **said}, backfill=True)
     except (Exception, SystemExit):
         pass
 
@@ -174,7 +176,8 @@ def factory_claim(repo, takeover=False):
     if not mine:
         return
     if names(seat, mine):
-        named = fc_choice.claimed().get("id") not in (None, fc_factorystate.load_state(repo)["manager_id"])
+        held = fc_factorystate.load_state(repo)
+        named = fc_choice.claimed().get("id") not in (None, held["manager_id"]) or not fc_choice.same_conversation(held["manager_conversation"])  # the last: a new session in the pane
         if named or (fc_herdr.herdr_env() and not other and not seat["herdr"]):  # a seat taken before it named the herdr session, or this manager's id, gets it
             with fc_factorystate.edit(repo) as disk:
                 if factory_seat(disk) == seat:

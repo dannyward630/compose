@@ -3,10 +3,13 @@ the id in its environment (VAR) and applied to the environment of every compose 
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import contextlib, fcntl, json, os, re, secrets, sys
 from pathlib import Path
-import fc_accounts, fc_config, fc_core, fc_herdr, fc_host, fc_limits
+import fc_accounts, fc_config, fc_core, fc_harness, fc_herdr, fc_host, fc_limits
 
 VAR = fc_host.MANAGER_VAR
 ID = re.compile(r"m[0-9a-f]{16}")
+LOOKED = "COMPOSE_ACCOUNT_LOOKED"  # set where a choice was applied: a compose started from there no longer sees which folders the session's program began with
+_began = None  # {variable: folder} of each program as this process was started, None when that says nothing (begin)
+_found = None  # the conversation in the project's record this session's manager was found in by its pane, when the record names one
 
 
 def file() -> Path:
@@ -77,19 +80,24 @@ def began() -> dict:
 
 def differs(then) -> str:
     """What the choice of this session's manager, as its record holds it now, changed against `then`, a run's began(); "" for nothing. The order of the machines is no difference."""
-    now, names = read(os.environ.get(VAR)), {}
-    with contextlib.suppress(ValueError):
-        names = {r["id"]: r["name"] for r in fc_accounts.accounts()}
+    now = read(os.environ.get(VAR))
     hosts = lambda c: set(c.get("machines") or ["here"])
     shown = lambda c: ", ".join("this Mac" if i == "here" else i for i in named(c).values()) or "this Mac"
-    on = lambda c, p: names.get(i) or i if (i := c.get("accounts", {}).get(p)) else "its own sign-in"
+    on = lambda c, p: fc_accounts.called(i) if (i := c.get("accounts", {}).get(p)) else "its own sign-in"
     out = [f"its machines were {shown(then)} and are now {shown(now)}"] if hosts(then) != hosts(now) else []
     return "; ".join(out + [f"{fc_accounts.ROWS[p]['name']} was on {on(then, p)} and is now on {on(now, p)}" for p in fc_accounts.PROGRAMS
                             if then.get("accounts", {}).get(p) != now["accounts"].get(p)])
 
-def claimed() -> dict:
-    """What a claim adds to a project's manager record: this session's manager id, when it has one."""
-    return {"id": os.environ[VAR]} if _is_id(os.environ.get(VAR)) else {}
+def same_conversation(held) -> bool:
+    """Whether the conversation a record holds can be this session's: a closed pane's number is given out again. Unknown on either side counts as yes."""
+    mine = fc_harness.conversations()
+    return not mine or not isinstance(held, dict) or not held.get("value") or mine.get(held.get("agent")) == held["value"]
+
+def claimed(record=None) -> dict:
+    """What a claim adds to a project's manager record: this session's manager id. Without one, it takes out the id in `record` that another conversation left."""
+    if _is_id(os.environ.get(VAR)):
+        return {"id": os.environ[VAR]}
+    return {"id": None} if record and record.get("id") and not same_conversation(record.get("conversation")) else {}
 
 def _restored(proj):
     """The manager id in the project's record, for a terminal that record or a teammate's record of the project names; else None."""
@@ -99,7 +107,9 @@ def _restored(proj):
     record = fc_herdr.herdr_manager_record(proj)
     if not _is_id(record.get("id")) or fc_herdr.herdr_elsewhere(record):
         return None
-    if record.get("session") == pane:
+    if record.get("session") == pane and same_conversation(record.get("conversation")):
+        global _found
+        _found = record.get("conversation")
         return record["id"]
     for f in (Path(proj) / "results" / "crew").glob("*.json"):
         with contextlib.suppress(OSError, ValueError):
@@ -109,9 +119,7 @@ def _restored(proj):
 
 def hand_over(manager_id, env):
     """Put the environment `env` under another manager, None for one without an id: its id alone, which the next compose command or apply() turns into its accounts."""
-    held = [v for v in fc_accounts.PROGRAMS.values() if fc_accounts.holds(env.get(v))]
-    for name in (*held, *((v for v in fc_accounts.READ_BY_OTHERS if env.get(v) == "") if held and not manager_id else ())):  # the emptied keys were the account's
-        del env[name]
+    fc_accounts.leave(env, keys=not manager_id)
     env.pop(VAR, None)
     if _is_id(manager_id):
         env[VAR] = manager_id
@@ -133,7 +141,7 @@ def apply(proj=None) -> None:
     if not manager:
         return
     chosen = read(manager)["accounts"]
-    os.environ[VAR] = manager
+    os.environ.update({VAR: manager, LOOKED: "1"})
     for program, var in fc_accounts.PROGRAMS.items():
         if program in chosen:
             os.environ[var] = str(fc_accounts.home(chosen[program]))
@@ -151,9 +159,52 @@ def inherit(proj=None, quiet=False):
             sys.exit(str(e))
 
 def for_command(a, quiet):
-    """inherit() for the parsed command `a`; not for the ones that start no agent and are how a person looks at or repairs what is wrong."""
+    """inherit() for the parsed command `a`, and tell(); not for the ones that start no agent and are how a person looks at or repairs what is wrong."""
     if a.cmd not in ("access", "account", "manager") and not (a.cmd == "doctor" and a.json):
         inherit(quiet=quiet)
+        if not quiet:
+            tell()
+
+def begin():
+    """Keep the folders this process was started with, before a choice is applied: those the program of its session really runs on."""
+    global _began, _found
+    _found, _began = None, None if LOOKED in os.environ else {v: os.environ.get(v) for v in fc_accounts.PROGRAMS.values()}
+
+def mismatch(program, session) -> str | None:
+    """What the agent of the conversation `session` is told, once, when its `program` runs on another account than the one chosen for it: a pane the terminal
+    host rebuilt after a restart of the Mac has lost its folder, and a running program never changes account. A teammate is judged by the manager that holds its project, also where apply() could not follow it."""
+    if _found and _found != {"agent": program, "value": session}:  # a hook has no conversation in its environment, so only its input says that the pane's number was given out again
+        return None
+    session = re.sub(r"[^\w-]", "", session or "")
+    if _began is None or program not in fc_accounts.PROGRAMS or not session or (VAR not in os.environ and not file().exists()):
+        return None
+    ran, project = fc_accounts.in_use(program, _began), _teammates_project()
+    manager = os.environ.get(VAR) or project.get("id")
+    if not manager and not (project and ran):
+        return None
+    told = fc_config.CONFIG_PATH.parent / "account-told" / session
+    try:
+        chosen = read(manager)["accounts"].get(program, "")
+        if ran == chosen:
+            told.unlink(missing_ok=True)  # so that the same conversation hears it again after the next restart
+            return None
+        if told.exists() and told.read_text() == f"{ran} {chosen}":
+            return None
+        told.parent.mkdir(parents=True, exist_ok=True)
+        told.write_text(f"{ran} {chosen}")
+    except ValueError:  # a damaged record: a command has stopped on it, and a hook never does
+        return None
+    except OSError:  # not kept, so it is said again
+        pass
+    on = lambda account: f"the account {fc_accounts.called(account)}" if account else "its own sign-in"
+    return (f"compose: {fc_accounts.ROWS[program]['name']} in this session runs on {on(ran)}, but {on(chosen)} is chosen for it, so its work is billed to the wrong account. "
+            "A running program cannot change its account: it must be started again from Compose, not by hand in this terminal. Tell the person.")
+
+def tell():
+    """mismatch() of the program that ran this command, on stderr. With the conversations of two programs in the environment nobody knows which one did."""
+    mine = fc_harness.conversations()
+    if len(mine) == 1 and (said := mismatch(*next(iter(mine.items())))):
+        print(said, file=sys.stderr)
 
 MARK = "compose-kept:"  # before the shell's answer, as startup files print text of their own
 

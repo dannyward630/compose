@@ -100,6 +100,7 @@ You need the `gpt-oss-120b-cerebras` preset (model `openai/gpt-oss-120b`, provid
 | `~/.compose/config.json` | workspaces, model choices, `parallel`, extra env; no keys (`COMPOSE_CONFIG` moves it and the files below beside it) |
 | `~/.compose/src/` | the checkout the installer makes, unless `COMPOSE_INSTALL_DIR` or an existing skill link names another |
 | `~/.compose/skill-seen/` | the skill files each session last saw |
+| `~/.compose/account-told/` | the sessions told that they run on another account than the one chosen for their manager |
 | `~/.compose/.env` | verify's `TEXT_MODEL*` and `JEV_MODEL` lines, no keys |
 | `~/.compose/model-probe.json` | the day's model availability probes, and the Figma sign-in check pass |
 | `~/.compose/tool-bugs.jsonl`, `~/.compose/history.jsonl` | every project's tool-bug reports with the issue URL once filed, and one line per run start, run end, task result, verify round and cleaned project (time, task, model, attempts, duration, cost, outcome; no prompts or secrets) |

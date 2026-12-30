@@ -561,6 +561,7 @@ def main():
     if a.cmd == "tool-bug" and not a.body:
         sub.choices[a.cmd].error("tool-bug file needs --body")
     quiet = a.cmd in fc_manager.HOOKS or a.cmd == "fleet"  # a hook never fails its session, and fleet starts no agent: a damaged managers.json stops neither
+    fc_choice.begin()
     fc_choice.for_command(a, quiet)  # before a program's folder is read or a process starts
     fc_config.refuse_scratch(a.cmd, getattr(a, "action", None))  # before run, verify, or resume detaches and logs
     if a.cmd in fc_recover.CMDS:  # a result file lost in a move is rebuilt from the task branches and Linear, before anything reads it
