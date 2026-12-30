@@ -20,7 +20,7 @@ _ROUTE = {}  # in this process: the answer per directory
 
 def refusal(cwd):
     return (f"{PLUGIN} needs a sign-in, so a Figma builder would start with no `use_figma` and could only report blocked; no claude.ai Figma connector is signed in either. "
-            f"Nothing was started. Sign in to the Figma plugin with `{SIGN_IN}` so new sessions see it (a sign-in made with `/mcp` inside a running session may not reach them), "
+            f"Nothing was started. Sign in to the Figma plugin with `{SIGN_IN}` (no `claude mcp login`: run `claude update` first) so new sessions see it (a sign-in made with `/mcp` inside a running session may not reach them), "
             f"or connect Figma in claude.ai; then `claude mcp list` run in {cwd} shows `{PLUGIN}` as Connected (or `{CONNECTOR}`) and the same crew start goes ahead.")
 
 

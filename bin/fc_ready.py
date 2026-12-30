@@ -86,8 +86,9 @@ def pi_signed_in():
     return isinstance(auth, dict) and bool(auth)
 
 def figma():
-    """Whether Claude Code can draw in Figma: `ok`, `signed_out`, `missing` (no plugin), or `unchecked`. A claude.ai connector stands in for
-    the plugin; it is asked about only when the plugin is not signed in, because that makes Claude Code look at every server it has."""
+    """Whether Claude Code can draw in Figma: `ok`, `signed_out`, `missing` (no plugin and no claude.ai connector), or `unchecked`.
+    The connector stands in for the plugin; it is asked about only when the plugin is not signed in, because that makes Claude Code look at
+    every server it has."""
     states = lambda p: fc_mcp.server_states(line.strip() for line in p.stdout.splitlines())
     p = ask(["claude", "mcp", "get", fc_figmaauth.PLUGIN])
     if p is None:

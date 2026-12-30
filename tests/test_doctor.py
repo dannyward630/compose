@@ -600,7 +600,8 @@ class Json(unittest.TestCase):
         self.fake("tailscale", "")  # on PATH; its answer is stood in for, as bp host's is
         status = {"BackendState": "Running", "Peer": {"k": {"OS": "macOS", "DNSName": "studio.net.", "Online": True}}}
         self.fake("codex", "", body="exec /bin/sleep 5")
-        self.fake("claude", "Usage: claude [options] [prompt]", body='[ "$*" = "auth --help" ] || [ "$1" = mcp ] || echo paid >> "$HOME/paid"')  # no `auth`
+        free = f"""'auth --help'|'mcp get plugin:figma:figma'|'--settings {fc.fc_ready.fc_figmaauth.DENY_PLUGIN} mcp list'"""
+        self.fake("claude", "Usage: claude [options] [prompt]", body=f'case "$*" in {free}) ;; *) echo paid >> "$HOME/paid";; esac')  # no `auth`
         with mock.patch.object(fc.fc_config, "read_config", return_value={"browser_host": "air"}), mock.patch.object(fc.fc_ready, "SIGN_IN_LIMIT", 2), \
                 mock.patch.object(fc.fc_browser, "tailscale_status", return_value=status), mock.patch.object(fc.fc_browser, "host_state", return_value=(0, "", "")), \
                 mock.patch.object(fc_steps, "STEPS", ()), self.serve(openrouter=Answer({}), linear=Answer({})):
