@@ -20,7 +20,7 @@ def walk_steps(checkout, custom, yes, dry=False):
         if mode == "trust" and not yes and (asks := fc_steps.installs(row, checkout) and (custom or fc_steps.asks_trust())) and fc_steps.asks_trust():
             fc_prompt.bars(fc_steps.TRUST_FIRST)  # said before the question, in quick start too: it is one more question at every start of Codex
         if custom and fc_steps.check(row, checkout)[0]:
-            state = "ok"
+            state, designer = "ok", designer or level == "designer"  # the Figma token may still be missing
         elif asks and not fc_prompt.confirm(f"Set up {shown}?", level != "designer"):
             state = "skipped"
             if fc_steps.required(row, other):

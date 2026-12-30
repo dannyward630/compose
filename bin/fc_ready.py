@@ -3,7 +3,7 @@ makes no paid call. It names the person and the Linear workspace of the Linear c
 file but one: checking a Linear sign-in may renew it, or find it ended, which writes auth.json."""
 import json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
-import fc_access, fc_auth, fc_browser, fc_config, fc_core, fc_harness, fc_init, fc_pi, fc_signin, fc_steps
+import fc_access, fc_auth, fc_browser, fc_config, fc_core, fc_figmaauth, fc_harness, fc_init, fc_mcp, fc_pi, fc_signin, fc_steps
 
 SIGN_IN_LIMIT = 10  # seconds a program gets to say whether it is signed in
 LIMIT = 30  # seconds for the whole report: the app gives up at 45
@@ -85,6 +85,25 @@ def pi_signed_in():
         return False
     return isinstance(auth, dict) and bool(auth)
 
+def figma():
+    """Whether Claude Code can draw in Figma: `ok`, `signed_out`, `missing` (no plugin), or `unchecked`. A claude.ai connector stands in for
+    the plugin; it is asked about only when the plugin is not signed in, because that makes Claude Code look at every server it has."""
+    states = lambda p: fc_mcp.server_states(line.strip() for line in p.stdout.splitlines())
+    p = ask(["claude", "mcp", "get", fc_figmaauth.PLUGIN])
+    if p is None:
+        return "unchecked"
+    status = states(p).get("Status")
+    if status == "connected":
+        return "ok"
+    if status == "needs authentication":
+        state = "signed_out"
+    elif "No MCP server named" in p.stdout + p.stderr:
+        state = "missing"
+    else:
+        return "unchecked"
+    p = ask(["claude", "--settings", fc_figmaauth.DENY_PLUGIN, "mcp", "list"])
+    return "ok" if p and states(p).get(fc_figmaauth.CONNECTOR) == "connected" else state
+
 def tailscale():
     if not shutil.which("tailscale"):
         return {"state": "missing", "macs": []}
@@ -126,6 +145,7 @@ def report():
         tail = begin({"state": "off", "macs": []}, tailscale)
         host = begin((None, "error"), fc_browser.browser_state)
         access = begin(None, fc_access.show)
+        drawing = begin("unchecked", figma)
         checked = {k: get() for k, get in checks.items()}
         return {"workspace": fc_config.WORKSPACE,
                 "access": access(),
@@ -133,6 +153,7 @@ def report():
                 "keys": {k: state for k, (state, _, _) in checked.items()},
                 "accounts": {k: account(k, state, reply) for k, (state, _, reply) in checked.items()},
                 "agents": [{"id": key, "name": name, "installed": installed, "signed_in": get()} for key, name, installed, get in agents],
+                "figma": drawing(),
                 "tailscale": tail(),
                 "browser_host": dict(zip(("machine", "state"), host()))}
     finally:

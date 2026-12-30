@@ -600,7 +600,7 @@ class Json(unittest.TestCase):
         self.fake("tailscale", "")  # on PATH; its answer is stood in for, as bp host's is
         status = {"BackendState": "Running", "Peer": {"k": {"OS": "macOS", "DNSName": "studio.net.", "Online": True}}}
         self.fake("codex", "", body="exec /bin/sleep 5")
-        self.fake("claude", "Usage: claude [options] [prompt]", body='[ "$*" = "auth --help" ] || echo paid >> "$HOME/paid"')  # no `auth`
+        self.fake("claude", "Usage: claude [options] [prompt]", body='[ "$*" = "auth --help" ] || [ "$1" = mcp ] || echo paid >> "$HOME/paid"')  # no `auth`
         with mock.patch.object(fc.fc_config, "read_config", return_value={"browser_host": "air"}), mock.patch.object(fc.fc_ready, "SIGN_IN_LIMIT", 2), \
                 mock.patch.object(fc.fc_browser, "tailscale_status", return_value=status), mock.patch.object(fc.fc_browser, "host_state", return_value=(0, "", "")), \
                 mock.patch.object(fc_steps, "STEPS", ()), self.serve(openrouter=Answer({}), linear=Answer({})):
@@ -630,12 +630,28 @@ class Json(unittest.TestCase):
         (self.bin / "grok").unlink()  # no answer at all
         self.assertIsNone(fc.fc_ready.grok_signed_in())
 
+    def test_json_says_how_claude_code_stands_with_figma(self):
+        connector, other = "claude.ai Figma: https://mcp.figma.com/mcp - ✔ Connected", "linear: https://mcp.linear.app/mcp - ✔ Connected"
+        signed_out, none = "  Status: ! Needs authentication", 'No MCP server named "plugin:figma:figma".'
+        plugin, listing = ["claude", "mcp", "get", "plugin:figma:figma"], ["claude", "--settings", fc.fc_ready.fc_figmaauth.DENY_PLUGIN, "mcp", "list"]
+        done = lambda out="", err="", code=0: subprocess.CompletedProcess([], code, out, err)
+        for got, listed, asks, state in (
+                (done("plugin:figma:figma:\n  Status: ✔ Connected\n  Type: http"), None, 1, "ok"),
+                (done(signed_out), done(f"Checking MCP server health...\n\n{other}\n{connector}"), 2, "ok"),
+                (done(signed_out), done(other), 2, "signed_out"), (done(signed_out), None, 2, "signed_out"),
+                (done(err=none, code=1), done(other), 2, "missing"), (done(none, code=1), done(connector), 2, "ok"),
+                (done("  Status: ✘ Failed to connect"), None, 1, "unchecked"), (None, None, 1, "unchecked")):
+            with self.subTest(got=got, listed=listed), mock.patch.object(fc.fc_ready, "ask", side_effect=[got, listed]) as ask:
+                self.assertEqual(fc.fc_ready.figma(), state)
+                self.assertEqual([c.args[0] for c in ask.call_args_list], [plugin, listing][:asks])
+
     def test_json_ends_in_time_with_a_check_stuck_and_a_command_hung(self):
         self.fake("gh", "", body='[ "$1" = warm ] && exit 0; echo $$ > "$HOME/pid"; exec /bin/sleep 20')
         subprocess.run([str(self.bin / "gh"), "warm"])  # macOS scans a new executable on its first run, which can outlast the limit
         code = f"""import sys, threading; sys.path.insert(0, {str(Path(CLI).parent)!r}); sys.argv = ["compose", "doctor", "--json"]
 import compose, fc_ready, fc_steps
 fc_ready.LIMIT = 2
+fc_ready.figma = lambda: threading.Event().wait()
 fc_steps.STEPS = (("stuck", lambda co: threading.Event().wait(), "x", "required", False, "run"),
                   ("gh auth", lambda co: (fc_steps.fc_checks.gh_authed(), ""), "y", "required", False, "run"))
 compose.main()"""
@@ -644,13 +660,15 @@ compose.main()"""
                            env={**os.environ, "COMPOSE_NO_PREFLIGHT": "1"})
         self.assertLess(time.monotonic() - began, 10, r.stderr)
         self.assertEqual([(s["ok"], s["detail"]) for s in json.loads(r.stdout)["steps"][:2]], [(False, "did not answer")] * 2)
+        self.assertEqual(json.loads(r.stdout)["figma"], "unchecked")
         with self.assertRaises(ProcessLookupError):  # signal 0 only asks: the hung command did not outlive the report
             os.kill(int((self.home / "pid").read_text()), 0)
 
     def test_json_is_the_only_output_and_names_no_account(self):
         self.fake("codex", "Logged in as someone@example.com")
-        self.fake("claude", '{"loggedIn": true, "email": "someone@example.com"}', body='[ "$*" = "auth --help" ] && { echo "Usage: claude auth [options]"; exit 0; }')
+        self.fake("claude", '{"loggedIn": true, "email": "someone@example.com"}', body='[ "$*" = "auth --help" ] && { echo "Usage: claude auth [options]"; exit 0; }; [ "$*" = "mcp get plugin:figma:figma" ] && { echo "  Status: ✔ Connected"; exit 0; }')
         out, raw = self.cli()
+        self.assertEqual(out["figma"], "ok")
         self.assertNotIn("someone@example.com", raw)
         self.assertEqual([(a["id"], a["installed"], a["signed_in"]) for a in out["agents"]],
                          [("claude", True, True), ("codex", True, True), ("grok", False, None), ("pi", True, False)])

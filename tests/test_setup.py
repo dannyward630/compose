@@ -117,6 +117,10 @@ class Walk(unittest.TestCase):
         got = self.walk(True, False, {"Set up gh?": True, "Set up brew?": True, "Set up figma?": False, "Set up pi?": True})
         self.assertEqual((got[1], ("figma", "skipped", []) in self.steps, [r[0] for r in self.runs]), (False, True, ["gh", "brew", "pi"]))
 
+    def test_custom_with_the_designer_row_already_ok_still_asks_for_the_figma_token(self):
+        with mock.patch(f"{__name__}.ROWS", (("framelink-figma", lambda c: (True, ""), "install it", "designer", True, "run"),)):
+            self.assertEqual(self.walk(True, False), ([("framelink-figma", "ok")], True))
+
     def test_quick_start_and_yes_ask_nothing_and_run_every_row_but_designer_and_keys(self):
         for yes in (False, True):
             with self.subTest(yes=yes):
