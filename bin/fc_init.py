@@ -213,6 +213,8 @@ def key_problems(doctor=False):
         link = linear_sign_in() if kind == "linear" else None
         if state == "rejected" and link:
             problems.append(f"the Linear sign-in has ended or is refused: sign in again: compose workspace connect {link[0]} --linear")
+        elif state == "rejected" and kind == "openrouter" and (holder := fc_auth.browser_key(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, kind)):
+            problems.append(f"the OpenRouter key of the browser sign-in is rejected ({said}): sign in again: compose workspace connect {holder}")
         elif state == "rejected":
             problems.append(f"the {name} key is rejected ({said}): {fix}")
         elif state == "no_credit":

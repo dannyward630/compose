@@ -1,7 +1,7 @@
 import hermetic  # first: no test sees the real home
 import http.server, io, os, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 import urllib.parse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -9,7 +9,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_auth, fc_config, fc_core, fc_hooks, fc_key, fc_keys, fc_linear, fc_linearagent, fc_linearapi, fc_linearstore, fc_lineartools, fc_reroute, fc_signin, fc_signlinear
+import fc_auth, fc_config, fc_core, fc_hooks, fc_key, fc_keys, fc_linear, fc_linearagent, fc_linearapi, fc_linearstore, fc_lineartools, fc_reroute, fc_signin, fc_signlinear, fc_signopenrouter
 import linear_agent_kit, oauth_kit
 
 
@@ -171,6 +171,135 @@ class Request(unittest.TestCase):
         self.assertEqual(fc_signin.request(kit.url + "/graphql", body={}, seconds=0.4), (None, {}))
         kit.close()
         self.assertEqual(fc_signin.request(meta), (None, {}))
+
+
+class OpenRouter(unittest.TestCase):
+    """fc_signopenrouter against the stand-in, through the command."""
+    def setUp(self):
+        self.kit, self.browser = oauth_kit.use(self, fc_signin, service=oauth_kit.OpenRouter)
+        self.path = Path(tempfile.mkdtemp()) / "auth.json"
+        for name, at in (("PAGE", "/authorize"), ("EXCHANGE", "/api/v1/auth/keys")):
+            p = mock.patch.object(fc_signopenrouter, name, self.kit.url + at); p.start(); self.addCleanup(p.stop)
+
+    def run_it(self, action="connect", ws="acme"):
+        """(exit code, what was printed) of the command; never a key."""
+        code = 0
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(out):
+            try:
+                fc_signlinear.command(action, self.path, ws, False)
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else print(e.code) or 1
+        for key in self.kit.made:
+            self.assertNotIn(key, out.getvalue())
+        return code, out.getvalue().strip()
+
+    def held(self, ws="acme"):
+        """(the key `ws` uses, the workspace whose sign-in gave it)."""
+        auth = fc_auth.read_auth(self.path)
+        return fc_auth.workspace_key(auth, ws, "openrouter"), fc_auth.browser_key(auth, ws, "openrouter")
+
+    def test_the_key_is_stored_as_a_pasted_one_and_known_as_signed_in_until_another_is_there(self):
+        fc_auth.write_auth(self.path, {"workspaces": {"acme": {"openrouter": "sk-old", "linear": "lin"}}})
+        self.assertEqual(self.run_it(), (0, "Connected workspace acme to OpenRouter."))
+        self.assertEqual(fc_auth.read_auth(self.path)["workspaces"], {"acme": {"openrouter": self.kit.made[0], "linear": "lin"}})
+        self.assertEqual((self.held(), self.held("other")[1]), ((self.kit.made[0], "acme"), None))
+        [asked] = [q for name, q in self.kit.seen if name == "authorize"]
+        self.assertEqual((asked["key_label"], set(asked)), ("Compose (acme)", {"callback_url", "code_challenge", "code_challenge_method", "state", "key_label"}))
+        self.assertIn(self.kit.made[0], fc_core.SECRET_VALUES)
+        self.assertIn('The key the sign-in before made, named "Compose (acme)" unless you changed that, still exists at OpenRouter: delete the older one at openrouter.ai/settings/keys.', self.run_it()[1])
+        self.assertEqual(self.held(), (self.kit.made[1], "acme"))
+        with fc_auth.change(self.path) as auth:  # as a compose does that knows no sign-ins
+            auth["workspaces"]["acme"]["openrouter"] = "sk-pasted"
+        self.assertEqual(self.held(), ("sk-pasted", None))
+        self.assertNotIn("sign-in before", self.run_it("connect")[1])
+        fc_auth.set_key(self.path, "acme", "openrouter", self.kit.made[2])
+        self.assertEqual(self.held(), (self.kit.made[2], None))
+
+    def test_a_sign_in_of_the_default_workspace_is_inherited_and_ended_only_there(self):
+        self.run_it(ws="default")
+        self.assertEqual(self.held(), (self.kit.made[0], "default"))
+        self.assertIn("uses the default workspace's, so nothing", self.run_it("disconnect")[1])
+        self.path.with_name("openrouter.key").write_text(self.kit.made[0])
+        self.assertEqual(self.run_it("disconnect", "default"), (0, "Removed the OpenRouter key of workspace default.\n"
+                         'The key the sign-in made, named "Compose (default)" unless you changed that, still exists at OpenRouter: delete it at openrouter.ai/settings/keys.'))
+        self.assertEqual((self.held("default"), self.path.with_name("openrouter.key").exists()), ((None, None), False))
+        fc_auth.set_key(self.path, "acme", "openrouter", "sk-pasted")
+        self.assertEqual(self.run_it("disconnect"), (0, "Removed the OpenRouter key of workspace acme."))
+
+    def test_a_no_ends_it_and_who_guesses_the_port_neither_ends_nor_wins_it(self):
+        self.browser.does = "no"
+        self.assertEqual(self.run_it(), (1, "The sign-in to OpenRouter was not allowed, so nothing was changed."))
+        self.assertEqual([p[0] for p in self.browser.done()], [500])
+        def visit(url, state):
+            secret = self.browser.back.path
+            for target in ("/callback", f"/callback?code=x&state={state}", secret + "x", secret + "?code=x", secret + "?code=x&state=wrong", secret + "?error=no&state=wrong"):
+                self.browser.ask("GET", target)
+            oauth_kit.Browser.visit(self.browser, url, state)
+        self.browser.does, self.browser.pages = "yes", []
+        with mock.patch.object(self.browser, "visit", visit):
+            self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual([p[0] for p in self.browser.done()], [404, 404, 404, 400, 400, 400, 200])
+
+    def test_an_answer_without_a_usable_key_changes_nothing_and_says_when_one_may_be_there(self):
+        fc_auth.write_auth(self.path, {"workspaces": {"acme": {"openrouter": "sk-old"}}})
+        for answer, said, unsure in (((403, {"error": {"code": 403}}), "took too long", False), ((200, {"user_id": "u"}), "cannot use, so", True), ((200, "no object"), "cannot use, so", True),
+                                     ((200, {"key": "sk-or-v1-a\nb: c"}), "cannot use, so", True), ((400, {"error": "sk-or-x"}), r"\(error 400\)", False), ((502, {}), "did not answer", True)):
+            with self.subTest(answer=answer):
+                self.kit.key_answer = answer
+                code, text = self.run_it()
+                self.assertRegex(text, said + (".*If the sign-in made a key, .*delete it at openrouter.ai/settings/keys" if unsure else ".*[^s]$"))
+                self.assertEqual((code, "If the sign-in made" in text, self.held()), (1, unsure, ("sk-old", None)))
+                self.assertNotIn("sk-or", text)
+
+    def test_an_interruption_or_a_full_disk_stores_nothing_half_made_and_names_the_key_left_there(self):
+        me, answer, change, write = threading.main_thread().ident, self.kit.answer, fc_auth.change, fc_auth.write_auth
+        for sig, ends in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
+            def then(do, first=True, skip=0):  # `do`, and the signal to this process before or after it, from the call after `skip`
+                calls = []
+                def run(*a):
+                    calls.append(a)
+                    if first and len(calls) > skip: signal.pthread_kill(me, sig)
+                    out = do(*a)
+                    if not first: signal.pthread_kill(me, sig)
+                    return out
+                return run
+            for when, patch, left, stored in (
+                    ("the page is open", mock.patch.object(self.browser, "visit", then(lambda *a: None)), False, False),
+                    ("the code is exchanged", mock.patch.object(self.kit, "answer", then(answer)), True, False),
+                    ("right before it is stored", mock.patch.object(fc_auth, "change", then(change, skip=1)), True, False),
+                    ("it is being stored", mock.patch.object(fc_auth, "write_auth", then(write)), False, True),
+                    ("right after it", mock.patch.object(fc_auth, "write_auth", then(write, False)), False, True)):
+                with self.subTest(when=when, sig=sig):
+                    write(self.path, {"workspaces": {"acme": {"openrouter": "sk-old"}}})
+                    mine = mock.Mock()
+                    before = signal.signal(sig, mine)
+                    try:
+                        with patch:
+                            code, text = self.run_it()
+                        self.assertIs(signal.getsignal(sig), mine)
+                    finally:
+                        signal.signal(sig, before)
+                    mine.assert_not_called()
+                    self.assertEqual((code, 'The key the sign-in made, named "Compose (acme)"' in text, self.held()), (0, False, (self.kit.made[-1], "acme")) if stored else (ends, left, ("sk-old", None)))
+        with mock.patch.object(fc_auth, "write_auth", side_effect=OSError("disk full")):
+            self.assertRegex(self.run_it()[1], 'could not save the key .*so nothing was changed. The key the sign-in made, named "Compose .acme."')
+
+    def test_the_script_for_the_real_try_shows_no_key_and_leaves_no_home(self):
+        """scripts/openrouter_once.py in a process of its own, against the stand-in; only its call of `doctor` is stood in for."""
+        root, temp = Path(__file__).resolve().parents[1], tempfile.mkdtemp()
+        code = ("import sys; sys.path[:0] = sys.argv[1:4]; import oauth_kit, fc_auth, fc_signin, fc_signopenrouter as o, openrouter_once as once; url = sys.argv[4]\n"
+                "fc_signin.LOCAL, fc_signin.PORT, fc_signin.open_page, o.PAGE, o.EXCHANGE = url, 0, oauth_kit.Browser(), url + '/authorize', url + '/api/v1/auth/keys'\n"
+                "once.KEY_INFO = url + '/.well-known/oauth-authorization-server'\n"
+                "def doctor():\n"
+                "    import fc_config, fc_ready; return {'keys': {'openrouter': 'ok'}, 'accounts': {'openrouter': {**fc_ready.account('openrouter', 'ok', {}), 'can_sign_in': True}}}\n"
+                "once.doctor = doctor; once.main()")
+        self.kit.metadata = {"data": {"label": "sk-or-v1-abc...def", "usage": 25.5}}
+        for answer, passed, failed in ((None, 6, 0), ((502, {}), 1, 1)):
+            self.kit.key_answer = answer
+            r = subprocess.run([sys.executable, "-c", code, *(str(root / d) for d in ("bin", "tests", "scripts")), self.kit.url], capture_output=True, text=True, timeout=60, env={**os.environ, "TMPDIR": temp})
+            self.assertEqual((r.stdout.count("passed: "), r.stdout.count("FAILED: "), r.returncode, r.stderr), (passed, failed, failed, ""), r.stdout)
+            self.assertFalse([w for w in (*self.kit.made, "sk-or", "25.5") if w in r.stdout])
+            self.assertEqual(('If the sign-in made a key, named "Compose (default)" unless you changed that, delete it' in r.stdout, os.listdir(temp)), (bool(failed), []))
 
 
 class Linear(unittest.TestCase):
@@ -532,6 +661,83 @@ class Linear(unittest.TestCase):
         printed.write_text("{}")
         fc_signlinear.set_key(self.path, "acme", "linear", "lin_new")
         self.assertTrue(printed.exists())
+
+    def both_signed_in(self):
+        """acme signed in to both services, with what each keeps beside auth.json; (OpenRouter's stand-in, its key)."""
+        other = oauth_kit.OpenRouter(); self.addCleanup(other.close)
+        self.signed_in()
+        fc_auth.set_key(self.path, "acme", "openrouter", "sk-first")
+        with fc_auth.change(self.path) as auth:
+            fc_auth.mark_browser(auth, "acme", "openrouter")
+        self.path.with_name("openrouter.key").write_text("sk-first")
+        return other, "sk-first"
+
+    def test_what_happens_to_one_service_leaves_the_other_as_it_was(self):
+        other, key = self.both_signed_in()
+        whole, tools, copy = self.path.read_text(), fc_signlinear.tools_file(self.path, "acme"), self.path.with_name("openrouter.key")
+        def now(kind):
+            auth = fc_auth.read_auth(self.path)
+            return [auth[part]["acme"].get(kind) for part in ("workspaces", "oauth")], (tools if kind == "linear" else copy).exists()
+        def stop(answer):
+            def run(*a):
+                for _ in range(2):  # the second comes while the first one's way out is still running, and changes nothing
+                    signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+                    time.sleep(0.2)
+                return answer(*a)
+            return run
+        def command(kind, action):
+            if kind == "linear":
+                return fc_signlinear.command(action, self.path, "acme", True)
+            with mock.patch.object(fc_signin, "LOCAL", other.url), mock.patch.object(fc_signopenrouter, "PAGE", other.url + "/authorize"), \
+                    mock.patch.object(fc_signopenrouter, "EXCHANGE", other.url + "/api/v1/auth/keys"):
+                fc_signlinear.command(action, self.path, "acme", False)
+        for kind, beside in (("linear", "openrouter"), ("openrouter", "linear")):
+            for what in ("interrupted", "disconnected", "key pasted", "signed in again"):
+                self.path.write_text(whole); copy.write_text(key); fc_lineartools.keep(self.path, "acme", at=time.time())
+                mine, others, said = now(kind), now(beside), ""
+                with self.subTest(kind=kind, what=what), redirect_stdout(io.StringIO()) as out, redirect_stderr(out):
+                    if what == "interrupted":
+                        revoked = self.kit.count("revoke")
+                        with mock.patch.object(other, "answer", stop(other.answer)), mock.patch.object(self.kit, "answers", {"GetCurrentUser": stop(lambda a: self.ME)}), \
+                                self.assertRaises((KeyboardInterrupt, SystemExit)):
+                            command(kind, "connect")
+                        self.assertEqual(self.kit.count("revoke") - revoked, 2 if kind == "linear" else 0)
+                    elif what == "key pasted":
+                        said = fc_keys.save_key(kind, "pasted", "acme", self.path.with_name("none"))
+                    else:
+                        command(kind, "connect" if what == "signed in again" else "disconnect")
+                    self.assertEqual((now(beside), now(kind) == mine), (others, what == "interrupted"))
+                    if what in ("disconnected", "key pasted"):
+                        self.assertEqual((now(kind)[0], "at OpenRouter" in said + out.getvalue()), (["pasted" if said else None, None], kind == "openrouter"))
+                        self.assertFalse(kind == "linear" and tools.exists())
+
+    def test_two_processes_that_store_at_once_keep_both_sign_ins_and_openrouters_loads_none_of_linears_door(self):
+        other, _ = self.both_signed_in()
+        old, write, root, started = self.record(), fc_auth.write_auth, Path(__file__).resolve().parents[1], []
+        self.path.with_name("config.json").write_text('{"workspace": "acme", "workspaces": {"acme": {}}}')
+        code = ("import sys; sys.path[:0] = sys.argv[1:3]; url, path, how = sys.argv[3:]; import compose, oauth_kit, fc_signin, fc_signopenrouter as o\n"
+                "fc_signin.LOCAL, fc_signin.PORT, fc_signin.open_page, o.PAGE, o.EXCHANGE = url, 0, oauth_kit.Browser(), url + '/authorize', url + '/api/v1/auth/keys'\n"
+                "sys.argv = ['compose', 'workspace', how, 'acme']; o.connect(path, 'acme') if how == 'alone' else compose.main()\n"
+                "print([m for m in ('fc_linearmcp', 'fc_lineartools', 'fc_lineardoor', 'fc_linearstore', 'fc_linearagent') if m in sys.modules])")
+        def run(how):
+            return subprocess.Popen([sys.executable, "-c", code, str(root / "bin"), str(root / "tests"), other.url, str(self.path), how], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    env={**os.environ, "COMPOSE_CONFIG": str(self.path.with_name("config.json"))})
+        def slow(*a):  # Linear's sign-in is being stored: OpenRouter's has its key, and would store it now
+            if not started:
+                started.append(run("alone"))
+                until = time.monotonic() + 20
+                while not other.made and time.monotonic() < until: time.sleep(0.02)
+                time.sleep(0.5)
+            write(*a)
+        with mock.patch.object(fc_auth, "write_auth", slow):
+            self.assertIn("Connected Linear workspace", self.run_it(fc_signlinear.connect))
+        said = [started[0].communicate(timeout=30)[0]]
+        auth = fc_auth.read_auth(self.path)
+        self.assertNotEqual(self.record()["access"], old["access"])
+        self.assertEqual((auth["workspaces"], fc_auth.browser_key(auth, "acme", "openrouter")), ({"default": {"linear": "lin_default"}, "acme": {"openrouter": other.made[0]}}, "acme"))
+        said += [run(how).communicate(timeout=30)[0] for how in ("connect", "disconnect")]
+        self.assertEqual([s.splitlines()[-1] for s in said], ["[]"] * 3)
+        self.assertEqual((fc_auth.read_auth(self.path)["oauth"]["acme"], len(other.made)), ({"linear": auth["oauth"]["acme"]["linear"]}, 2))
 
     def test_a_damaged_file_is_one_sentence(self):
         for text in ("[]", '{"workspaces": []}', '{"oauth": {"acme": {"linear": "x"}}}', "[" * 200000):

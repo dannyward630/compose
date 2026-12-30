@@ -2,7 +2,7 @@
 of stderr is one sentence for a person, and no output holds the key or a part of it, or the text of an error: http.client quotes a header it refuses."""
 import json, re, shutil, sys
 from pathlib import Path
-import fc_auth, fc_config, fc_core, fc_figmaplan, fc_init, fc_keys, fc_signin, fc_steprun, fc_steps
+import fc_auth, fc_config, fc_core, fc_figmaplan, fc_init, fc_keys, fc_signin, fc_signopenrouter, fc_steprun, fc_steps
 
 
 SERVICES = {"openrouter": ("OpenRouter", "key"), "linear": ("Linear", "key"), "figma": ("Figma", "token")}
@@ -52,6 +52,7 @@ def cmd_key(a):
     if state not in ("ok", "no_credit"):
         sys.exit(f"{service} did not answer, so nothing was saved. Try again in a moment.")
     try:
+        left = fc_signopenrouter.left_by_pasting(fc_config.AUTH_PATH, workspace, kind, key)
         fc_keys.save_key(kind, key, workspace, fc_steps.FRAMELINK_ENV)
     except fc_auth.Busy as e:
         sys.exit(str(e))
@@ -66,4 +67,4 @@ def cmd_key(a):
             state = "failed"
         if state not in ("ok", "done"):
             return print("The token works and is saved, but Claude Code could not add Framelink, which reads the files.", file=sys.stderr)  # exit 0: the token is saved, and the app shows 1 as a refusal
-    print(f"Saved. The {word} works" + (", but it has no credit left." if state == "no_credit" else "."), file=sys.stderr)
+    print(f"Saved. The {word} works" + (", but it has no credit left." if state == "no_credit" else ".") + left, file=sys.stderr)

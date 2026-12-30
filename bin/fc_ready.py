@@ -154,7 +154,8 @@ def account(kind, state, reply):
         for part in path:
             found = found.get(part) if isinstance(found, dict) else None
         return fc_signin.plain(found) or None
-    return {"kind": how, "signed_in": how == "link" and not needs, "needs_sign_in": needs,
+    browser = bool(fc_auth.browser_key(auth, fc_config.WORKSPACE, kind))  # a key that a sign-in gave: whether OpenRouter still takes it is in `keys`
+    return {"kind": "link" if browser else how, "signed_in": browser or how == "link" and not needs, "needs_sign_in": needs,
             "lost_at": None if record.get("access") else record.get("lost_at"), "workspace": holder,
             "as": name("data", "viewer", "name"), "org": name("data", "viewer", "organization", "name")}
 
@@ -179,6 +180,7 @@ def report():
         accounts = {k: account(k, state, reply) for k, (state, _, reply) in checked.items()}
         look()  # what it found is read from the file, since the check above may have been the one that looked
         accounts["linear"]["problem"] = fc_init.linear_problem(look=False)
+        accounts["openrouter"]["can_sign_in"] = True  # by which the app knows that this compose has the browser sign-in
         return {"workspace": fc_config.WORKSPACE,
                 "access": access(),
                 "key_forms": True,  # this compose has `compose key` and `compose setup --no-keys`

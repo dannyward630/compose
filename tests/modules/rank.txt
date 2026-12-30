@@ -12,6 +12,7 @@ fc_started
 fc_auth
 fc_signin
 fc_linearstore
+fc_signopenrouter
 fc_signlinear
 fc_config
 fc_where

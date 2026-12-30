@@ -1,8 +1,8 @@
 """Linear by a browser sign-in: signing in and out, the Authorization value a call to Linear's server for agents sends (fc_linearmcp), and the
 one place that sends a GraphQL request to Linear's ordinary API, with a pasted key. compose registers itself with Linear's own server (MCP), once for each workspace."""
-import contextlib, json, os, re, signal, sys, threading, time, urllib.parse, urllib.request
+import contextlib, json, os, re, sys, threading, time, urllib.parse, urllib.request
 from pathlib import Path
-import fc_auth, fc_core, fc_signin
+import fc_auth, fc_core, fc_signin, fc_signopenrouter
 
 MCP = "https://mcp.linear.app/mcp"  # what the sign-in is for; its published metadata names every other address
 LINEAR_URL = "https://api.linear.app/graphql"
@@ -164,31 +164,7 @@ def header(path, holder, refused=None):
 
 
 # ---------- signing in and out ----------
-class _Stop:
-    """Ctrl-C, a SIGTERM (the app's Cancel) or a SIGHUP while `connect` signs in. The first one ends it with an exception, so that a sign-in that is
-    not stored is revoked on the way out, and later ones change nothing. While `held` one only waits: it counts at the next `with`, or never when
-    the sign-in was stored by then. `with` lets one in for its block, and holds again before the block's end is acted on."""
-    SIGNALS = signal.SIGINT, signal.SIGTERM, signal.SIGHUP
-
-    def __init__(self):
-        self.held, self.came = False, None
-
-    def __call__(self, sig, frame=None):
-        if self.held:
-            self.came = self.came or sig
-            return
-        self.held = True
-        raise KeyboardInterrupt if sig == signal.SIGINT else SystemExit(128 + sig)
-
-    def __enter__(self):
-        self.held = False
-        if self.came:
-            self(self.came)
-
-    def __exit__(self, *raised):
-        self.held = True
-
-_stop = _Stop()
+_stop = fc_signin.Stop()  # what `sign_in` holds back while nothing may cut it short: `connect` puts the one that gets the signals here
 
 def _tokens(out):
     """What is stored of a token reply, {} when it holds no usable access token. A token goes in a header, and http.client quotes a header it refuses in its error."""
@@ -310,15 +286,8 @@ def connect(path, workspace):
         return who
 
     global _stop
-    _stop = _Stop()
-    before = {s: signal.getsignal(s) for s in _Stop.SIGNALS}
-    try:
-        for s in before:
-            signal.signal(s, _stop)
+    with fc_signin.stoppable() as _stop:
         name, org, teams = sign_in(workspace, store, registered)
-    finally:
-        for s, handler in before.items():
-            signal.signal(s, handler)
     forget(path, workspace)  # of the sign-in before this one, perhaps another person's
     print(f"Connected Linear workspace {org} as {name}")
     if teams is None:
@@ -354,8 +323,6 @@ def command(action, path, workspace, linear, provider=None):
     """`compose workspace connect|disconnect`. What went wrong is one plain sentence on stderr, with exit 1."""
     if provider:
         sys.exit("A provider's key is only set or replaced: pbpaste | compose workspace key <name> --provider <provider>")
-    if action == "connect" and not linear:
-        sys.exit(f"OpenRouter takes a key: copy it at openrouter.ai/keys, then run: pbpaste | compose workspace key {workspace}")
     try:
         with fc_auth.change(path) as auth:  # a file that cannot be read or written is found now, not after the person approved in the browser
             if not _whole(auth):
@@ -363,7 +330,7 @@ def command(action, path, workspace, linear, provider=None):
         if linear:
             (connect if action == "connect" else disconnect)(path, workspace)
         else:
-            fc_signin.remove_key(path, workspace, "openrouter", "OpenRouter")
+            (fc_signopenrouter.connect if action == "connect" else fc_signopenrouter.disconnect)(path, workspace)
     except (fc_signin.NotConnected, fc_auth.Busy) as e:
         sys.exit(str(e))
     except (OSError, ValueError, RecursionError):
