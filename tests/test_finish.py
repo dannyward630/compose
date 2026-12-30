@@ -70,7 +70,7 @@ class Finish(unittest.TestCase):
         self.cfg.write_text(json.dumps({"workspace": "w", **json.loads(self.cfg.read_text())}))
         for auth in ({}, {"workspaces": {"w": {"openrouter": ""}}}):
             lines, code = self.run_finish(auth, keys=False)
-            self.assertEqual((code, lines[-2:], SKIPS(lines), [l for l in lines if "missing" in l]), (0, READY, [], []))
+            self.assertEqual((code, lines[-2:], SKIPS(lines), [l for l in lines if "missing" in l]), (0, ["compose is set up; no key was asked for", READY[1]], [], []))
         self.probe.return_value = (False, ["no endpoints"])  # what else is wrong still is
         self.assertEqual(self.run_finish(ALL, keys=False)[1], 1)
 

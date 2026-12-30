@@ -27,7 +27,7 @@ def key_state(kind, key):
             return figma_state(key)
         state, _, reply = fc_init.check_key(kind, key)
         if state == "ok" and not reply.get("data"):  # a 200 with an error in it, or with nothing, proves no key
-            return "rejected" if "AUTHENTICATION_ERROR" in json.dumps(reply) else "unchecked"
+            return "unchecked"
         return state
     except Exception:
         return "unchecked"

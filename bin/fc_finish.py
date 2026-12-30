@@ -64,6 +64,7 @@ def _finish(results, yes, dry=False, keys=True):
         lines += [line for line in probe_lines if line not in fc_defaults.PRESET_STEPS]
         ready = ready and ok
         probe_ok = ok
+    ready_line = "compose is ready" if keys else "compose is set up; no key was asked for"
     other = fc_steps.other_harness(Path(__file__).resolve().parents[1])
     if not shutil.which("claude") and other is None:
         lines.append(CLAUDE_MISSING)
@@ -85,7 +86,7 @@ def _finish(results, yes, dry=False, keys=True):
             return lines, 0
     if not shutil.which("claude") and other is not None:
         exe, sigil = fc_harness.HARNESSES[other]["exe"], fc_harness.HARNESSES[other]["sigil"]
-        lines += ["compose is ready", f"next: run {exe} in a pane and type {sigil}compose" if fc_fleet.inside() or os.environ.get("HERDR_ENV") else "next: run compose to open the terminals"]
+        lines += [ready_line, f"next: run {exe} in a pane and type {sigil}compose" if fc_fleet.inside() or os.environ.get("HERDR_ENV") else "next: run compose to open the terminals"]
         return lines, 0
-    lines += ["compose is ready", "next: run claude in a pane and type /compose" if fc_fleet.inside() or os.environ.get("HERDR_ENV") else "next: run compose to open the terminals"]
+    lines += [ready_line, "next: run claude in a pane and type /compose" if fc_fleet.inside() or os.environ.get("HERDR_ENV") else "next: run compose to open the terminals"]
     return lines, 0
