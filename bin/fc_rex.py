@@ -471,10 +471,10 @@ def pane_pids(pane):
 MANAGER = "manager"
 
 def manager_label(pane):
-    """The block's label when it is compose's manager label, "" when the block has none or a label of its own."""
+    """The block's label when it is compose's manager label, "" when the block has none or a label of its own, None when Rex did not name the block."""
     _, b = find(pane)
     label = split_browser((b or {}).get("label"))[0]
-    return label if label == MANAGER or label.startswith(MANAGER + ": ") else ""
+    return None if b is None else label if label == MANAGER or label.startswith(MANAGER + ": ") else ""
 
 def set_manager_label(pane, text):
     _, b = find(pane)

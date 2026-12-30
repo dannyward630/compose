@@ -243,6 +243,12 @@ class PaneNames(unittest.TestCase):
         self.assertEqual(self.labels, {"w7:p1": None, "w7:p2": "my notes", "w7:p3": None})
         self.assertFalse([c for c in self.calls if c[:2] == ("pane", "rename")])
 
+    def test_a_pane_whose_label_could_not_be_read_is_not_renamed(self):
+        answers = self.herdr
+        self.herdr = lambda *a, **k: None if a[:2] == ("pane", "get") else answers(*a, **k)  # herdr took too long
+        self.run_as({"HERDR_PANE_ID": "w7:p2"}, fc.fc_fleet.name_manager, Path("/r/.compose/shop"))
+        self.assertEqual((self.labels["w7:p2"], self.calls), ("my notes", []))
+
     def test_clean_takes_the_project_off_the_manager_pane(self):
         proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"
         (proj / "results").mkdir(parents=True)

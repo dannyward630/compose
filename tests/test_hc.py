@@ -277,6 +277,8 @@ class Spaces(unittest.TestCase):
         self.assertEqual(host.calls[:3], [["hc", "label", "--json", "t3", "compose.title=001 Parse", "compose.state=attempt 2/3", "compose.cost=$0.01", "compose.load="],
                                           ["herdr-app", "do", "agent.focus", "--terminal", "t3"], ["herdr-app", "do", "tab.select", "--id", TAB]])
         self.assertIn(["hc", "label", "--json", "t1", "compose.manager="], host.calls)
+        with mock.patch.object(fc_hc, "hc", side_effect=[{"labels": {}}, None]):
+            self.assertEqual((fc_hc.manager_label("t1"), fc_hc.manager_label("t1")), ("", None))  # none, and not read
 
 
 if __name__ == "__main__":

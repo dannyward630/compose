@@ -278,6 +278,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual(self.rex.argv("do"), [["do", "session.select", f"session_id={S}"]])
         self.rex.answers[("block", "ls")] = json.dumps({"blocks": [{"block_id": "block:m", "label": "manager: shop", "flavor": "com.superlogical.terminal.shell", "window_id": W}]})
         self.assertEqual(fc_rex.manager_label("block:m"), "manager: shop")
+        self.assertIsNone(fc_rex.manager_label("block:gone"))  # Rex did not name the block: its label is not known
         self.assertEqual(fc_rex.manager_panes(), {"block:m": "manager: shop"})
         fc_rex.set_manager_label("block:m", None)
         self.assertEqual(self.rex.argv("block", "rename")[-1], ["block", "rename", "block:m", "shell"])

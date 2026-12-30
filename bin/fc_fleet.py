@@ -506,7 +506,7 @@ def manager_projects(text):
 def manager_label(pane):
     if (b := backend()):
         return b.manager_label(pane)
-    return ((fc_herdr.herdr("pane", "get", pane, timeout=5) or {}).get("pane") or {}).get("label")  # a label is never worth a long wait
+    return None if (at := (fc_herdr.herdr("pane", "get", pane, timeout=5) or {}).get("pane")) is None else at.get("label") or ""  # "" for no label, None when it could not be read
 
 def set_manager_label(pane, text):
     if (b := backend()):
@@ -522,11 +522,11 @@ def manager_panes():
 
 def name_manager(proj):
     """Label the engineering manager's pane `manager: <slug>, ...`, every project it runs, so the product owner tells the pane they
-    started compose in from their others. Only a session with no crew role names its pane, and a label the product owner gave it is kept."""
+    started compose in from their others. Only a session with no crew role names its pane, and a label the product owner gave it, or that could not be read, is kept."""
     pane = fc_core.session_id()
     if not inside() or not pane or os.environ.get("COMPOSE_ROLE"):
         return
-    projects, slug = manager_projects(manager_label(pane)), Path(proj).name
+    projects, slug = None if (label := manager_label(pane)) is None else manager_projects(label), Path(proj).name
     if projects is not None and slug not in projects:
         set_manager_label(pane, f"{MANAGER}: {', '.join(projects + [slug])}")
     elif projects and hasattr(b := backend(), "show_manager"):

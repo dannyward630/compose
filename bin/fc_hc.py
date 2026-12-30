@@ -310,8 +310,8 @@ def pane_pids(pane):
     return (agent(pane) or {}).get("pids") or []
 
 def manager_label(pane):
-    """The compose.manager label on the terminal, "" when none."""
-    return ((hc("get", pane) or {}).get("labels") or {}).get("compose.manager") or ""
+    """The compose.manager label on the terminal, "" when none, None when hc did not say."""
+    return None if (got := hc("get", pane)) is None else (got.get("labels") or {}).get("compose.manager") or ""
 
 def set_manager_label(pane, text):
     show_manager(pane, hc("label", pane, f"compose.manager={text or ''}"))
