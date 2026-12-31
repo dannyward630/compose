@@ -54,12 +54,14 @@ def prs(proj, repo, gh_repo, feature, titles):
     the summary its body opens with. A layer with no PR yet is left out."""
     numbers, layers, texts = read(proj / "results" / "prs.json", {}), read(proj / "layers.json", {}), read(proj / "pr_text.json", {})
     order = [b for b in layers if b in numbers] + sorted(b for b in numbers if b not in layers)
+    reviewed = gh_repo and fc_background.linear_url(repo, "X")  # Linear shows the reviews of a repo that is linked to it
     out = []
     for i, branch in enumerate(order, 1):
         n, text = numbers[branch], texts.get(branch) or {}
         issue = pr_issue(text, feature)
         out.append({"number": n, "repo": gh_repo, "title": text.get("title") or branch, "branch": branch, "layer": i,
                     "github_url": f"https://github.com/{gh_repo}/pull/{n}" if gh_repo else "",
+                    "review_url": f"https://linear.review/{gh_repo}/pull/{n}" if reviewed else "",
                     "issue": issue or "", "issue_title": titles.get(issue, ""), "linear_url": fc_background.linear_url(repo, issue) if issue else "",
                     "risk": risk(text.get("body")), "summary": one_line(section(text.get("body"), "Why") or section(text.get("body"), "Summary"), SUMMARY_CHARS)})
     return out

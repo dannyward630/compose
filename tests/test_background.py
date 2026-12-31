@@ -171,11 +171,14 @@ class FleetView(unittest.TestCase):
                                                       {"total": 2, "done": 1, "states": {"Done": 1, "In Review": 1}}))
         first, second = v["prs"]
         self.assertEqual(first, {"number": 41, "repo": "acme/shop", "title": "page job: read the job (1/2)", "branch": "compose/shop-layer-01", "layer": 1,
-                                 "github_url": "https://github.com/acme/shop/pull/41", "issue": "JOB-12", "issue_title": "Parse the page",
+                                 "github_url": "https://github.com/acme/shop/pull/41", "review_url": "https://linear.review/acme/shop/pull/41", "issue": "JOB-12", "issue_title": "Parse the page",
                                  "linear_url": "https://linear.app/acme/issue/JOB-12",
                                  "risk": {"level": "medium", "text": "⚠️ Medium: page-watch polls every 500 ms; check its cost."},
                                  "summary": "Read jobs on any employer site. Keep the job when the description is missing."})
         self.assertEqual((second["number"], second["issue"], second["risk"]["level"], second["summary"]), (42, "JOB-13", "", "Save it."))
+        for link, name in (({}, "acme/shop"), ({"project": "https://linear.app/acme/project/import-abc"}, "")):
+            with mock.patch.object(fc_core, "read_link", return_value=link), mock.patch.object(fc_fleetview.fc_repos, "repo_name", return_value=name):
+                self.assertEqual(fc_fleetview.project_view(self.wt, self.proj)["prs"][0]["review_url"], "")
 
     def test_every_synced_issue_has_its_parent_so_a_panel_can_put_a_task_under_its_story(self):
         issues = fc_fleetview.project_view(self.wt, self.proj)["issues"]
