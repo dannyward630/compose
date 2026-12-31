@@ -131,7 +131,7 @@ class LinkedWorktrees(unittest.TestCase):
 
 
 class LinearGet(unittest.TestCase):
-    QUERY = "issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } projectMilestone { name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } }"
+    QUERY = "issue(id: $id) { identifier title priority description state { name } labels { nodes { name } } project { id name } projectMilestone { name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } }"
     args, fails = LinearProject.args, LinearProject.fails
 
     def setUp(self):
@@ -157,6 +157,11 @@ class LinearGet(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             fc.fc_linear_cmd.verb_get(self.args("get", *target, **kw))
         return [line for line in out.getvalue().splitlines() if line.strip()]
+
+    def test_get_reports_priority_in_text_and_json(self):
+        self.issue["priority"] = 2
+        self.assertIn("high", self.get("ENG-7")[0])
+        self.assertEqual(json.loads(" ".join(self.get("ENG-7", json=True)))["priority"], 2)
 
     def test_the_same_issue_read_again_within_30_seconds_comes_from_the_cache_unless_fresh(self):
         reads = lambda: len([1 for q, v in self.calls if self.QUERY in q])
@@ -234,7 +239,7 @@ class NextTaskId(unittest.TestCase):
 
 
 class LinearList(unittest.TestCase):
-    QUERY = "issues(first: 100, after: $after, filter: $f) { pageInfo { hasNextPage endCursor } nodes { identifier title state { name } labels { nodes { name } } } }"
+    QUERY = "issues(first: 100, after: $after, filter: $f) { pageInfo { hasNextPage endCursor } nodes { identifier title priority state { name } labels { nodes { name } } } }"
     args, fails = LinearProject.args, LinearProject.fails
 
     def setUp(self):
@@ -264,6 +269,12 @@ class LinearList(unittest.TestCase):
         for kw in ({}, {"state": "Todo", "label": ["ui"]}):
             self.assertEqual(self.fails(fc.fc_linear_cmd.verb_list, self.args("list", **kw)), (1, 'list needs --parent <id>, --search "<terms>" or --assignee <me|name|email>; --any-project lists across every project'))
         self.assertFalse([q for q, _ in self.calls if "issues(" in q])
+
+    def test_priority_filters_every_page_including_zero(self):
+        self.nodes[0]["priority"] = 0
+        out, sent = self.run_list(parent="ENG-1", priority="none")
+        self.assertEqual([v["f"]["priority"] for v in sent], [{"eq": 0}] * 3)
+        self.assertIn("none", out.splitlines()[0])
 
     def test_reads_every_page_and_prints_each_line_in_order(self):
         out, sent = self.run_list(parent="ENG-1")

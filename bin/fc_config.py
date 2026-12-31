@@ -325,8 +325,8 @@ def apply_config(move=True, harness=None, report=False, keyless=False):
     if not isinstance(labels, list) or any(not isinstance(l, str) or not l.strip() for l in labels):
         sys.exit(f"{CONFIG_PATH}: factory.labels must be a label name or a list of label names, not {FACTORY['labels']!r}")
     FACTORY["labels"] = [l.strip() for l in labels]
-    if FACTORY["order"] not in ("oldest", "newest"):
-        sys.exit(f'{CONFIG_PATH}: factory.order must be "oldest" or "newest", not {FACTORY["order"]!r}')
+    if FACTORY["order"] not in ("oldest", "newest", "priority"):
+        sys.exit(f'{CONFIG_PATH}: factory.order must be "oldest", "newest" or "priority", not {FACTORY["order"]!r}')
     for k in fc_core.STANDING_KEYS:  # standing permissions and review policy (fc_standing)
         if k in st and (why := fc_core.standing_problem(k, st[k])):
             sys.exit(f"{CONFIG_PATH}: {k} {why}, not {st[k]!r}")

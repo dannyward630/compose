@@ -29,7 +29,7 @@ def settle(repo, tickets, state, out):
 
 def turn(repo, state, labels, now, stopping, saved, out):
     """A turn of a factory that builds by label (`factory.labels`): every unfinished ticket of the project that carries one of the labels is
-    built as its own project by its own team lead, oldest or newest first by `factory.order`, as many at once as the pace allows. The PRD, the delivery plan, the
+    built as its own project by its own team lead, in the order set by `factory.order`, as many at once as the pace allows. The PRD, the delivery plan, the
     readiness judge and the planning offers have no say: the label is the product owner's go."""
     said = state["said"]
     state["turns"] += 1
@@ -46,7 +46,12 @@ def turn(repo, state, labels, now, stopping, saved, out):
     fc_factoryturn._expire(plan, state)
     building = sum(not r.get("verified") for r in state["dispatched"].values())
     free = 0 if fc_load.held() or fc_openstacks.hold(repo, state, out) else max(0, fc_factorystate.pace(state)["cap"] - building)
-    picks = [({"id": i, "feature": i}, fc_factoryturn.TICKET) for i in sorted(tickets, key=fc_plan.issue_num, reverse=fc_config.FACTORY["order"] == "newest")
+    order = fc_config.FACTORY["order"]
+    # Linear reserves zero for no priority, after Low (4).
+    def rank(ident):
+        priority = (tickets[ident].get("priority") or 5) if order == "priority" else 0
+        return priority, fc_plan.issue_num(ident)
+    picks = [({"id": i, "feature": i}, fc_factoryturn.TICKET) for i in sorted(tickets, key=rank, reverse=order == "newest")
              if tickets[i]["state"].lower() in fc_factoryturn.OPEN and i not in state["dispatched"] and not fc_factoryturn.backed_off(state, i)][:free]
     fc_factoryturn._dispatch_all(repo, plan, picks, state, now, stopping, saved, out)
 

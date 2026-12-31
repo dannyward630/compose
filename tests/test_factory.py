@@ -815,6 +815,15 @@ class ByLabel(unittest.TestCase):
         self.assertEqual(ft.turn(self.repo, self.state, 1.0), ["event factory=dispatched story=NEB-1 kind=ticket", "event factory=dispatched story=NEB-3 kind=ticket"])
         self.assertEqual(ft.turn(self.repo, self.state, 2.0), [])  # the pace is full; NEB-2 is someone's, NEB-5 is a task
 
+    def test_priority_orders_ties_by_number_before_unprioritized_tickets(self):
+        self.tickets["NEB-1"]["priority"] = 0
+        for n, priority in [(3, 4), (4, 1), (10, 1), (11, 2), (12, 3)]:
+            ident = f"NEB-{n}"
+            self.tickets[ident] = {**self.tickets["NEB-3"], "id": ident, "priority": priority}
+        with unittest.mock.patch.dict(ft.fc_config.FACTORY, {"order": "priority", "day_tickets": 6}):
+            ft.turn(self.repo, self.state, 1.0)
+            self.assertEqual(list(self.state["dispatched"]), ["NEB-4", "NEB-10", "NEB-11", "NEB-12", "NEB-3", "NEB-1"])
+
     def test_factory_order_newest_starts_the_newest_tickets_first(self):
         with unittest.mock.patch.dict(ft.fc_config.FACTORY, {"order": "newest"}):
             self.assertEqual(ft.turn(self.repo, self.state, 1.0), ["event factory=dispatched story=NEB-4 kind=ticket", "event factory=dispatched story=NEB-3 kind=ticket"])

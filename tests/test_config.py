@@ -136,11 +136,12 @@ class FactoryConfig(unittest.TestCase):
             with self.assertRaises(SystemExit) as c: self.apply({"labels": bad})
             self.assertEqual(c.exception.code, f"{fc_config.CONFIG_PATH}: factory.labels must be a label name or a list of label names, not {bad!r}")
 
-    def test_factory_order_is_oldest_or_newest(self):
+    def test_factory_order(self):
         self.apply({}); self.assertEqual(fc_config.FACTORY["order"], "oldest")
         self.apply({"order": "newest"}); self.assertEqual(fc_config.FACTORY["order"], "newest")
+        self.apply({"order": "priority"}); self.assertEqual(fc_config.FACTORY["order"], "priority")
         with self.assertRaises(SystemExit) as c: self.apply({"order": "last"})
-        self.assertEqual(c.exception.code, f'{fc_config.CONFIG_PATH}: factory.order must be "oldest" or "newest", not \'last\'')
+        self.assertEqual(c.exception.code, f'{fc_config.CONFIG_PATH}: factory.order must be "oldest", "newest" or "priority", not \'last\'')
 
     def test_a_workspace_sets_its_own_factory_labels(self):
         cfg = {"workspace": "work", "factory": {"day_tickets": 4}, "workspaces": {"work": {"factory": {"labels": ["bug"]}}}}

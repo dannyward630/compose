@@ -14,7 +14,7 @@ COMMENT = {"id": True, "body": True, "createdAt": True, "author": {"select": {"n
 
 MORE = {"description": True, "relations": {"offset": 0, "limit": PAGE, "select": {**fc_linearedits.RELATED, "issue": {"select": {"id": True, "identifier": True}}}}}  # what it keeps once asked for
 _list, _one = {"offset": 0, "limit": PAGE}, {"select": {"id": True}}
-_row = {"id": True, "labels": LISTED_LABELS, "parentIssue": _one, "team": {"select": {"id": True, "issueStates": {"offset": 0, "limit": fc_linearteams.STATES, "select": {"id": True}}}},
+_row = {"id": True, "priority": True, "labels": LISTED_LABELS, "parentIssue": _one, "team": {"select": {"id": True, "issueStates": {"offset": 0, "limit": fc_linearteams.STATES, "select": {"id": True}}}},
         "comments": {**_list, "select": {**COMMENT, "replies": {"select": COMMENT}}}}
 _view = lambda view, mode, by, way, row=_row: {"view": view, "archiveMode": mode, "orderBy": by, "orderDirection": way, **{"limit": PAGE, "skip": 0}, "select": row}
 expect("RetrieveEntities", *({"entities": [{"type": "Issue", "id": id}], "selectByType": {"Issue": _row}} for id in (ID, "ENG-1")),
@@ -31,6 +31,13 @@ def _with(row, *names):
 def _part(*names):
     """The reader of a thing inside a row, of which only `names` are used, or None for none."""
     return lambda value, row, door: value and {name: _with(value, *names)[name] for name in names}
+
+def _priority(value, row, door):
+    """The signed-in API gives the name where GraphQL gives the number."""
+    names = ("No priority", "Urgent", "High", "Medium", "Low")
+    if value not in names:
+        raise Changed
+    return names.index(value)
 
 def _state(value, row, door):
     if not isinstance(_with(row, "status", "statusType")["status"], str):
@@ -108,6 +115,7 @@ def _project_in(value, row, door):
 
 ATTACHMENT = ("id", "title", "sourceType", "url")
 FIELDS["Issue"] = {
+    "priority": ("priority", True, _priority),
     **{name: (name, True, plain) for name in ("id", "identifier", "title", "url", "createdAt", "updatedAt", "archivedAt")},
     "description": ("description", True, _description), "raw": ("description", True, _raw),  # the second for compose's own use: with Linear's tags
     "searchableContent": (None, lambda f: {"title": True, "description": True}, _searchable),
@@ -182,7 +190,7 @@ def _issue(door, field):
 
 # ----- lists of issues
 FACTS = select("Issue", [fc_lineargql.Field(name, {}, (fc_lineargql.Field("identifier", {}, ()),) if name == "parent" else ()) for name in (
-    "id", "identifier", "title", "url", "state", "labels", "parent", "project", "createdAt", "updatedAt", "archivedAt")])  # what a list is chosen by, and the store keeps
+    "id", "identifier", "title", "priority", "url", "state", "labels", "parent", "project", "createdAt", "updatedAt", "archivedAt")])  # what a list is chosen by, and the store keeps
 
 def _covered(asked, held):
     """Whether a row selected with `held` has all that the selection `asked` wants."""

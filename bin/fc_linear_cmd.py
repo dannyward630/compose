@@ -4,10 +4,10 @@ from pathlib import Path
 
 import fc_core, fc_config, fc_labels, fc_layout, fc_linear, fc_linearapi, fc_linearlock, fc_plan, fc_signlinear, fc_states, fc_tasks
 
-
 def issue_line(issue):
     labels, ms = issue["labels"]["nodes"], (issue.get("projectMilestone") or {}).get("name")
-    return f"{issue['identifier']} {issue['state']['name']} {labels[0]['name'] if labels else '-'} {issue['title']}" + (f" (milestone {ms})" if ms else "")
+    prio = next((name for name, value in PRIORITIES.items() if value == issue.get("priority")), None)
+    return f"{issue['identifier']} {issue['state']['name']} {labels[0]['name'] if labels else '-'} {issue['title']}" + (f" (priority {prio})" if prio else "") + (f" (milestone {ms})" if ms else "")
 
 STDIN_SECONDS = 30  # a piped body that has not ended by then is refused: a stdin nobody closes must not hold the command silently
 
@@ -250,9 +250,7 @@ def get_cache_files(a, issue_id=None):
     return list(folder.glob(f"{prefix}-*.json"))
 
 def read_issue(a, fetch):
-    """`fetch()` is the one Linear read of `get`. The same issue of the same project read again within GET_CACHE_SECONDS is served
-    from disk, so a teammate that loops on `get` costs one Linear call per window; --fresh bypasses it. What `get` prints from the
-    issue (--body, --comments, --json, --any-project) is cut after this, so the flags never change which read is cached."""
+    """Cache the whole issue per project for GET_CACHE_SECONDS, regardless of output flags. --fresh bypasses the cache."""
     files = get_cache_files(a, a.target[0])
     if not files:
         return fetch()
@@ -278,7 +276,7 @@ def drop_get_cache(a):
 def verb_get(a):
     if not a.target:
         sys.exit("get needs an issue id")
-    issue = read_issue(a, lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } projectMilestone { name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } } }",
+    issue = read_issue(a, lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { identifier title priority description state { name } labels { nodes { name } } project { id name } projectMilestone { name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } } }",
                                                       {"id": a.target[0]})["issue"])
     in_scope(issue, a)
     if a.json:
@@ -299,6 +297,8 @@ def verb_list(a):
     if not (a.parent or a.search or a.assignee):
         sys.exit('list needs --parent <id>, --search "<terms>" or --assignee <me|name|email>; --any-project lists across every project')
     f = {} if a.any_project else {"project": {"id": {"eq": linear_project(a.repo)["id"]}}}
+    if a.priority is not None:
+        f["priority"] = {"eq": priority(a)["priority"]}
     if a.assignee:
         f["assignee"] = {"isMe": {"eq": True}} if a.assignee.lower() == "me" else fc_linearapi.user_filter(a.assignee)
     if a.parent:
@@ -310,7 +310,7 @@ def verb_list(a):
         f["state"] = named[0] if len(named) == 1 else {"or": named}
     if a.label:
         f["labels"] = {"some": fc_labels.list_filter(a.label, fc_labels.types_map(a.repo))}
-    query = "query($after: String, $f: IssueFilter) { issues(first: 100, after: $after, filter: $f) { pageInfo { hasNextPage endCursor } nodes { identifier title state { name } labels { nodes { name } } } } }"
+    query = "query($after: String, $f: IssueFilter) { issues(first: 100, after: $after, filter: $f) { pageInfo { hasNextPage endCursor } nodes { identifier title priority state { name } labels { nodes { name } } } } }"
     nodes = fc_linear.linear_pages(query, {"f": f}, "issues")
     if a.json:
         print(json.dumps(nodes, indent=1))

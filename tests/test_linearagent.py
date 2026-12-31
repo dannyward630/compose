@@ -155,6 +155,12 @@ class Doors(unittest.TestCase):
         self.assertTrue(found)
         return found
 
+    def test_issue_priority_reads_and_filters_like_the_key(self):
+        self.ask("query($id: String!) { issue(id: $id) { identifier priority } }", {"id": "ENG-2"})
+        for n in (0, 2):
+            result = self.ask(fc_delivery.LABELLED_QUERY, {"f": {"project": {"id": {"eq": PROJECT}}, "priority": {"eq": n}}, "after": None})
+            self.assertEqual({r["priority"] for r in result["issues"]["nodes"]}, {2} if n else set())
+
     def test_every_question_about_one_issue(self):
         for text in self.recorded("issue"):
             for id in ("eng-2", uid(9, 3)):
