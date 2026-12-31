@@ -52,6 +52,8 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
     # The stage owns its lifecycle: fresh ports each run (the config uses $E2E_PORT / $E2E_CLIENT_PORT), and whatever
     # it started (setup's process group, plus anything left listening on its ports that was not before) ends with it,
     # pass, fail, exception, Ctrl-C, SIGTERM or SIGHUP, so no server or browser outlives a round to answer the next one.
+    env_file = (Path(repo) / Path(cfg.get("env_file", fc_config.ENV_FILE)).expanduser()).absolute()
+    dotenv = fc_core.load_env(env_file)
     env = {k: str(v) for k, v in (cfg.get("e2e_env") or {}).items()}
     env.update(E2E_PORT=str(fresh_port()), E2E_CLIENT_PORT=str(fresh_port()))
     # The stage decides where its browser is, whatever the machine's BP_HOST, e2e_env or a case's env say: BP_HOST is the browser host (empty is none)
@@ -99,7 +101,7 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
                 fc_core.say(f"e2e    browser launch failed: {(p.stderr or p.stdout).strip()[-300:]}")
         if cfg.get("e2e_setup"):
             # One setup (for example a local server) for the whole stage; per-case `setup` still works for one-offs.
-            stage_setup = subprocess.Popen(cfg["e2e_setup"], shell=True, cwd=repo, env={**fc_core.clean_env(), **env}, stdin=subprocess.DEVNULL,
+            stage_setup = subprocess.Popen(cfg["e2e_setup"], shell=True, cwd=repo, env=fc_core.clean_env({**dotenv, **os.environ, **env}), stdin=subprocess.DEVNULL,
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             fc_jev.await_setup(cfg["e2e_setup"], env, cfg.get("e2e_setup_wait", 3))
         for i, case in cases:
@@ -108,7 +110,7 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
             fc_fleet.stage(panes, stage, "working", *([note.strip(" ()")] if note else []))
             record = {"record_dir": str(shots / f"{i + 1:02d}-{re.sub(r'[^A-Za-z0-9._-]+', '-', str(case.get('name', 'case')))[:60]}"), "keep_record": keep} \
                 if shots and not case.get("driver") else {}
-            run_case = lambda: fc_jev.jev_e2e({**case, **record, "env": {**env, **(case.get("env") or {}), "BP_HOST": env["BP_HOST"]}}, repo)
+            run_case = lambda: fc_jev.jev_e2e({**case, **record, "_dotenv": (env_file, dotenv), "env": {**env, **(case.get("env") or {}), "BP_HOST": env["BP_HOST"]}}, repo)
             r = run_case()
             if retry and r["exit"] and fc_jev.tool_error(r["stdout"] + r["stderr"]):
                 fc_core.say(f"e2e    tool error in {case.get('name')}; retrying once")

@@ -145,9 +145,13 @@ def case_setup(case, repo, env):
         fc_proc.HOOKS.pop(hook, None)
         stop_group(setup)
 
+def case_dotenv(case):
+    return case.get("_dotenv") or (fc_config.ENV_FILE, fc_core.load_env(fc_config.ENV_FILE))
+
+
 def driver_e2e(case, repo):
     """Run the project's own browser driver command, with optional setup/teardown commands (e.g. start a local server)."""
-    env = {**fc_core.clean_env(), **{k: str(v) for k, v in (case.get("env") or {}).items()}}
+    env = fc_core.clean_env({**case_dotenv(case)[1], **os.environ, **{k: str(v) for k, v in (case.get("env") or {}).items()}})
     with case_setup(case, repo, env), fc_proc.keep() as left:
         # In a group of its own that a SIGTERM or SIGHUP ends (fc_proc.RUNNING), like everything else the stage started.
         # What the driver leaves running (a browser its `bp launch` started) is held until the assert has run, and ended after it:
@@ -216,9 +220,10 @@ def jev_e2e(case, repo):
     # case["env"] (verify.json e2e_env merged with the case's env) reaches jev: set BU_CDP_URL/BU_NAME there to point
     # browser-harness at a `bp`-launched Chromium that has the extension under test loaded.
     env = {**os.environ, **{k: str(v) for k, v in (case.get("env") or {}).items()}}
-    # setup and assert are project code: no CLI keys, but the rest of ~/.compose/.env (a test user's password, say), which
+    # setup and assert are project code: no CLI keys, but the rest of the stage env file (a test user's password, say), which
     # jev reads through --env-file too. The process env wins over the file, as it does for uv.
-    dotenv = {**fc_core.load_env(fc_config.ENV_FILE), **env}
+    path, values = case_dotenv(case)
+    dotenv = {**values, **env}
     try:  # jev itself would stop on a bare KeyError: say why there is no key, as a harness failure no fixer gets
         fc_config.jev_key(dotenv, f"jev case {case.get('name')}")
     except RuntimeError as e:
@@ -232,7 +237,7 @@ def jev_e2e(case, repo):
     record = case.get("record_dir")
     if record:
         shutil.rmtree(record, ignore_errors=True)  # a retry's or an earlier round's steps are not this run's
-    env_file = ["--env-file", str(fc_config.ENV_FILE)] if fc_config.ENV_FILE.exists() else []
+    env_file = ["--env-file", str(path)] if path.exists() else []
     flags = (["--secrets", json.dumps(case["secrets"])] if case.get("secrets") else []) + (["--record", str(record)] if record else [])
     cmd = shlex.join(["uv", "run", "--quiet", *env_file, "python", "-m", "jev_ultrafast", "--hold", *flags, "--", case["url"], case["goal"]])
     check = lambda: fc_proc.run_limited(["/bin/sh", "-c", case["assert"]], cwd=repo, env=project_env, timeout=case.get("timeout", 600)) if case.get("assert") else None

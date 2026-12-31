@@ -225,7 +225,7 @@ def e2e(host, repo, cfg, known, shots, retry, keep, browser, say=fc_core.say, pr
     the records in the cases' order, their screenshots copied into `shots` here. `browser` is the browser host the stage's browser opens on ('' for
     the verify host itself). Exits when the host cannot run it or the run left no result: a stage that did not run proved nothing."""
     r = at(host, compose=True, say=say)
-    send = {k: cfg[k] for k in ("e2e", "e2e_setup", "e2e_setup_wait", "e2e_env", "e2e_browser", "e2e_headed", "install", "generate") if k in cfg}
+    send = {k: cfg[k] for k in ("e2e", "env_file", "e2e_setup", "e2e_setup_wait", "e2e_env", "e2e_browser", "e2e_headed", "install", "generate") if k in cfg}
     for _ in range(20):
         sync(r, repo, cfg.get("install"), cfg.get("generate"), say, proj)
         where = r.root(repo)

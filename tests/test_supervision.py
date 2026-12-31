@@ -742,9 +742,13 @@ class JevLeash(unittest.TestCase):
         self.assertFalse(fc.fc_jev.tool_error("AssertionError: score was 2 of 3"))
 
     def test_a_jev_case_is_killed_at_its_limit_and_its_assert_still_runs(self):
-        with mock.patch.object(fc.fc_config, "JEV_DIR", Path(tempfile.mkdtemp())), \
+        path = Path(tempfile.mkdtemp()) / "project.env"
+        path.write_text("FLOW=project")
+        with mock.patch.object(fc.fc_config, "JEV_DIR", path.parent), \
              mock.patch.object(fc.fc_jev, "run_held", side_effect=lambda cmd, limit, env, then: (subprocess.CompletedProcess("x", 124, "", "hung"), then())) as t:
-            r = fc.fc_jev.jev_e2e({"name": "c", "url": "http://x", "goal": "g", "assert": "true", "timeout": 5}, Path("/tmp"))
+            r = fc.fc_jev.jev_e2e({"name": "c", "url": "http://x", "goal": "g", "_dotenv": (path, fc.fc_core.load_env(path)),
+                                   "assert": 'test "$FLOW" = project', "timeout": 5}, path.parent)
+        self.assertIn(f"--env-file {path}", t.call_args[0][0])
         self.assertEqual(t.call_args[0][1], 5)
         self.assertIn("JEV_GAVE_UP", r["stderr"]); self.assertTrue(fc.fc_jev.tool_error(r["stderr"]))
         self.assertEqual((r["exit"], r["assert_exit"]), (124, 0)); self.assertNotIn("run", r)
@@ -820,6 +824,16 @@ class JevGaveUpStage(unittest.TestCase):
         ok, calls, findings, line = self.stage({**self.DONE, "exit": 3, "assert_exit": 3})
         self.assertIn("FAIL", line); self.assertTrue(line.endswith(" assert=3"), line)
         self.assertEqual((ok, calls, len(findings)), (False, ["flow"], 1))
+
+    def test_driver_stage_uses_project_env_below_process_and_stage_without_cli_keys(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "project.env").write_text("FLOW=file\nPROC=file\nSTAGE=file\nOPENROUTER_API_KEY=private\n")
+        check = 'test "$FLOW:$PROC:$STAGE:${OPENROUTER_API_KEY-unset}" = file:process:stage:unset'
+        cfg = {"env_file": "project.env", "e2e_browser": False, "e2e_env": {"STAGE": "stage"},
+               "e2e_setup": check + " && touch ready", "e2e_setup_wait": 0.2,
+               "e2e": [{"name": "flow", "driver": "test -f ready && " + check, "assert": check}]}
+        with mock.patch.object(fc.fc_jev, "stop_group", lambda p: p.wait()), mock.patch.dict(os.environ, PROC="process"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(fc.fc_verify.e2e_stage(root, cfg, {}, {"e2e": []}, [], retry=False))
 
     def test_a_case_gets_the_stage_browsers_port_as_bp_port(self):
         seen = []
