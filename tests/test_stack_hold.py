@@ -101,6 +101,11 @@ class StackHold(unittest.TestCase):
         b = self.peer("stack", "preparing it", hold=False)
         self.assertEqual(self.line(b), "held")
 
+    def test_an_unrelated_lease_failure_still_stops_registration(self):
+        with self.assertRaisesRegex(SystemExit, "dirty checkout"), H.after_run(self.proj):
+            raise H.lease_error("stackroot", None, "dirty checkout")
+        self.assertFalse(H.stack_wait(self.proj))
+
     def test_what_changes_the_stack_worktree_runs_inside_the_hold(self):
         held = []
         def probe(*a, **kw):

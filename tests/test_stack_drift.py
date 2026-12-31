@@ -125,12 +125,15 @@ class RegisterOneBase(unittest.TestCase):
         self.assertEqual(over.call_count, 1)  # a verify's check and an overwrite never ask the network
 
     def test_layers_that_built_are_recorded_with_the_tips_compose_made(self):
+        wait = self.proj / "results" / "stack-wait"
+        wait.touch()
         layers = [{"branch": "compose/p-layer-01", "tasks": ["001"]}]
         for t in ("001", "002"):
             (self.proj / "results" / f"{t}.json").write_text(json.dumps({"status": "passed"}))
         with mock.patch.object(fc.fc_layers, "build_layers", return_value=layers), mock.patch.object(D, "record_built") as rec:
             self.register(check_only=True)
         rec.assert_called_once_with(mock.ANY, self.proj, layers)
+        self.assertFalse(wait.exists())
 
     def test_layers_that_do_not_build_leave_the_task_branches_the_chain_rebase_rewrote_as_they_were(self):
         self.assertEqual(self.register(), [])

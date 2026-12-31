@@ -470,6 +470,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
                 fc_core.say(f"stack  STOP  {fc_layers.STACK_STOP}")
                 return []
     wt = fc_worktree.stack_worktree(repo, proj, trunk)
+    (proj / "results" / "stack-wait").unlink(missing_ok=True)
     env = push_remote_env(repo, remote or (upstream.partition("/")[0] if upstream else ""))
     gh = lambda *args: subprocess.run(["gh", "stack", *args], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
     rec_file, landed = proj / "layers.json", []  # recorded layers whose PR was merged: the rest is built on the base they moved

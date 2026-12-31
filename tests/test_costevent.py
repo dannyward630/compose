@@ -80,7 +80,7 @@ class RunBatch(unittest.TestCase):
         self.addCleanup(fc_ledger.UNSAVED.clear)
         mock.patch.object(fc.fc_core, "sh", return_value=subprocess.CompletedProcess([], 0, "a" * 40, "")).start(); self.addCleanup(mock.patch.stopall)  # every sha is the same one
 
-    def run_tasks(self, tasks, results, hold=None, saved=True):
+    def run_tasks(self, tasks, results, hold=None, saved=True, stack=False):
         """The (repo, proj, meta, events) of each record_task call, and what the run said."""
         if hold: (self.proj / "results" / "hold.json").write_text(json.dumps({t: {"reason": "x", "at": "t"} for t in hold}))
         tasks = [{"id": t, "model": "pi:x/glm", "body": "## Acceptance criteria\n* works\n", **kv} for t, kv in tasks.items()]
@@ -93,8 +93,18 @@ class RunBatch(unittest.TestCase):
         with contextlib.ExitStack() as st:
             mocks = [st.enter_context(p) for p in patches]
             with self.assertRaises(SystemExit) as e:
-                fc.fc_run.run_tasks(self.repo, self.proj, tasks, SimpleNamespace(trunk="main", parallel=1, attempts=1, no_stack=True))
+                fc.fc_run.run_tasks(self.repo, self.proj, tasks, SimpleNamespace(trunk="main", parallel=1, attempts=1, no_stack=not stack))
         return (mocks[-1].call_args_list if saved else [], mocks[4].call_args_list, e.exception.code)
+
+    def test_full_stack_pool_finishes_the_run(self):
+        with mock.patch.object(fc.fc_run.fc_earlypush, "Pusher"), mock.patch.object(fc.fc_worktree, "stack_order", return_value=[]), \
+             mock.patch.object(fc.fc_stack, "register_stack", side_effect=fc.fc_run.fc_stackhold.lease_error("stackroot", "no slot", "")):
+            _, _, code = self.run_tasks({"001": {}}, {"001": self.PASSED}, stack=True)
+        results = self.proj / "results"
+        self.assertEqual(code, 0)
+        self.assertFalse((results / "run.json").exists())
+        self.assertTrue((results / "run-cost.json").is_file())
+        self.assertTrue(fc.fc_run.fc_stackhold.stack_wait(self.proj))
 
     def test_finished_task_batch_is_its_run_events_then_one_cost_event(self):
         (call,), _, _ = self.run_tasks({"001": {"linear": "XX-1"}}, {"001": self.PASSED})

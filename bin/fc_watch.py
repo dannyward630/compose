@@ -1,6 +1,6 @@
 import argparse, fcntl, json, os, re, sys, time
 from pathlib import Path
-import fc_core, fc_ac, fc_answerline, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake, fc_screens
+import fc_stackhold, fc_core, fc_ac, fc_answerline, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake, fc_screens
 
 YOLO_HINT = "  {m}=on (answer with the recommendation; log it: compose {m} decided ...)"
 NIGHT_HINT = "  night=on (the night answerer takes it: do not answer; wait for factory=answered|waiting|answer-failed)"
@@ -31,7 +31,7 @@ def watch_snapshot(repo, proj, agents=None):
         time.sleep(0.5)
         rows = fc_status.board(repo, proj)["rows"]
     # The marker alone is not enough: a run that crashes leaves it behind, and watch then waits on a dead run forever.
-    snap = {"tasks": {}, "agents": {}, "run": fc_tasks.run_alive(proj), "ended": fc_tasks.run_ended(proj), "verify": None, "halt": None, "fixing": fc_tasks.fixing(proj),
+    snap = {"stack_wait": fc_stackhold.stack_wait(proj), "tasks": {}, "agents": {}, "run": fc_tasks.run_alive(proj), "ended": fc_tasks.run_ended(proj), "verify": None, "halt": None, "fixing": fc_tasks.fixing(proj),
             "crew": {f.stem: fc_crew.crew_reports(proj, f.stem) for f in sorted((proj / "results" / "crew").glob("*.status"))}
             if (proj / "results" / "crew").exists() else {},
             "refused": {f.stem: fc_reports.crew_refusals(proj, f.stem) for f in sorted((proj / "results" / "crew").glob("*.refused"))}
@@ -301,7 +301,7 @@ def watch_events(before, after, started=False):
     if before["run"] and not after["run"]:
         passed = sum(t["state"] in ("passed", "already_green", "merged") for t in after["tasks"].values())
         ev.append(f"event run=ended passed={passed}/{len(after['tasks'])}"
-                  + RUN_ENDED.get(after.get("ended"), ""))
+                  + RUN_ENDED.get(after.get("ended"), after.get("stack_wait", "")))
     if after.get("halt") and after["halt"] != before.get("halt"):
         at_, provider, left, top_up, resume = (after["halt"] + [None, None])[:5]
         ev.append(f"event halt=payment provider={provider} remaining={left} at={at_!r}"
@@ -352,7 +352,7 @@ def owner_lines(slug, before, after, push=None):
         tasks = after["tasks"]
         bad = [t for t, x in tasks.items() if x["state"] in fc_status.FAILED_STATES]
         ok = sum(x["state"].split(" ")[0] in ("merged", "passed", "hand_done", "already_green") for x in tasks.values())
-        out.append({"crashed": "run crashed before finishing", "interrupted": "run stopped by Ctrl-C - compose resume continues it"}[after["ended"]] if after.get("ended") else f"run ended: {ok}/{len(tasks)} passed" + (f", failed {','.join(bad)}" if bad else ""))
+        out.append({"crashed": "run crashed before finishing", "interrupted": "run stopped by Ctrl-C - compose resume continues it"}[after["ended"]] if after.get("ended") else f"run ended: {ok}/{len(tasks)} passed" + (f", failed {','.join(bad)}" if bad else "") + after.get("stack_wait", ""))
     if after.get("fixing") and not before.get("fixing"):
         out.append("fix loop started: verify is fixing its findings")
     orch = fc_herdr.agent_name(slug, "orchestrator")
@@ -432,7 +432,7 @@ def cmd_watch(a, rewake=False):
     quiet = is_quiet(a, proj, sources or lead_sources(proj))
     if a.now:
         cur = watch_snapshot(repo, proj)
-        empty = {"tasks": {}, "agents": {}, "run": cur["run"] or cur.get("ended"), "verify": None, "halt": None, "crew": {}}
+        empty = {"tasks": {}, "agents": {}, "run": cur["run"] or cur.get("ended") or cur.get("stack_wait"), "verify": None, "halt": None, "crew": {}}
         told = (watch_base(proj, key) or cur).get("crew", {})
         direct, others = watch_scope(proj, cur)
         lines = yolo_mark(proj, watch_filter(watch_events(empty, {**cur, "crew": {n: fc_answerline.latest(r, len(told.get(n, []))) for n, r in cur["crew"].items()}}, started=True), proj.name, sources or lead_sources(proj, others), direct, others))

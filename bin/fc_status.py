@@ -183,7 +183,7 @@ def digest(repo, proj):
     bad = [r["id"] for r in rows if r["state"] in FAILED_STATES]
     out = [f"{proj.name}: {done}/{len(rows)} tasks done" + (f", failed {','.join(bad)}" if bad else "")]
     m = fc_tasks.run_marker(proj)
-    out.append("run live" if m and fc_tasks.pid_alive(m.get("pid")) else "run interrupted" if m and fc_tasks.run_ended(proj) else "no run")
+    out.append("run live" if m and fc_tasks.pid_alive(m.get("pid")) else "run interrupted" if m and fc_tasks.run_ended(proj) else fc_stackhold.stack_wait(proj).strip() or "no run")
     v = proj / "results" / "verify.json"
     if v.exists():
         try:
@@ -337,7 +337,7 @@ def render_status(repo, projects):
                (f"  run INTERRUPTED (started {m['started_at'][11:16]}) -> compose resume" if m and fc_tasks.run_ended(proj) else "")  # none once an interrupted run has no task left
         summary = ", ".join(f"{n} {k}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
         on = f" (after {fc_core.project_after(proj)})" if fc_core.project_after(proj) else ""
-        out.append(f"project {proj.name}   trunk {trunk}{on}   {len(rows)} tasks: {summary}{rtxt}{vtxt}{b['stack']}{htxt}{fc_change.change_line(proj)}")
+        out.append(f"project {proj.name}   trunk {trunk}{on}   {len(rows)} tasks: {summary}{rtxt}{fc_stackhold.stack_wait(proj)}{vtxt}{b['stack']}{htxt}{fc_change.change_line(proj)}")
         if line := fc_manager.project_line(proj, agents):
             out.append(line)
         if fc_claude.claude_trusted(Path(repo).resolve()) is False:  # no line means trusted, or no Claude Code here to ask

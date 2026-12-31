@@ -344,6 +344,19 @@ class InterruptedRun(unittest.TestCase):
         status = fc.fc_status.render_status(self.repo, [self.proj]).splitlines()[0]
         return watch, ("INTERRUPTED" in status, "-> compose resume" in status), fc.fc_status.digest(self.repo, self.proj).split("; ")[1]
 
+    def test_finished_run_waiting_for_a_stack_slot_is_not_a_crash(self):
+        (self.proj / "results" / "run.json").unlink()
+        (self.proj / "results" / "stack-wait").touch()
+        self.finish("899", "900", "901", status="passed")
+        cur = fc.fc_watch.watch_snapshot(self.repo, self.proj, agents=lambda _: {})
+        events = fc.fc_watch.watch_events({**cur, "run": True}, cur)
+        ended = next(e for e in events if "run=ended" in e)
+        self.assertIn("passed=3/3", ended)
+        for line in (ended, fc.fc_status.render_status(self.repo, [self.proj]).splitlines()[0], fc.fc_status.digest(self.repo, self.proj)):
+            self.assertIn("treehouse return", line)
+            self.assertIn("compose verify", line)
+            self.assertNotRegex(line, "CRASHED|INTERRUPTED|compose resume")
+
     def test_a_run_with_a_task_left_keeps_the_interrupted_line_in_watch_and_status(self):
         self.finish("899", "900")
         watch, status, digest = self.shown()

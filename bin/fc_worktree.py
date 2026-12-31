@@ -211,7 +211,7 @@ def slot_on(repo, branch, holder, detach=False):
     exclude_paths(repo, ["/.treehouse/"])
     p = treehouse(repo, "get", "--lease", "--json", "--no-fetch", "--base", default_branch(repo) or branch, "--lease-holder", holder, check=False)
     if p.returncode and "in use or dirty" in p.stdout + p.stderr:
-        sys.exit(f"{holder}: " + (pool_shortfall(repo, 1) or p.stderr.strip().splitlines()[-1]))
+        raise fc_stackhold.lease_error(holder, pool_shortfall(repo, 1), p.stderr)
     if p.returncode:
         raise RuntimeError(f"treehouse get for {holder}\n{p.stdout}\n{p.stderr}")
     path = Path(json.loads(p.stdout)["path"])

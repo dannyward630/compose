@@ -76,3 +76,31 @@ def holding_stack(doing):
                 return fn(repo, proj, *args, **kw)
         return held
     return wrap
+
+
+class PoolFull(SystemExit):
+    """Treehouse refused a lease and its pool has no free slot."""
+
+
+def lease_error(holder, shortfall, stderr):
+    if shortfall:
+        return PoolFull(f"{holder}: {shortfall}")
+    return SystemExit(f"{holder}: " + stderr.strip().splitlines()[-1])
+
+
+def stack_wait(proj):
+    """Registration can be retried without rerunning the finished tasks."""
+    if (proj / "results" / "stack-wait").exists():
+        return "  stack registration waiting for a worktree slot: free one with compose testcrews --collect or treehouse return, then run compose verify or compose stack"
+    return ""
+
+
+@contextlib.contextmanager
+def after_run(proj):
+    """Record a deferred registration before a retry can acquire the same lock."""
+    with stack_hold(proj, "registering the stack"):
+        try:
+            yield
+        except PoolFull as exc:
+            fc_core.atomic_write(proj / "results" / "stack-wait", str(exc))
+            fc_core.say(f"{exc}\n{stack_wait(proj)}")
