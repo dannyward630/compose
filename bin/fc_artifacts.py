@@ -235,12 +235,12 @@ def _prune():
                 p.unlink()
 
 
-def _or_empty(read, *args):
-    """What `read` gives, [] when it cannot: a damaged project or conversation costs only itself."""
+def _or_empty(read, *args, failed=()):
+    """What `read` gives, `failed` when it cannot: a damaged project or conversation costs only itself."""
     try:
         return read(*args)
     except Exception:
-        return []
+        return failed
 
 
 def _together(fn, things):
@@ -327,11 +327,11 @@ def _over(views, urls):
 def cmd_artifacts(a):
     """Print the links of the folders' projects and of the managers' conversations as JSON. With --live, Linear is asked how the tickets are
     now, in the organizations of the active workspace's repos alone, and GitHub which PRs are over, both at once; nothing of it is written anywhere."""
-    views, _ = fc_fleetview.several(SimpleNamespace(repos=a.repos or ()))
+    views, left_out = fc_fleetview.several(SimpleNamespace(repos=a.repos or ()))
     titles, now, over, out, silent = {}, {}, set(), {}, ""
     for v in views:
         titles.update(_or_empty(_titles, v))
-    projects = [(v, _or_empty(_project, v, titles), _or_empty(_drawn, v)) for v in views]
+    projects = [(v, _or_empty(_project, v, titles), _or_empty(_drawn, v, failed=None)) for v in views]  # None: it could not be read
     managers = [(key, _or_empty(conversation, agent, session)) for key, agent, session in a.manager or ()]
     _prune()
     issue = lambda k, x: k[0] == "linear" and "/issue/" in x["url"]
@@ -363,13 +363,13 @@ def cmd_artifacts(a):
     def project(v, linked, drawn, other):
         out = {"project": v["project"], "worktree": v["worktree"]}
         if a.live:
-            out["linear"] = "" if not drawn else "other_workspace" if other else silent or ("" if drawn[0] in now else "no_answer")  # "" too with nothing to ask
+            out["linear"] = "" if drawn == [] else "other_workspace" if other else silent or ("" if drawn and drawn[0] in now else "no_answer")  # "" too with nothing to ask
         if drawn and not other and drawn[0] in now:
             drawn = [drawn[0], *_or_empty(_stories, v, drawn[0], now)]
             out["tickets"] = [{**{k: now[i][k] for k in ("id", "title", "status", "url")}, "feature": i == drawn[0]} for i in drawn]
-        return {**out, "links": current(linked, drawn)}
+        return {**out, "links": current(linked, drawn or ())}
     printed = [project(*p, other) for p, other in zip(projects, away)]
     if a.live:
         why = sorted(filter(None, [silent, *(p["linear"] for p in printed)]), key=lambda w: w == "other_workspace")  # a failure before what was left out on purpose
         out = {"linear": why[0] if why else "", "read_at": int(time.time())}
-    print(json.dumps({"projects": printed, "managers": [{"key": key, "links": current(linked)} for key, linked in managers], **out}))
+    print(json.dumps({"projects": printed, "left_out": left_out, "managers": [{"key": key, "links": current(linked)} for key, linked in managers], **out}))

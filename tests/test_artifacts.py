@@ -180,6 +180,16 @@ class Projects(unittest.TestCase):
             del self.projects["till"]  # only a link of its is ours, and that has no answer
             self.assertEqual(self.live(RuntimeError())["linear"], "no_answer")
 
+    def test_what_could_not_be_read_is_said(self):
+        self.project("shop", "")
+        self.project("odd", "")
+        (self.projects["odd"][1] / "results" / "prs.json").write_text("[1]")
+        got = self.run_cmd()
+        self.assertEqual(([p["project"] for p in got["projects"]], [(x["asked"], x["project"]) for x in got["left_out"]]), (["shop"], [(".", "odd")]))
+        with mock.patch.object(fc_artifacts, "_drawn", side_effect=ValueError):
+            got = self.live(self.NOW)
+        self.assertEqual((got["linear"], got["projects"][0]["linear"], "tickets" in got["projects"][0]), ("no_answer", "no_answer", False))
+
     def test_a_silent_linear_is_named_and_gives_no_tickets(self):
         self.project("shop", f"{LINEAR}/issue/JOB-7")
         refused = urllib.error.HTTPError("u", 401, "no", {}, None)
