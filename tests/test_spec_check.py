@@ -240,6 +240,13 @@ class SpecCheck(unittest.TestCase):
         self.assertTrue("a.go: 001, 002" in g and "b.go: 003, 004" in g, g)
         self.assertEqual(g.count(g[:min(g.index("a.go"), g.index("b.go"))]), 1, g)  # the explanation leads, once
 
+    def test_only_tasks_still_to_run_fail_for_a_long_brief(self):
+        t = task("ENG-3", "001")
+        t["description"] += "\n## Brief\n\n" + "x" * 2501
+        self.assertTrue(has(check([t])["ENG-3"][2], "brief is"))
+        for state in ("In Review", "Done"):
+            self.assertEqual(check([dict(t, status=state)])["ENG-3"], (True, "task", []), state)
+
     def test_a_task_naming_code_another_task_owns_needs_an_after_on_it(self):
         miss = lambda *t: fc.fc_spec.missing_after(list(t))
         shrink = {"id": "001", "files": ["bin/fc_shrink.py"], "body": "", "test": "t"}
@@ -867,12 +874,12 @@ class RepoRules(unittest.TestCase):
             got = fc.fc_spec.spec_check(payload(issue("ENG-1", "001", repo="acme/web", delete="old.ts") | {"status": "Done"}), repos=KNOWN, bases={})
         self.assertEqual(next(g for ok, i, level, g in got if level == "task"), [])
 
-    def test_a_done_task_is_still_grouped_with_its_repos_tasks(self):
-        done = lambda ident, tid, **kv: issue(ident, tid, **kv) | {"status": "Done"}
-        got = self.feature_gaps(done("ENG-1", "001", repo="acme/web", files="src/index.ts"), issue("ENG-2", "002", repo="acme/web", files="src/index.ts"))
-        self.assertIn("two tasks of acme/web own the same file (they must be one task, or one must be `after:` the other): src/index.ts: 001, 002", got)
-        got = self.feature_gaps(done("ENG-1", "001", files="src/index.ts"), issue("ENG-2", "002", repo="acme/api", files="src/index.ts"))
-        self.assertTrue(has(got, "two tasks own the same file (they must be one task, or one must be `after:` the other): src/index.ts: 001, 002"), got)
+    def test_a_built_task_can_share_a_file_with_an_open_task(self):
+        for state in ("In Review", "Done"):
+            for repo in ("", "acme/web"):
+                old = issue("ENG-1", "001", repo=repo, files="src/index.ts") | {"status": state}
+                new = issue("ENG-2", "002", repo=repo or "acme/api", files="src/index.ts")
+                self.assertEqual(self.feature_gaps(old, new), [], (state, repo))
 
 
 class RepoRulesCli(unittest.TestCase):

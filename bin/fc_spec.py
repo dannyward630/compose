@@ -358,12 +358,12 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
         groups.setdefault(home(t["id"]), []).append(t)
     loose, whole, chains = {}, {}, []
     for name, mine in groups.items():
-        clashes = file_clashes(mine)
+        to_run = [t for t in mine if (t["linear_state"] or "").lower() not in ("in review", "done")]  # a passed or merged layer never runs again
+        clashes = file_clashes(to_run)
         if clashes:
             detail = "; ".join(f"{f}: {', '.join(ids)}" for f, ids in clashes.items())
             gaps.append(f"two tasks{f' of {name}' if name else ''} own the same file (they must be one task, or one must be `after:` the other): {detail}")
         loose.update(missing_after(mine, defined if name is None else (bases or {}).get(name)))
-        to_run = [t for t in mine if (t["linear_state"] or "").lower() not in ("in review", "done")]  # a passed or merged layer never runs again
         waves = run_waves(to_run)
         whole.update(whole_shared_tests(to_run))
         if len(to_run) >= 3 and len(waves) > len(to_run) / 2:
@@ -395,7 +395,7 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
             built = (meta.get("linear_state") or "").lower() in ("in review", "done")  # a built task is judged on its code, not on a brief nobody builds from again
             if more := fc_tasks.extra_blocks(desc):  # a write that held a block once added another (#454); a reroute does not (#485)
                 gaps.append(more + "; keep the one you mean and write the whole body with `compose linear update <id> --description`")
-            if why := fc_specproof.too_big(meta, fc_routerec.task_proofs(desc)):
+            if not built and (why := fc_specproof.too_big(meta, fc_routerec.task_proofs(desc))):
                 gaps.append(f"too big: {why}")
             if len(bullets) > 5:
                 gaps.append(f"{len(bullets)} bullets under `## Acceptance criteria` (max 5)")
