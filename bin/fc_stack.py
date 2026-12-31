@@ -423,10 +423,11 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     stops the submit the same way. `check_only` (verify's gate, #456) stands the layers exactly as a submit would, held tasks left out, and runs
     `gate` on them (whatever it returns is the caller's to read, never a STOP), then stops: no gh stack is initialised, nothing is pushed, and a
     legacy branch name is left as it is. It returns [layer branches] when the layers stood, [] when they did not (STACK_STOP says why).
-    A layer changed outside compose stops it before anything changes (fc_drift.layer_edits, and pushed_over for a head on GitHub, which `overwrite` skips).
+    A change outside compose can stop the stack before it rebuilds: a layer edit, a task clone with a new tip, or a head on GitHub
+    that compose did not push (`overwrite` skips the GitHub check).
     It holds the project's stack worktree from start to end (fc_stackhold.stack_hold), so a `run` registering and a `stack` started
     in the same minute take turns instead of moving each other's checkout (#514)."""
-    if why := head_problem(repo, proj) or fc_drift.layer_edits(repo, proj):  # a layer changed outside compose is never rebuilt over (#548)
+    if why := head_problem(repo, proj) or fc_drift.layer_edits(repo, proj) or fc_drift.task_clone_edits(repo, proj):
         fc_layers.STACK_STOP = why
         fc_core.say(f"stack  STOP  {why}")
         return []

@@ -1,7 +1,7 @@
 """Where a stack's branches stand against each other: the trunk, the task branches and the layers must stand on one base."""
 import json, shlex
 from pathlib import Path
-import fc_core, fc_layercache, fc_worktree, fc_layers
+import fc_core, fc_layercache, fc_worktree, fc_layers, fc_tasks
 
 
 def contains(repo, anc, b):
@@ -85,6 +85,35 @@ def accept(repo, proj, branches):
     for b, t in tips(repo, [b for b in branches if b in rec]).items():
         rec[b]["built"] = t
     write(proj, rec)
+
+def task_clone_edits(repo, proj):
+    """Why the stack would miss work committed in a finished task's clone, or "" when it can proceed.
+    A clone at a previous local tip can be left behind by a normal stack rebase; only a new tip needs reconciliation."""
+    worktrees = proj / "worktrees"
+    if not worktrees.is_dir():
+        return ""
+    prefix = fc_worktree.task_prefix(repo, proj)
+    branches = fc_worktree.stack_order(repo, proj)
+    for branch, local in tips(repo, branches).items():
+        tid = branch.removeprefix(prefix)
+        clone = worktrees / tid
+        if not (clone / ".git").exists() or fc_tasks.result_status(proj, tid) not in fc_tasks.FINISHED:
+            continue
+        dest = f"refs/heads/{branch}"
+        # Renaming a legacy branch in the project does not rename it in a separate clone.
+        for source in dict.fromkeys((dest, f"refs/heads/fast/{proj.name}/{tid}")):
+            tip = fc_core.sh(["git", "rev-parse", "--verify", "-q", source], clone, check=False).stdout.strip()
+            if tip:
+                break
+        if not tip or tip == local or contains(repo, tip, local) or tip in fc_layers.old_tips(repo, dest):
+            continue
+        if contains(clone, local, tip):
+            fetch = shlex.join(["git", "-C", str(repo), "fetch", str(clone), f"{source}:{dest}"])
+            return f"{branch} is ahead in its task clone at {tip} (project tip {local}). Run `{fetch}`, then re-run the stack"
+        return (f"{branch} diverged from its task clone at {clone} (clone tip {tip}, project tip {local}). "
+                "Reconcile both copies of the task branch, then re-run the stack")
+    return ""
+
 
 def layer_edits(repo, proj):
     """Why the layers must not be rebuilt now, or "": a layer branch whose tip is not the one compose built holds work that the rebuild

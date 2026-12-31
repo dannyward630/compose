@@ -116,6 +116,30 @@ class RegisterOneBase(unittest.TestCase):
             self.assertEqual(self.register(), [])
         self.assertEqual((self.linearized, fc.fc_layers.STACK_STOP), ([], "layer 1 (x) holds 1 commit compose did not build"))
 
+    def test_a_new_task_clone_tip_stops_a_submit_before_it_rebuilds_or_pushes(self):
+        branch = self.ORDER[0]
+        clone = self.proj / "worktrees" / "001"
+        (clone / ".git").mkdir(parents=True)
+        (self.proj / "results" / "001.json").write_text(json.dumps({"status": "passed"}))
+        git = self.sh
+
+        def sh(cmd, cwd=None, **kw):
+            if cmd[1:4] == ["rev-parse", "--verify", "-q"] and cwd == clone:
+                return SimpleNamespace(stdout="FIX", returncode=0)
+            if cmd[1:3] == ["log", "-g"]:
+                return SimpleNamespace(stdout="T1", returncode=0)
+            return git(cmd, cwd, **kw)
+
+        with mock.patch.object(fc.fc_core, "sh", sh):
+            self.git.commits["FIX"] = {"parents": ["T1"]}
+            self.assertEqual(self.register(submit=True), [])
+            self.assertIn(f"refs/heads/{branch}:refs/heads/{branch}", fc.fc_layers.STACK_STOP)
+            self.git.commits["FIX"] = {"parents": ["A"]}
+            self.assertEqual(self.register(submit=True, overwrite=True), [])
+            self.assertIn("diverged", fc.fc_layers.STACK_STOP)
+            self.assertIn("clone tip FIX, project tip T1", fc.fc_layers.STACK_STOP)
+        self.assertEqual((self.linearized, self.git.refs[branch]), ([], "T1"))
+
     def test_a_layer_changed_on_github_stops_the_stack_step_before_it_changes_a_branch_unless_overwrite_is_given(self):
         with mock.patch.object(D, "pushed_over", return_value="layer 1 (x): GitHub holds H2") as over:
             self.assertEqual(self.register(), [])
