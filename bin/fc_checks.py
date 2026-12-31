@@ -141,6 +141,20 @@ def local_bin_on_path():
     """True when ~/.local/bin is one of the PATH entries."""
     return str(Path.home() / ".local/bin") in os.environ.get("PATH", "").split(os.pathsep)
 
+def stack_login_problem():
+    """Check only the active github.com account. gh auth status also checks inactive accounts and can call an offline token invalid."""
+    try:
+        p = fc_core.sh(["gh", "api", "rate_limit", "--hostname", "github.com", "--silent"], Path.home(), check=False, timeout=20)
+    except subprocess.TimeoutExpired:
+        return "could not check gh login (GitHub timed out): run again"
+    if not p.returncode:
+        return ""
+    if p.returncode == 4:
+        return "gh is not logged in, so the stack cannot be submitted: gh auth login (or run with --no-stack)"
+    if "HTTP 401" in p.stderr:
+        return "GitHub rejected the active gh login: gh auth login (or run with --no-stack)"
+    return "could not check gh login with GitHub: check connectivity and run again"
+
 def gh_authed():
     """True when `gh auth status` exits 0; False when it does not, hangs past 20 s, or gh is absent. Under a report's deadline
     (fc_core.DEADLINE) a hang raises instead, and so does a failure with GitHub not reached (offline, gh calls the token invalid):

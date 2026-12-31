@@ -277,8 +277,9 @@ def start_checks(repo, stack=True, tree=True, hint="commit or discard them", for
     problems, warnings = start_problems(repo, tree, hint, proj)
     if low := fc_checks.battery_stop(force):
         problems.append(low)
-    if stack and not os.environ.get("COMPOSE_NO_PREFLIGHT") and shutil.which("gh") and not fc_checks.gh_authed():
-        problems.append("gh is not logged in, so the stack cannot be submitted: gh auth login (or run with --no-stack)")
+    if stack and not os.environ.get("COMPOSE_NO_PREFLIGHT") and shutil.which("gh"):
+        if trouble := fc_checks.stack_login_problem():
+            problems.append(trouble)
     for w in warnings:
         fc_core.say(w)
     if problems:

@@ -384,7 +384,7 @@ class Preflight(unittest.TestCase):
 
     def test_run_reports_the_dirty_tree_the_bad_key_and_the_logged_out_gh_all_at_once(self):
         self.dirty = ["new_test.py"]
-        self.fake("gh", "gh version 2.94.0", body='[ "$1 $2" = "auth status" ] && exit 1')
+        self.fake("gh", "gh version 2.94.0", body="exit 4")
         with self.serve(openrouter=401, linear=Answer({})):
             msg, say = self.stop(hint="commit the tests first so worktrees include them")
         self.assertEqual(msg.splitlines()[0], "preflight stopped, nothing was cloned or run. Fix all 3 of these, then run again:")
@@ -392,6 +392,16 @@ class Preflight(unittest.TestCase):
             "  repo has uncommitted changes (new_test.py); commit the tests first so worktrees include them",
             "  the OpenRouter key is rejected (HTTP 401): get a new key at openrouter.ai/keys, then: pbpaste | compose workspace key work",
             "  gh is not logged in, so the stack cannot be submitted: gh auth login (or run with --no-stack)"])
+
+    def test_stack_login_distinguishes_an_unreachable_api_from_a_rejected_login(self):
+        for result, expected in ((subprocess.TimeoutExpired("gh", 20), "timed out"),
+                                 (subprocess.CompletedProcess([], 1, "", "connection failed"), "could not check"),
+                                 (subprocess.CompletedProcess([], 1, "", "gh: Bad credentials (HTTP 401)"), "rejected")):
+            with mock.patch.object(fc.fc_init, "start_problems", return_value=([], [])), \
+                 mock.patch.object(fc.fc_core, "sh", side_effect=[result]):
+                msg, _ = self.stop()
+                self.assertIn(expected, msg)
+                self.assertNotIn("not logged in", msg)
 
     def test_no_stack_skips_gh_and_verify_skips_the_tree_and_a_clean_start_goes_on_with_its_warnings(self):
         self.dirty = ["new_test.py"]
