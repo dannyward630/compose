@@ -327,6 +327,11 @@ def layers_on(repo, proj, trunk):
     upstream = up.stdout.strip() if up.returncode == 0 and not remote_of(repo, base) else ""
     return upstream if upstream and not count(f"{upstream}..{base}") and count(f"{base}..{upstream}") else base
 
+def stack_problem(repo, proj):
+    """A checkout that hides tasks or a layer with edits outside the task chain blocks both verify and stack."""
+    return head_problem(repo, proj) or fc_drift.layer_edits(repo, proj)
+
+
 def head_problem(repo, proj):
     """Why the stack must not be built from where `repo` stands, or "" when it can. task_branches reads the unmerged branches
     against HEAD, so HEAD on one of the project's own task or layer branches (a checkout by hand, a teammate, a stuck rebase)
@@ -426,7 +431,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     A layer changed outside compose stops it before anything changes (fc_drift.layer_edits, and pushed_over for a head on GitHub, which `overwrite` skips).
     It holds the project's stack worktree from start to end (fc_stackhold.stack_hold), so a `run` registering and a `stack` started
     in the same minute take turns instead of moving each other's checkout (#514)."""
-    if why := head_problem(repo, proj) or fc_drift.layer_edits(repo, proj):  # a layer changed outside compose is never rebuilt over (#548)
+    if why := stack_problem(repo, proj):  # a layer changed outside compose is never rebuilt over (#548)
         fc_layers.STACK_STOP = why
         fc_core.say(f"stack  STOP  {why}")
         return []

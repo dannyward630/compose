@@ -1,7 +1,7 @@
 import contextlib, itertools, json, os, queue, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_vhost, fc_where, fc_e2e, fc_increview, fc_proof
+import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_stack, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_vhost, fc_where, fc_e2e, fc_increview, fc_proof
 
 CHECK_TIMEOUT = 900  # seconds a check may run; past it the check fails, named as a timeout
 
@@ -256,10 +256,10 @@ def run_stages(repo, proj, cfg, a, tests=None):
     return ok, report, fc_fixround.found(findings)
 
 def verify_root(repo, proj, cfg):
-    """Where verify runs. Task branches are never merged locally, so with unmerged layers verify runs in the CLI worktree
-    checked out at the stack's top branch (fix commits then land on that layer, reviewed like everything else); the review
-    base is the trunk. With no open layers it runs on the user's checkout against fc_worktree.review_base. A chain whose
-    rebase stopped fails verify here, before any stage and with no result recorded."""
+    """Verify the task chain or a standalone checkout. Refuse an incomplete chain before running stages or recording results."""
+    if why := fc_stack.stack_problem(repo, proj):
+        fc_core.say(f"verify FAIL  nothing verified or recorded: {why}")
+        sys.exit(1)
     trunk = fc_core.current_branch(repo)
     if not fc_worktree.stack_order(repo, proj):
         return repo, fc_worktree.review_base(repo, cfg) or trunk, None

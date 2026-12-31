@@ -131,11 +131,24 @@ class LayerPassVerify(unittest.TestCase):
             fc.fc_verify.verify_rounds(Path(tempfile.mkdtemp()), proj, {"main_repo": "/main"}, type("A", (), {"fix": 0, "skip_review": True})(), [], time.time(), ())
         self.assertEqual(layers.call_args.args[3], found)
 
-    def test_layer_pass_says_when_the_layers_did_not_stand_and_fails_nothing(self):
-        said = []
-        with mock.patch.object(fc.fc_core, "current_branch", return_value="main"), mock.patch.object(fc.fc_stack, "register_stack", return_value=[]), mock.patch.object(fc.fc_core, "say", said.append):
-            self.assertEqual(fc.fc_layergate.layer_pass("/main", Path("/p"), type("A", (), {})()), [])
-        self.assertEqual(said, ["layers not checked: the layers did not stand (see the line above); a submit stops there too"])
+    def test_verify_stops_before_selecting_a_chain_that_omits_edits(self):
+        for head, edits in [("switch back to the project branch", ""), ("", "use compose stack --adopt")]:
+            with mock.patch.object(fc.fc_stack, "head_problem", return_value=head), mock.patch.object(fc.fc_stack.fc_drift, "layer_edits", return_value=edits), \
+                 mock.patch.object(fc.fc_core, "current_branch", return_value="main"), mock.patch.object(fc.fc_core, "say") as say, \
+                 mock.patch.object(fc.fc_worktree, "stack_order", return_value=[]) as order, mock.patch.object(fc.fc_worktree, "review_base", return_value="main"), self.assertRaises(SystemExit) as stop:
+                fc.fc_verify.verify_root(Path("/repo"), Path("/p"), {})
+            self.assertEqual(stop.exception.code, 1)
+            order.assert_not_called()
+            say.assert_called_once_with(f"verify FAIL  nothing verified or recorded: {head or edits}")
+
+    def test_layer_pass_refuses_a_stack_that_did_not_stand(self):
+        for reason in ("layer rewritten during checks", ""):
+            def stopped(*args, **kw):
+                fc.fc_layers.STACK_STOP = reason
+                return []
+            with mock.patch.object(fc.fc_core, "current_branch", return_value="main"), mock.patch.object(fc.fc_stack, "register_stack", stopped), \
+                 mock.patch.object(fc.fc_layers, "STACK_STOP", "stale reason"):
+                self.assertEqual(fc.fc_layergate.layer_pass("/main", Path("/p"), object()), [reason or "layers not checked: the layers did not stand"])
 
 
 class FixRoundRules(unittest.TestCase):

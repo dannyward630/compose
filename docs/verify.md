@@ -61,7 +61,8 @@ A layer whose own diff is unchanged is not judged again (`--fresh` judges all), 
 `compose stack --submit` judges the layers the same way before it writes the PRs' text, so a layer changed since the last verify still has a current `## Risk Assessment`, even on a PR whose body a person edited (only that section is rewritten).
 It pushes and registers nothing, moves the `layer-NN` branches the way `compose stack` does, and a command green on a layer's tree is not run again by the submit that follows.
 `"layer_checks": false` in verify.json turns it off.
-If the layers cannot stand (a conflict, a base ahead of its remote), verify prints `layers not checked` and the verdict stays the stages'.
+Before running any stage, verify stops if the current checkout hides task branches or a layer contains edits outside the task chain.
+Follow the reported recovery steps before retrying. If the layers cannot stand during the layer checks, verify fails and records the reason.
 The top layer runs every check and the `test` of the tasks it is the lowest layer for.
 A task is tested on the lowest layer that holds its code and every test commit written for it.
 That is the layer with its code, unless a test appended to a shared file had to follow an earlier test into a higher layer: then the task is tested there, where its test exists.

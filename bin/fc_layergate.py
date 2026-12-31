@@ -265,7 +265,7 @@ def layer_pass(main, proj, a, findings=()):
     """The per-layer gate a submit runs, run by a passing verify (#456): the review layers are stood as a submit would stand them (held tasks left
     out) and each is checked on its own tree, bottom up, by layer_refusals, so every layer that fails (lint on a stub a later task implements,
     a test whose setup arrives above it) is named now, in one run, and not one per `compose stack --submit`. Returns the refusals, one per layer
-    that fails, [] when all pass or the layers did not stand (the STOP line says why; the submit stops there too). Nothing is pushed or registered.
+    that fails, or the reason the layers did not stand. Only a passing gate returns []. Nothing is pushed or registered.
     When every layer passes and the project has its review on, each layer's risk is judged for its PR (fc_prrisk.assess), told the review's
     confirmed `findings`."""
     found, fresh = [], getattr(a, "fresh", False)
@@ -275,5 +275,5 @@ def layer_pass(main, proj, a, findings=()):
             fc_prrisk.assess(repo, proj, layers, fc_stack.pr_names(layers), fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), findings, fresh)
     fc_layers.STACK_STOP = ""
     if not fc_stack.register_stack(main, proj, fc_core.current_branch(main), check_only=True, gate=gate):
-        fc_core.say("layers not checked: the layers did not stand (see the line above); a submit stops there too")
+        return [fc_layers.STACK_STOP or "layers not checked: the layers did not stand"]
     return found
