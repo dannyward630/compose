@@ -180,12 +180,12 @@ def layer_order(tasks, recorded=()):
 def stack_order(repo, proj, tasks=None):
     """All unmerged task branches of the project as one chain, bottom to top, in layer_order with the layers layers.json records: the layers keep
     their tasks, so a chain in another order would put one task's commits in another's layer (#582), and a new task below them would
-    rebase every one of them (#584). Once tasks are synced, a branch whose task is gone from the sync (canceled by a re-plan or an undo)
-    is no layer; its branch is left alone. `tasks`: the synced tasks when the caller holds them already, else they are read here."""
+    rebase every one of them (#584). Leave canceled tasks and tasks marked Done alone: squash merges escape the ancestry check."""
     bases = task_branches(repo, proj)
     metas = {m["id"]: m for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj) if tasks is None else tasks)}
     synced, f, prefix = (proj / "results" / "tasks.json").exists(), proj / "layers.json", task_prefix(repo, proj)
-    ids = [t for t in (b.removeprefix(prefix) for b in bases) if t in metas or not synced]
+    ids = [t for t in (b.removeprefix(prefix) for b in bases) if (t in metas or not synced)
+           and not fc_tasks.linear_done(metas.get(t, {}))]
     recorded = [t for keys in json.loads(f.read_text()).values() for t in keys] if f.exists() else []
     return [task_branch(repo, proj, t) for t in layer_order([metas.get(t, {"id": t}) for t in ids], recorded)]
 

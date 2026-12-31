@@ -150,6 +150,14 @@ class BranchNames(unittest.TestCase):
         self.assertEqual(fc.fc_worktree.task_branches(self.repo, self.proj), {"compose/p-001": "compose/p-002", "compose/p-002": None})
         self.assertEqual(fc.fc_worktree.stack_order(self.repo, self.proj), ["compose/p-002", "compose/p-001"])
 
+    def test_reopening_skips_squashed_layers_but_keeps_unmerged_work(self):
+        tasks = [{"id": "001", "linear_state": "Done"}, {"id": "002", "after": "001"}]
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": tasks}))
+        (self.proj / "layers.json").write_text(json.dumps({"compose/p-layer-01": ["001"]}))
+        self.refs = ["refs/heads/compose/p-001", "refs/heads/compose/p-002"]
+        self.assertEqual(fc.fc_worktree.stack_order(self.repo, self.proj), ["compose/p-002"])
+        self.assertIn("compose/p-001", fc.fc_worktree.task_branches(self.repo, self.proj))
+
     def test_the_stack_keeps_the_order_its_submitted_layers_name_and_puts_new_tasks_above_them(self):
         """#582, #584: a new task with a lower id went below the submitted ones, took their commits into its layer and rebased them all."""
         tasks = [{"id": t} for t in ("001", "002", "003", "005", "006")] + [{"id": "004", "after": "006"}]
