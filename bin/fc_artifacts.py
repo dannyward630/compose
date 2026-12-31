@@ -249,10 +249,14 @@ def _together(fn, things):
         return list(pool.map(lambda thing: fc_linearwait.within(SECONDS, lambda: fn(thing)), things))
 
 
-def _elsewhere(view, held):
-    """Whether a project's repo is recorded under another workspace and not the active one, whose Linear is then never asked about it."""
-    names = [w for w, repos in held.items() if view["repo"] and any(fc_repos.same(name, view["repo"]) for name in repos)]
-    return bool(names) and fc_config.WORKSPACE not in names
+def _org(*urls):
+    """The Linear organization of the first of these addresses that is in one, written as in an identity; "" for none."""
+    return next((u.split("/")[3].upper() for u in urls if isinstance(u, str) and u.startswith("https://linear.app/")), "")
+
+
+def _ours():
+    """The organizations of the repos recorded under the active workspace. A ticket of any other is never sent to its Linear."""
+    return {_org(fc_core.read_link(path).get("project")) for path in fc_repos.paths().values()} - {""}
 
 
 def _rows(filter):
@@ -322,7 +326,7 @@ def _over(views, urls):
 
 def cmd_artifacts(a):
     """Print the links of the folders' projects and of the managers' conversations as JSON. With --live, Linear is asked how the tickets are
-    now, for the active workspace's repos alone, and GitHub which PRs are over, both at once; nothing of it is written anywhere."""
+    now, in the organizations of the active workspace's repos alone, and GitHub which PRs are over, both at once; nothing of it is written anywhere."""
     views, _ = fc_fleetview.several(SimpleNamespace(repos=a.repos or ()))
     titles, now, over, out, silent = {}, {}, set(), {}, ""
     for v in views:
@@ -331,9 +335,8 @@ def cmd_artifacts(a):
     managers = [(key, _or_empty(conversation, agent, session)) for key, agent, session in a.manager or ()]
     _prune()
     issue = lambda k, x: k[0] == "linear" and "/issue/" in x["url"]
-    org, held = lambda identity: identity.partition("/")[0], fc_repos.read_all()
-    away = [_elsewhere(v, held) for v in views]
-    ours = {org(drawn[0]) for (_, _, drawn), other in zip(projects, away) if drawn and not other}  # a ticket in any other Linear is not asked about
+    org, ours = lambda identity: identity.partition("/")[0], _ours()
+    away = [_org(fc_core.read_link(v["worktree"]).get("project"), v["feature"]["url"]) not in ours for v in views]
     if a.live:
         found = [x for _, linked, *_ in (*projects, *managers) for x in linked]
         asked = [drawn for (_, _, drawn), other in zip(projects, away) if drawn and not other]
@@ -367,6 +370,6 @@ def cmd_artifacts(a):
         return {**out, "links": current(linked, drawn)}
     printed = [project(*p, other) for p, other in zip(projects, away)]
     if a.live:
-        why = sorted(filter(None, [p["linear"] for p in printed] or [silent]), key=lambda w: w == "other_workspace")  # a failure before what was left out on purpose
+        why = sorted(filter(None, [silent, *(p["linear"] for p in printed)]), key=lambda w: w == "other_workspace")  # a failure before what was left out on purpose
         out = {"linear": why[0] if why else "", "read_at": int(time.time())}
     print(json.dumps({"projects": printed, "managers": [{"key": key, "links": current(linked)} for key, linked in managers], **out}))

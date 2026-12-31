@@ -60,7 +60,8 @@ class Projects(unittest.TestCase):
         self.wt = Path(tempfile.mkdtemp())
         self.projects = {}
         for p in (mock.patch.object(fc_core, "checkout", return_value=SimpleNamespace(common="c")), mock.patch.object(fc_core, "all_projects", side_effect=lambda *_, **__: self.projects),
-                  mock.patch.object(fc_core, "read_link", return_value={"project": LINEAR + "/project/import-abc"}), mock.patch.object(fc_fleetview.fc_repos, "repo_name", return_value="acme/shop")):
+                  mock.patch.object(fc_core, "read_link", return_value={"project": LINEAR + "/project/import-abc"}), mock.patch.object(fc_fleetview.fc_repos, "repo_name", return_value="acme/shop"),
+                  mock.patch.object(fc_fleetview.fc_repos, "read_all", return_value={fc_config.WORKSPACE: {"Acme/Shop": "/code/shop"}})):
             p.start()
             self.addCleanup(p.stop)
 
@@ -152,26 +153,32 @@ class Projects(unittest.TestCase):
         log = Path.home() / ".claude" / "projects" / "a" / "ab-1.jsonl"
         log.parent.mkdir(parents=True)
         log.write_text(claude(f"{LINEAR}/issue/JOB-7"))
-        held = {"work": {"Acme/Shop": "/code/shop"}}
-        with mock.patch.object(fc_fleetview.fc_repos, "read_all", return_value=held), mock.patch.object(fc_config, "WORKSPACE", "own"):
-            with mock.patch.object(fc_config, "LINEAR_KEY", "k"), mock.patch.object(fc_signlinear, "post") as post, mock.patch.object(fc_linearapi, "door") as door, \
-                    mock.patch.object(fc_fleetview, "gh_answer", return_value=({}, "")):
-                got = self.run_cmd([("k", "claude", "ab-1")], live=True)
-            self.assertEqual((post.call_count, door.call_count), (0, 0))
-            [shop] = got["projects"]
-            self.assertEqual((got["linear"], shop["linear"], "tickets" in shop), ("other_workspace", "other_workspace", False))
-            self.assertFalse([x for x in shop["links"] + got["managers"][0]["links"] if "status" in x])
-            self.assertFalse(fc_artifacts._elsewhere({"repo": None}, held))  # a repo without a remote has no name, and is in no workspace
-            self.wt = Path(tempfile.mkdtemp())  # beside it, one of the active workspace: only that one is asked about
-            self.project("till", "")
-            theirs = self.wt
-            with mock.patch.object(fc_fleetview.fc_repos, "repo_name", side_effect=lambda wt: "own/till" if wt == theirs else "acme/shop"), \
-                    mock.patch.object(fc_core, "read_link", side_effect=lambda wt: {"project": f"https://linear.app/{'own' if wt == theirs else 'acme'}/project/x"}):
-                got = self.live(self.NOW)
-                self.assertEqual((got["linear"], [p["linear"] for p in got["projects"]]), ("no_answer", ["other_workspace", "no_answer"]))  # a failure is named first
-                self.assertNotIn("JOB-7", str(self.asked))
-            held["own"] = held["work"]  # recorded under the active one too
-            self.assertEqual(self.live(self.NOW)["projects"][0]["linear"], "")
+        chat = [("k", "claude", "ab-1")]
+        for held in ({"work": {"Acme/Shop": "/code/shop"}}, {}, {"own": {}}, {"own": {"own/bare": "/code/bare"}}, {"own": {"own/till": "/code/till"}}):  # also one recorded nowhere
+            for name in ("acme/shop", None):  # and one without a remote
+                with self.subTest(held=held, name=name), mock.patch.object(fc_fleetview.fc_repos, "read_all", return_value=held), mock.patch.object(fc_config, "WORKSPACE", "own"), \
+                        mock.patch.object(fc_fleetview.fc_repos, "repo_name", return_value=name), \
+                        mock.patch.object(fc_core, "read_link", side_effect=lambda at: {"/code/bare": {}, "/code/till": {"project": "https://linear.app/own/project/x"}}.get(at, {"project": LINEAR + "/project/x"})):
+                    with mock.patch.object(fc_config, "LINEAR_KEY", "k"), mock.patch.object(fc_signlinear, "post") as post, mock.patch.object(fc_linearapi, "door") as door, \
+                            mock.patch.object(fc_fleetview, "gh_answer", return_value=({}, "")):
+                        got = self.run_cmd(chat, live=True)
+                    self.assertEqual((post.call_count, door.call_count), (0, 0))
+                    [shop] = got["projects"]
+                    self.assertEqual((got["linear"], shop["linear"], "tickets" in shop), ("other_workspace", "other_workspace", False))
+                    self.assertFalse([x for x in shop["links"] + got["managers"][0]["links"] if "status" in x])
+
+    def test_beside_another_workspaces_project_only_ours_is_asked_about(self):
+        self.project("shop", f"{LINEAR}/issue/JOB-7 https://linear.app/own/issue/OWN-7")
+        theirs, self.wt = self.wt, Path(tempfile.mkdtemp())
+        self.project("till", "")
+        with mock.patch.object(fc_fleetview.fc_repos, "read_all", return_value={"own": {"own/till": "/code/till"}, "work": {"acme/shop": "/code/shop"}}), mock.patch.object(fc_config, "WORKSPACE", "own"), \
+                mock.patch.object(fc_core, "read_link", side_effect=lambda at: {"project": f"https://linear.app/{'acme' if at in (theirs, str(theirs), '/code/shop') else 'own'}/project/x"}):
+            got = self.live(self.NOW)
+            self.assertEqual((got["linear"], [p["linear"] for p in got["projects"]]), ("no_answer", ["other_workspace", "no_answer"]))  # a failure is named first
+            self.assertNotIn("JOB-7", str(self.asked))
+            self.assertIn("OWN-7", str(self.asked))
+            del self.projects["till"]  # only a link of its is ours, and that has no answer
+            self.assertEqual(self.live(RuntimeError())["linear"], "no_answer")
 
     def test_a_silent_linear_is_named_and_gives_no_tickets(self):
         self.project("shop", f"{LINEAR}/issue/JOB-7")
