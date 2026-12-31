@@ -50,11 +50,16 @@ def squashed(repo, base, missing, mine):
     m = fc_core.sh(["git", "merge-tree", "--write-tree", base, lead[-1]], repo, check=False)
     return lead if m.returncode == 0 and m.stdout.split()[:1] == fc_core.sh(["git", "rev-parse", f"{base}^{{tree}}"], repo).stdout.split() else []
 
+def already_on_base(repo, base, commit):
+    """Replay only this task commit, excluding earlier tasks. A conflict or unsupported merge-tree proves nothing."""
+    m = fc_core.sh(["git", "merge-tree", "--write-tree", f"--merge-base={commit}^", base, commit], repo, check=False)
+    return m.returncode == 0 and m.stdout.split()[:1] == fc_core.sh(["git", "rev-parse", f"{base}^{{tree}}"], repo).stdout.split()
+
 def plan(repo, proj, trunk, names, heads):
     """(why not, {branch: where it goes}, where the project branch goes, [keys of each layer], [branches left where they are]): the moves that
     make the task branches follow `heads`, the layers bottom first, or why there are none. A task branch goes to the copy of its last commit (one
     that adds nothing, to the copy of the commit it stands on); the last task of a layer goes to the layer's head, so a commit made on its PR
-    is kept. A task none of whose commits has a copy is not in a layer yet and stays (the next stack or run rebases it); one with only some is a
+    is kept. A task commit already on the base follows its parent. Other new tasks stay for the next stack. A partial copy is a
     failure, as is a commit of the project branch with none. The project branch goes to the highest of its own commits that no task's sits below."""
     no = lambda why: (why, {}, "", [], [])
     for i in range(1, len(heads)):
@@ -75,17 +80,24 @@ def plan(repo, proj, trunk, names, heads):
                   "Set `review_base` in verify.json to the branch they were rebased onto, then re-run")
     gone = squashed(repo, base, missing, mine)
     placed = max((i for i, (_, cs) in enumerate(tasks) if any(c in found for c in cs)), default=-1)  # the tasks above the highest one with a copy are new
-    broken = [c for c in missing if c in mine and c not in gone] + [c for i, (_, cs) in enumerate(tasks) for c in cs if c not in found and (i < placed or any(x in found for x in cs))]
+    held = {c for _, cs in tasks for c in cs if c not in found and already_on_base(repo, base, c)}
+    adopted = set(found) | held
+    broken = [c for c in missing if c in mine and c not in gone] + [c for i, (_, cs) in enumerate(tasks) for c in cs if c not in adopted and (i < placed or any(x in found for x in cs))]
     if broken:
         said = "; ".join(fc_core.sh(["git", "show", "-s", "--format=%h %s", c], repo).stdout.strip() for c in broken[:5])
         return no(f"{len(broken)} commit{'s' * (len(broken) > 1)} of the project {'have' if len(broken) > 1 else 'has'} no copy in the layers (same author and date): {said}. "
                   "A commit dropped or squashed by hand has to be put back, or its task rebuilt")
     order = {c: i for i, c in enumerate(chain)}
-    goes, left = {}, []
+    goes, left, at_base = {}, [], {}
     tips = fc_drift.tips(repo, [b for b, _ in tasks])
+    landing, prev = dict(found), trunk
     for b, cs in tasks:
-        if to := found.get(cs[-1] if cs else tips[b]):
-            goes[b] = to
+        if cs and cs[-1] in held and adopted.issuperset(cs):
+            shared = fc_core.sh(["git", "merge-base", prev, b], repo).stdout.strip()
+            landing[cs[-1]] = next((found[c] for c in reversed(cs) if c in found), landing.get(shared, base))
+        prev = b
+        if to := landing.get(cs[-1] if cs else tips[b]):
+            (at_base if to == base else goes)[b] = to
         else:
             left.append(b)
     layer_of = {c: next(j for j, h in enumerate(heads) if fc_drift.contains(repo, c, h)) for c in set(goes.values())}
@@ -100,7 +112,10 @@ def plan(repo, proj, trunk, names, heads):
         to = c
         j = next(j for j, h in enumerate(heads) if fc_drift.contains(repo, c, h))
         keys[j].insert(0, "learnings" if fc_layers.learnings_only(repo, c) else "groundwork")
-    return "", {b: heads[layer_of[c]] if c == last[layer_of[c]] else c for b, c in goes.items()}, to, keys, left
+    held.intersection_update(c for b, cs in tasks if b not in left for c in cs)
+    if held:
+        fc_core.say(f"stack  adopt  already on base {base[:9]}: {', '.join(sorted(c[:9] for c in held))}")
+    return "", at_base | {b: heads[layer_of[c]] if c == last[layer_of[c]] else c for b, c in goes.items()}, to, keys, left
 
 def record(proj, names, keys):
     """Keep in layers.json which layer holds what, as the layers stand now, so the next rebuild does not put a commit back where it was (#579). The

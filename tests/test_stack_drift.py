@@ -419,6 +419,24 @@ class Adopt(unittest.TestCase):
         self.assertEqual(self.adopt(), "")
         self.assertEqual([self.git.refs[b] for b in self.TASKS], ["x1", "x2", "fix"])
 
+    def test_a_task_dropped_on_rebase_follows_its_parent_only_when_the_base_holds_its_change(self):
+        self.git.commits["x3"]["parents"] = ["x1"]
+        self.git.refs["compose/p-layer-02"] = "x1"
+        self.assertTrue(self.adopt())
+        self.assertEqual(self.git.refs["compose/p-002"], "c2")
+        self.git.commits["c2"]["squashed_in"] = "N"
+        self.assertEqual(self.adopt(), "")
+        self.assertEqual(self.git.refs["compose/p-002"], "x1")
+        self.assertEqual(self.layers()["compose/p-layer-01"], ["001", "002"])
+
+    def test_a_superseded_first_task_follows_the_base_without_taking_a_layer(self):
+        self.git.commits["x2"]["parents"] = ["N"]
+        self.git.refs["compose/p-layer-01"] = "x2"
+        self.git.commits["c1"]["squashed_in"] = "N"
+        self.assertEqual(self.adopt(), "")
+        self.assertEqual(self.git.refs["compose/p-001"], "N")
+        self.assertNotIn("001", sum(self.layers().values(), []))
+
     def lower(self):
         """The project was built on the branch `lower` (commits b1, b2), squash merged into main as N; its layers were rebased onto main."""
         c = self.commit
