@@ -102,20 +102,28 @@ def trunk(path):
     p = fc_core.sh(["git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], path, check=False)
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
+class BranchLimit(str):
+    """A partial read to show in the brief separately from source failures."""
+
 def branches(path, trunk, errors=None):
     """Local and remote branches not merged into trunk (a branch on both sides is read once, the local one). A branch with no merge base
     shares no history with trunk, so it is returned unrelated, with no files, for the filter to leave out. A branch git cannot read
     is skipped, and the skipped ones are counted in one line in `errors` (git's last line); raises on the first when there is no `errors` list."""
-    refs = fc_core.sh(["git", "for-each-ref", "--format=%(refname)\t%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], path, timeout=GH_TIMEOUT).stdout
+    refs = fc_core.sh(["git", "for-each-ref", "--sort=-committerdate", "--format=%(refname)\t%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], path, timeout=GH_TIMEOUT).stdout
     merged = set(fc_core.sh(["git", "for-each-ref", "--merged", trunk, "--format=%(refname)", "refs/heads", "refs/remotes"], path, timeout=GH_TIMEOUT).stdout.split())  # one call, not one per branch
-    todo = [l for l in refs.splitlines() if l.partition("\t")[0] not in merged]
-    seen, out, skipped, start = set(), [], [], time.monotonic()
-    for n, line in enumerate(todo):
-        ref, _, date = line.partition("\t")
+    unmerged = [line.partition("\t") for line in refs.splitlines() if line.partition("\t")[0] not in merged]
+    # Prefer the local branch even if a remote twin has a newer commit. Count only the work we will do.
+    local = {ref.removeprefix("refs/heads/") for ref, _, _ in unmerged if ref.startswith("refs/heads/")}
+    todo = {}
+    for ref, _, date in unmerged:
         name = re.sub(r"^refs/(?:heads|remotes/[^/]+)/", "", ref)
-        if name in seen or name in (trunk, trunk.removeprefix("origin/"), "HEAD"): continue
+        if name in (trunk, trunk.removeprefix("origin/"), "HEAD"): continue
+        if ref.startswith("refs/remotes/") and name in local: continue
+        todo.setdefault(name, (ref, date))
+    out, skipped, start = [], [], time.monotonic()
+    for n, (name, (ref, date)) in enumerate(todo.items()):
         if time.monotonic() - start > BRANCH_SECONDS:
-            if errors is not None: errors.append(f"stopped after {n} of {len(todo)} unmerged branches: the {BRANCH_SECONDS} s limit")
+            if errors is not None: errors.append(BranchLimit(f"{BRANCH_SECONDS} s limit after {n} of {len(todo)} unmerged branches; oldest {len(todo) - n} left unread"))
             break
         if n and n % BRANCH_PROGRESS == 0: print(f"compose ground: read {n} of {len(todo)} unmerged branches of {path}", file=sys.stderr, flush=True)
         try:
@@ -127,7 +135,6 @@ def branches(path, trunk, errors=None):
             if errors is None: raise
             skipped.append(_why(next(iter(str(e).strip().splitlines()[-1:]), "")))
             continue
-        seen.add(name)  # only once unmerged: a merged local `f` must not hide an unmerged `origin/f`
         out.append({"kind": "branch", "id": name, "title": name, "url": "", "state": "unmerged", "state_type": "unmerged" if related else "unrelated", "project": None, "repo": None, "text": "",
                     "files": files, "links": [], "labels": [], "created_at": "", "updated_at": date, "archived": False, "read_at": _stamp()})
     if skipped: errors.append(f"skipped {len(skipped)} branch{'es' if len(skipped) > 1 else ''}: {skipped[0]}")
@@ -140,7 +147,7 @@ def _repo_branches(path, errors):
 
 def _why(e): return fc_core.scrub(" ".join(str(e).split()))[:300]
 
-def gather(project_id, repos, terms_for, tree_ids):
+def gather(project_id, repos, terms_for, tree_ids, limits=None):
     """(items, failures): everything every source returns, unfiltered; one failure line per source that raised. Never raises.
     Workspace documents are searched with terms_for(the project's issues read), so the search uses key terms cut by the project's word counts.
     Each repo's branches are read against that repo's own trunk."""
@@ -156,7 +163,9 @@ def gather(project_id, repos, terms_for, tree_ids):
     def isolated(label, fn):
         errs = []
         got = read(label, lambda: fn(errs))
-        failures.extend(f"{label}: {e}" for e in errs)
+        for e in errs:
+            target = limits if limits is not None and isinstance(e, BranchLimit) else failures
+            target.append(f"{label}: {e}")
         return got
     items += issues + isolated("linear linked issues", lambda e: linked_issues(named, project_id, e)) + isolated("linear documents", lambda e: documents(project_id, terms_for(issues), e))
     # merged PRs are read back to the oldest open ticket's creation; with no open ticket, MERGED_DAYS back

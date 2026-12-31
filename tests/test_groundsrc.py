@@ -136,23 +136,28 @@ class GroundSrc(unittest.TestCase):
         # #614: 1,928 branches took minutes in silence; the loop now has a limit and names what it did not read
         def sh(cmd, cwd, timeout=None, check=True, env=None):
             if "--merged" in cmd: return done()
-            if cmd[1] == "for-each-ref": return done("".join(f"refs/heads/b{i}\td\n" for i in range(5)))
+            if cmd[1] == "for-each-ref":
+                refs = ["refs/heads/a", "refs/heads/b", "refs/heads/z", "refs/remotes/origin/a"]
+                if "--sort=-committerdate" in cmd: refs.reverse()
+                return done("".join(f"{ref}\td\n" for ref in refs))
             if cmd[1] == "merge-base": return done("abc\n")
             return done("x.py\n")
         errs = []
         with mock.patch.object(fc_core, "sh", side_effect=sh), mock.patch.object(gs.time, "monotonic", side_effect=[0, 0, 0, 999, 999, 999]):
-            self.assertEqual([b["id"] for b in gs.branches("/r", "main", errs)], ["b0", "b1"])
-        self.assertEqual(errs, [f"stopped after 2 of 5 unmerged branches: the {gs.BRANCH_SECONDS} s limit"])
+            self.assertEqual([b["id"] for b in gs.branches("/r", "main", errs)], ["z", "b"])
+        self.assertEqual(errs, [f"{gs.BRANCH_SECONDS} s limit after 2 of 3 unmerged branches; oldest 1 left unread"])
 
     def test_gather_reads_each_repos_branches_against_its_own_trunk(self):
-        trunks, seen = {"/a": "main", "/b": "origin/testing"}, []
+        trunks, seen, limits = {"/a": "main", "/b": "origin/testing"}, [], []
         def branches(path, trunk, errors=None):
             seen.append((path, trunk))
+            if path == "/a": errors.append(gs.BranchLimit("oldest 5 left unread"))
             if path == "/b": errors.append("skipped 1 branch: bad ref")
             return []
         with mock.patch.object(fc_linear, "linear_gql", side_effect=lambda q, v: {"project": {"documents": page([])}} if "documents" in q else {"issues": page([])}), \
              mock.patch.object(fc_core, "sh", return_value=done("[]")), mock.patch.object(gs, "trunk", side_effect=trunks.get), mock.patch.object(gs, "branches", side_effect=branches):
-            _, failures = gs.gather("P", {"o/a": "/a", "o/b": "/b", "o/c": "/c"}, lambda issues: [], set())
+            _, failures = gs.gather("P", {"o/a": "/a", "o/b": "/b", "o/c": "/c"}, lambda issues: [], set(), limits)
+        self.assertEqual(limits, ["git o/a: oldest 5 left unread"])
         self.assertEqual(seen, [("/a", "main"), ("/b", "origin/testing")])
         self.assertEqual(failures, ["git o/b: skipped 1 branch: bad ref", "git o/c: no trunk branch (origin HEAD, main or master)"])
 

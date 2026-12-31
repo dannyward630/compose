@@ -63,7 +63,8 @@ def build(proj, repo, feature):
     files = set(gs._files_in(fc_change.map_section(f["text"], "Codebase brief")))
     tree, repos = _tree(proj, feature), _repos(repo)
     def terms_for(corpus): return gf.key_terms(feat, [i for i in corpus if i["id"] != feature])
-    items, failures = gs.gather(f["project"], repos, terms_for, tree)
+    limits = []
+    items, failures = gs.gather(f["project"], repos, terms_for, tree, limits)
     terms = terms_for(items)
     every = gl.connect(items)  # over everything read, so a canceled parent is visible; only what touches a kept item is kept below
     found = gl.findings(items, every, time.time())
@@ -72,7 +73,7 @@ def build(proj, repo, feature):
     keep = {i["id"] for i in kept}
     edges = [e for e in every if e["from"] in keep and e["to"] in keep]
     found = [x for x in found if _keep_finding(x, keep)]
-    index = {"feature": feature, "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "items": kept, "edges": edges, "failures": failures, "terms": terms, "project": f["project"]}
+    index = {"feature": feature, "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "items": kept, "edges": edges, "failures": failures, "limits": limits, "terms": terms, "project": f["project"]}
     d = index_dir(proj, feature)
     shutil.rmtree(d, ignore_errors=True)  # this feature's earlier index only
     d.mkdir(parents=True)
@@ -94,6 +95,7 @@ def brief(index, findings, left_out, hints):
     """At most MAX_LINES lines: the failed sources, then each non-empty section with as many of its lines as fit (its heading counts the rest), then the hints and the left-out count."""
     feature = index["feature"]
     head = [_one_line(f"Sources that failed (the rest is read): {'; '.join(index['failures'])}", 300)] if index["failures"] else []
+    if index.get("limits"): head.append(_one_line(f"Partial branch scans: {'; '.join(index['limits'])}", 300))
     items = gf.ranked([i for i in index["items"] if i["id"] != feature])
     secs = [(name, [_line(i) for i in items if test(i)]) for name, test in SECTIONS]
     secs.insert(4, ("Stale or conflicting", [_one_line(f"- {x['kind']} {x['subject']}: {'; '.join(x['evidence'])}. {x['recommendation']} {' '.join(x['links'])}") for x in findings]))
