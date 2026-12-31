@@ -441,7 +441,7 @@ def main():
             s.add_argument("id", help="the waiting item, WAIT<n>")
         if name == "decide":
             s.add_argument("answers", nargs="*", help='a bare id ("Q3", "D2") confirms the line already recorded; the old "Q1: A" form still answers an open question')
-            s.add_argument("--new", action="append", default=[], help="a decision, in a sentence: recorded as the issue's next D<n> under Decisions so far; repeat for more")
+            s.add_argument("--new", action="append", default=[], help="a decision, in a sentence: recorded as the issue's next D<n> under Decisions so far; prefix a workflow instruction with Process rule: to omit its clause stub; repeat for more")
             s.add_argument("--closes", action="append", default=[], help="with exactly one --new: the open question it answers, e.g. Q3; the question leaves Not yet specified; repeat for more")
             s.add_argument("--drop", action="append", default=[], help="an open question that no longer applies: recorded as a D<n> line saying so, and it leaves Not yet specified; repeat for more")
             s.add_argument("--replaces", help="with exactly one --new: the live decision it replaces; the old line is struck through, (replaced by D<m>), or (C<n>) with --change")

@@ -99,6 +99,17 @@ class Decide(unittest.TestCase):
             fc.fc_decide.cmd_decide(a)
         return body["v"], out.getvalue()
 
+    def test_process_rule_is_recorded_and_closes_its_question_without_a_clause(self):
+        body, _ = self.run_decide([{"identifier": "NEB-2", "state": {"name": "Todo"}}], "Process rule: Open no new tickets")
+        self.assertIn("D2: Process rule: Open no new tickets (closes Q1)", body)
+        self.assertNotIn("Q1: Which?", body)
+        self.assertNotIn("Decision clauses", body)
+        self.assertEqual(fc_clauses.gaps(body, "NEB-1", []), [])
+
+    def test_only_an_explicit_nonempty_process_rule_is_exempt(self):
+        lines = ["D3: process rule: Ask before landing", "D4: Show the process rule: ask first", "D5: Process rule:"]
+        self.assertEqual(fc.fc_decide.owed_clauses(lines), [("D4", "Show the process rule: ask first"), ("D5", "Process rule:")])
+
     def test_a_decision_on_an_issue_with_work_under_it_owes_its_clauses(self):
         body, out = self.run_decide([{"identifier": "NEB-2", "state": {"name": "Todo"}}], "Follow the prototype: one batch, then the step loop")
         self.assertIn("## Decision clauses\n\n- D2: Follow the prototype: one batch, then the step loop - covered by: none", body)

@@ -51,6 +51,7 @@ def irreversible(*texts) -> list[str]:
 ANSWER = re.compile(rf"^\s*({fc_ask.CARD_ID}|D\d+)(?:\s*[:=.]\s*(.+?))?\s*$")  # a bare `D7` or `Q3` confirms a recorded line; the old `Q1: A` answers a card
 TAG = re.compile(r"\s*\([^()]*\)\s*$")  # the tag a decision line ends with
 APPROVAL = re.compile(r"^(?:the )?(?:design|stories|tech doc|PRD)\b[^.]{0,60}?\b(?:is |are )?approved\.?$", re.I)  # a go line the skill writes: refused while questions are open
+PROCESS_RULE = re.compile(r"^process rule:\s+\S", re.I)  # explicit workflow instructions have no product criterion (#645)
 BUILD_GO = re.compile(r"^(?:the )?build go\b", re.I)  # `build go for <issue id>: ...`: the product owner's go to start implementers on that issue; `compose run` refuses without one (fc_buildgo)
 KEEP = re.compile(r"^(?:keep\b|[A-Z]+\d+ stands\b)", re.I)  # a change-of-course answer that leaves the replaced line standing
 ASK_STYLE = ("ask the product owner one question at a time as superpowers:brainstorming's The Conversation says (invoke the skill and follow it, sections/0h.md): the feature's why is known, so each recommendation and why above is the proposal and reason you put to them")
@@ -255,9 +256,9 @@ def record_new(body, items):
     return close_questions(body, [i for _, ids, _ in items for i in ids]), lines
 
 def owed_clauses(lines):
-    """[(id, text)] of the recorded decision lines that have clauses to cover: not a dropped question, a build go or an approval, and no tag or `(closes ...)` in the text."""
+    """[(id, text)] of the recorded decision lines that have clauses to cover: not a dropped question, a process rule, a build go or an approval, and no tag or `(closes ...)` in the text."""
     out = [(l.split(":")[0], re.sub(r"\s*\(closes [^)]*\)", "", STRUCK_TAG.sub("", l.split(": ", 1)[1]))) for l in lines]
-    return [(i, t) for i, t in out if not (t.startswith("no longer applies:") or BUILD_GO.search(t) or APPROVAL.search(t))]
+    return [(i, t) for i, t in out if not (t.startswith("no longer applies:") or PROCESS_RULE.match(t) or BUILD_GO.search(t) or APPROVAL.search(t))]
 
 def check_replaces(body, ident, replaces, change, quote, ruling=False, flag="--replaces"):
     """Refuse a --replaces that names no live line, that comes after stories exist outside a change of course, or that rewrites a

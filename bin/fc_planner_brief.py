@@ -45,7 +45,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
       A test that pins a line width or exact text gets that text, already wrapped as the test expects, in the brief, line by line.
    8. Approach: each task's approach follows the Intent, Decisions so far, and any prior art or prototype they name.
       A task whose approach departs (label-matching rules where the design says the model decides; the old code kept where a decision says to follow the prototype) is a decision gap: a Not yet specified question, never a ruling and never cut as if settled.
-   A decision recorded on an issue with work under it leaves a line under `## Decision clauses` (`compose decide` writes it, `covered by: none`).
+   A product decision recorded on an issue with work under it leaves a line under `## Decision clauses` (`compose decide` writes it, `covered by: none`).
    Replace it with the decision's clauses, one line each: `- D5.1: <clause> - covered by: <story id> AC<n>`; a clause no criterion builds gets a criterion and a task.
    `spec-check` fails a clause with none.
    A decision that says to follow or port a prototype gets a criterion that names the prototype and what it does for the same input: verify compares the built behavior with the prototype's.
