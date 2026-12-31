@@ -178,6 +178,17 @@ class FakedGateRun(unittest.TestCase):
         self.assertNotIn("layer 3 of 3", why)
         self.assertEqual(self.ran(), ["layer-01", "layer-02", "layer-03"])
 
+    def test_a_timeout_under_high_load_refuses_the_submit_without_blame_on_the_layer(self):
+        self.results[("compose/p-layer-02", "c")] = (124, "timed out")
+        with mock.patch("os.cpu_count", return_value=8), mock.patch("os.getloadavg", return_value=(1, 32, 1)), \
+                mock.patch.object(fc.fc_layergate.fc_checks, "busiest_process", return_value=(200, "node")):
+            why = self.check()
+        self.assertIn("layer 2 of 3 (compose/p-layer-02): `c` timed out on a busy machine", why)
+        self.assertIn("load average 32 on 8 cores", why)
+        self.assertIn("busiest process is node", why)
+        self.assertIn("Nothing was pushed. Run `compose stack --submit` again once the load drops.", why)
+        self.assertEqual(self.ran(), ["layer-01", "layer-02", "layer-03"])
+
     def test_every_layer_that_fails_is_named_at_once_so_one_fix_covers_them_all(self):
         """#456: each layer that failed on its own tree was found by a separate submit, one fix-and-resubmit round per layer."""
         for at in ("compose/p-layer-01", "compose/p-layer-02"):
@@ -185,7 +196,7 @@ class FakedGateRun(unittest.TestCase):
         refusals = fc.fc_layergate.layer_refusals(self.root, self.proj, self.layers, "compose/p", self.root)
         self.assertEqual([r.split(" fails")[0] for r in refusals], ["layer 1 of 3 (compose/p-layer-01)", "layer 2 of 3 (compose/p-layer-02)"])
         self.assertEqual(self.ran(), ["layer-01", "layer-02", "layer-03"])
-        self.assertIn("layers FAIL  2 of 3 layer(s) fail on their own tree", self.said)
+        self.assertIn("layers STOP  2 of 3 layer(s) did not pass the gate", self.said)
         self.assertEqual(self.check(fresh=True).count("fails `c` on its own tree"), 2)  # the one reason a submit stops with holds both
 
     def test_a_layer_that_fails_where_the_top_passes_says_it_needs_a_commit_from_above(self):
@@ -246,7 +257,8 @@ class FakedLayerDecisions(unittest.TestCase):
         self.assertEqual(outcome(state(1, unknown=True), out=missing), ("later", "build"))
         self.assertEqual(outcome(state(1, unknown=True), top=True, out=missing)[0], "refuse")  # the top runs every check
         self.assertEqual(outcome(state(1, unknown=True), own=(), out=missing)[0], "refuse")  # a command that is not one of the project's checks
-        self.assertEqual(outcome(state(124, unknown=True)), ("refuse", ""))
+        with mock.patch("os.getloadavg", side_effect=OSError):
+            self.assertEqual(outcome(state(124, unknown=True)), ("refuse", ""))
         self.assertIn("names no failing test", outcome(state(1, unknown=True))[1])
         self.assertEqual(outcome(state(1, ["t_a"])), ("fail", ["t_a"]))
         self.assertEqual(outcome(state(0)), ("pass", None))

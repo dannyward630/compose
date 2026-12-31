@@ -264,6 +264,20 @@ def restarting_containers():
             looping.append(name.lstrip("/"))
     return looping
 
+def load_warning():
+    """Describe high five-minute load and the busiest process, or return an empty string."""
+    cores = os.cpu_count() or 1
+    try:
+        load = os.getloadavg()[1]
+    except OSError:
+        return ""
+    if load <= LOAD_FACTOR * cores:
+        return ""
+    top = busiest_process()
+    return (f"load average {load:.0f} on {cores} cores: checks and e2e run slow and time out"
+            + (f"; busiest process is {top[1]} at {top[0]:.0f}% CPU, stop it or wait" if top else ""))
+
+
 def machine_warnings():
     """One WARNING line per thing that makes long work lie or stop, each with the fix: a Mac on battery (closing the lid sleeps
     it, which caffeinate cannot prevent), a 5-minute load average above LOAD_FACTOR times the cores (naming the busiest process),
@@ -271,15 +285,8 @@ def machine_warnings():
     out = []
     if on_battery():
         out.append("WARNING: the Mac is on battery: closing the lid will sleep it and stop the work, which keeping it awake cannot prevent; plug it in or leave the lid open")
-    cores = os.cpu_count() or 1
-    try:
-        load = os.getloadavg()[1]
-    except OSError:
-        load = 0
-    if load > LOAD_FACTOR * cores:
-        top = busiest_process()
-        out.append(f"WARNING: load average {load:.0f} on {cores} cores: checks and e2e run slow and time out"
-                   + (f"; busiest process is {top[1]} at {top[0]:.0f}% CPU, stop it or wait" if top else ""))
+    if load := load_warning():
+        out.append(f"WARNING: {load}")
     for name in restarting_containers():
         out.append(f"WARNING: docker container {name} keeps restarting and burns CPU, so a verify measures the machine, not the code: docker stop {name}")
     return out

@@ -1,23 +1,25 @@
 """The gate a stack's layers pass before they are submitted, and now also when a verify passes (#456): each review layer is checked on its own
 tree, and every layer that fails is named. `fc_ship` runs it for a submit, `fc_verify` for a verify. At a width above 1 (fc_fanout.WIDTH) the
 layers are checked side by side, each in a worktree of its own (fc_sidetrees). Imports only lower modules."""
-import hashlib, json, queue, re, subprocess, threading, time
+import contextlib, hashlib, json, queue, re, subprocess, threading, time
 from pathlib import Path
-import fc_core, fc_installs, fc_proc, fc_fanout, fc_tasks, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_green, fc_gate, fc_jev, fc_prrisk
+import fc_checks, fc_core, fc_installs, fc_proc, fc_fanout, fc_tasks, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_green, fc_gate, fc_jev, fc_prrisk
 
 at_root = fc_core.at_root
 
 def run_check(wt, c):
     """(exit code, scrubbed output) of the check `c` in `wt`: 124 past CHECKS_TIMEOUT, and one more run after a tool error."""
-    for attempt in (1, 2):
-        try:
-            p = fc_core.sh(c, wt, timeout=fc_gate.CHECKS_TIMEOUT, check=False, env=fc_core.clean_env())
+    slot = fc_proc.slot(fc_core.say) if fc_proc.suite(c) else contextlib.nullcontext()
+    with slot as held:
+        env = {**fc_core.clean_env(), "COMPOSE_CHECK": "1"}
+        if held is not None:
+            env["COMPOSE_TEST_SLOT"] = held
+        for attempt in (1, 2):
+            p = fc_proc.run_limited(["/bin/sh", "-c", c], cwd=wt, timeout=fc_gate.CHECKS_TIMEOUT, env=env)
             code, out = p.returncode, fc_core.scrub(p.stdout + p.stderr)
-        except subprocess.TimeoutExpired:
-            code, out = 124, f"timed out after {fc_gate.CHECKS_TIMEOUT}s"
-        if not (code and attempt == 1 and fc_jev.tool_error(out[-3000:])):
-            return code, out
-        fc_core.say(f"layers tool error; retrying once  {c}")
+            if not (code not in (0, 124) and attempt == 1 and fc_jev.tool_error(out[-3000:])):
+                return code, out
+            fc_core.say(f"layers tool error; retrying once  {c}")
 
 def checked(label, outs, say=None, move=None):
     """A `run` for fc_gate.check_state that runs each check with run_check, says how it went under `label`, and keeps its output in `outs`.
@@ -26,7 +28,8 @@ def checked(label, outs, say=None, move=None):
     def run(c, wt, limit, env=None):
         t1 = time.time()
         code, outs[c] = run_check(wt, move(c) if move else c)
-        (say or fc_core.say)(f"layers {'ok  ' if code == 0 else 'FAIL'} {fc_core.fmt(time.time() - t1):>8}  {label}  {c}")
+        status = "TIMEOUT" if code == 124 else "FAIL" if code else "ok  "
+        (say or fc_core.say)(f"layers {status} {fc_core.fmt(time.time() - t1):>8}  {label}  {c}")
         return subprocess.CompletedProcess(c, code, outs[c], "")
     return run
 
@@ -107,11 +110,14 @@ def unchanged_layer(seen, branch, stamp, lean, fresh=False, top=False):
     return not (fresh or top) and seen.get(branch) in (stamp, lean)
 
 def check_outcome(state, top, c, own, out):
-    """What a command's `state` (fc_gate.check_state's) means for its layer: ("later", script) when it fails below the `top` on a package script this layer does not define yet (`c` is one of the project's `own` checks, `out` its output); ("refuse", why) when no failing test is named; ("fail", failing ids) when it fails; else ("pass", None)."""
+    """What a command's `state` (fc_gate.check_state's) means for its layer: ("later", script) when it fails below the `top` on a package script this layer does not define yet (`c` is one of the project's `own` checks, `out` its output); ("busy", warning) for a timeout under high load; ("refuse", why) when no failing test is named; ("fail", failing ids) when it fails; else ("pass", None)."""
+    if state["exit"] == 124:
+        warning = fc_checks.load_warning()
+        return ("busy", warning) if warning else ("refuse", "")
     if state["exit"] and not top and c in own and (script := missing_script(out)):
         return "later", script
     if state["unknown"]:
-        return "refuse", "" if state["exit"] == 124 else "it names no failing test, so it cannot be compared with the base"
+        return "refuse", "it names no failing test, so it cannot be compared with the base"
     return ("fail", state["failing"]) if state["exit"] else ("pass", None)
 
 def base_why(new, hit, ok, unknown, base):
@@ -201,6 +207,11 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
                 if kind == "later":
                     say(f"layers later {name}  `{c}`: this layer does not define the script {detail} yet: it waits for the layer that adds it, and the top runs every check")
                     continue
+                if kind == "busy":
+                    message = f"{name}: `{c}` timed out on a busy machine. {detail}. "
+                    if again == "compose stack --submit":
+                        message += "Nothing was pushed. "
+                    return [lambda: message + f"Run `{again}` again once the load drops."], 0, None
                 if kind == "refuse":  # refused on a command that names no failing test: this layer is done, the layers above it are still checked
                     return [lambda c=c, detail=detail: refusal(name, c, outs[c], detail, i < len(layers))], 0, None
                 if kind == "fail":
@@ -256,7 +267,7 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
             if got:
                 refused, accepted = refused + [f() for f in got[0]], accepted + got[1]
     if refused:
-        fc_core.say(f"layers FAIL  {len(refused)} of {len(layers)} layer(s) fail on their own tree")
+        fc_core.say(f"layers STOP  {len(refused)} of {len(layers)} layer(s) did not pass the gate")
         return refused
     fc_core.say(f"layers ok    {len(layers)} layer(s): every check on the top, the cheap ones below, each layer's own tasks' tests" + (f"; {len(skipped)} already pushed, not checked" if skipped else "") + (f"; {accepted} failing test(s) already red on the base accepted" if accepted else ""))
     return []

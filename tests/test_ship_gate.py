@@ -1,5 +1,6 @@
 import hermetic  # first: no test sees the real home
-import json, os, subprocess, tempfile, unittest
+import json, os, subprocess, tempfile, threading, unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -20,12 +21,30 @@ def done(out="", code=0):
 
 class FakedGate(unittest.TestCase):
     def test_a_check_that_times_out_is_124_with_the_limit_and_a_tool_error_is_retried_once(self):
-        with mock.patch.object(fc.fc_core, "sh", side_effect=subprocess.TimeoutExpired("c", 1)), mock.patch.object(fc.fc_gate, "CHECKS_TIMEOUT", 1):
-            self.assertEqual(fc.fc_layergate.run_check(Path("."), "sleep 5"), (124, "timed out after 1s"))
+        timeout = subprocess.TimeoutExpired("c", 1, output="started")
+        with mock.patch.object(fc.fc_proc, "run", side_effect=timeout), mock.patch.object(fc.fc_gate, "CHECKS_TIMEOUT", 1):
+            code, out = fc.fc_layergate.run_check(Path("."), "c")
+        self.assertEqual(code, 124)
+        self.assertIn("started", out)
+        self.assertIn("1s", out)
         runs = [done("boom", 1), done("fine", 0)]
-        with mock.patch.object(fc.fc_core, "sh", side_effect=runs) as sh, mock.patch.object(fc.fc_jev, "tool_error", return_value=True), mock.patch.object(fc.fc_core, "say"):
+        with mock.patch.object(fc.fc_proc, "run_limited", side_effect=runs) as run, mock.patch.object(fc.fc_jev, "tool_error", return_value=True), mock.patch.object(fc.fc_core, "say"):
             self.assertEqual(fc.fc_layergate.run_check(Path("."), "c"), (0, "fine"))
-        self.assertEqual(sh.call_count, 2)
+        self.assertEqual(run.call_count, 2)
+
+    def test_a_whole_suite_waits_for_the_shared_slot_but_a_scoped_check_can_run(self):
+        proc = fc.fc_proc
+        waiting = threading.Event()
+        run = lambda cmd, **kw: done(kw["env"].get("COMPOSE_TEST_SLOT", ""))
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home, "COMPOSE_TEST_SLOTS": "1", "COMPOSE_TEST_SLOT": ""}), \
+                mock.patch.object(proc, "SLOT_SAY_AFTER", 0), mock.patch.object(proc, "run_limited", side_effect=run), \
+                mock.patch.object(fc.fc_core, "say", side_effect=lambda line: waiting.set()), ThreadPoolExecutor(1) as pool:
+            with proc.slot():
+                suite = pool.submit(fc.fc_layergate.run_check, Path("."), "bun run test")
+                self.assertTrue(waiting.wait(5))
+                self.assertFalse(suite.done())
+                self.assertEqual(fc.fc_layergate.run_check(Path("."), "vitest run app.test.ts"), (0, ""))
+            self.assertEqual(suite.result(timeout=5), (0, "0"))
 
     def test_a_failing_install_is_refused_with_its_output_and_nothing_pushed(self):
         err = RuntimeError("install failed\nerror: @slack-notification not found in workspace")

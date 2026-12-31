@@ -96,7 +96,7 @@ class LayersSideBySide(unittest.TestCase):
         self.assertIn(f"fails `{self.cmd}` on its own tree", refusals[1])  # the command as written, wherever the layer ran
         self.assertEqual(sorted(r["at"] for r in self.runs), ["layer-01", "layer-02", "layer-03"])
         self.assertEqual(self.layer_numbers(), [1, 1, 2, 2, 3, 3])
-        self.assertEqual(self.said[-1], "layers FAIL  2 of 3 layer(s) fail on their own tree")
+        self.assertEqual(self.said[-1], "layers STOP  2 of 3 layer(s) did not pass the gate")
         self.assertTrue(all(fc.fc_layergate.NEEDS_ABOVE in r for r in refusals))  # written once every layer is done: the top went green beside them
 
     def test_a_layer_already_green_or_unchanged_is_not_checked_out_and_takes_no_worktree(self):
@@ -149,7 +149,7 @@ class LayersSideBySide(unittest.TestCase):
         self.assertIn("layer 2 of 6 (compose/p-layer-02): install failed", refusals[1])
         self.assertEqual([r["at"] for r in self.runs], ["layer-01"])
         self.assertNotIn("layer-06", self.at.values())
-        self.assertFalse(any("layer(s) fail on their own tree" in l or l.startswith("layers ok    6") for l in self.said))
+        self.assertFalse(any("layer(s) did not pass the gate" in l or l.startswith("layers ok    6") for l in self.said))
 
 
 class SubmitGate(unittest.TestCase):
