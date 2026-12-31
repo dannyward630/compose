@@ -306,7 +306,7 @@ def main():
             s.add_argument("--only", help="comma-separated task ids or ranges such as 338..350")
             s.add_argument("--attempts", type=int, default=3)
             s.add_argument("--parallel", type=int, help="tasks at once (default: parallel in ~/.compose/config.json, else 3)")
-            s.add_argument("--trunk", default=None, help="trunk branch the stack targets (default: the branch you are on); tasks are cloned from the branch you are on, whatever this says")
+            s.add_argument("--trunk", default=None, help="project branch the stack is built from (default: current branch). Tasks are cloned from the current branch")
             s.add_argument("--no-stack", action="store_true", help="do not rebase the existing layers before dispatch or register passed branches with gh stack")
             s.add_argument("--redo", action="store_true", help="rebuild tasks whose passed branch still exists (otherwise they are kept)")
             s.add_argument("--unproven", action="store_true", help="run although `verify --prove` has not passed on the current e2e cases")
@@ -344,7 +344,7 @@ def main():
             s.add_argument("--digest", action="store_true", help="one line per project: tasks done, run, last verify and why it failed, questions waiting")
             s.add_argument("--all-repos", action="store_true", help="with --digest: also every project of the other repositories of the active workspace on this machine, so one message answers \"where are we\" for all of them")
         if name == "stack":
-            s.add_argument("--trunk", default=None, help="default: the branch you are on")
+            s.add_argument("--trunk", default=None, help="project branch the layers come from (default: current branch, or the configured project branch for --adopt). The PR base is set by review_base")
             s.add_argument("--submit", action="store_true", help="also `gh stack submit --auto`: pushes the layers and opens a PR per layer as a GitHub stack")
             s.add_argument("--update", action="store_true", help="with --submit: push submitted layers that changed, with --force-with-lease on the PR head")
             s.add_argument("--fresh", action="store_true", help="with --submit: run every layer's checks even where one is already green on that layer's tree")

@@ -56,6 +56,21 @@ def held_stacks(wt, numbers):
             seen |= {pr["number"] for pr in s["pull_requests"]}
     return out
 
+def open_layer_changes(recorded, open_layers, layers):
+    """Why a rebuild cannot change the shape of an open stack, or "" when it can."""
+    planned = {layer["branch"]: layer["tasks"] for layer in layers}
+    for branch in open_layers:
+        if branch not in planned:
+            change = "drop open layer"
+        elif "learnings" in recorded[branch] and "learnings" not in planned[branch]:
+            change = "remove the learnings from open layer"
+        else:
+            continue
+        return (f"the rebuild would {change} {branch}. Nothing was pushed. "
+                "Check the PR stack and reconcile it with `compose stack --adopt origin` before submitting again")
+    return ""
+
+
 def restack(wt, stack, prefix):
     """"" when `gh stack submit` can make GitHub's stack the layers `stack`, else why not. It only ever adds PRs on top of a stack GitHub holds,
     and GitHub refuses a new base for a PR in one, so a stack that holds a layer compose dropped, or the layers in another order, is taken

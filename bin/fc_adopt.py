@@ -115,6 +115,12 @@ def adopt(repo, proj, trunk, source="local"):
     did, else why it moved nothing (all or nothing). `source` `local`: the layer branches as they stand here; `origin`: the heads of
     the layers' PRs, fetched. The layers must form one chain on the review base, and every task commit needs a copy in it (same author and
     author date). Which layer holds which task is recorded (record). The old tips stay under refs/compose/adopted/<project>/<time>/ for undo."""
+    project_branch = fc_core.project_branch(proj)
+    if trunk != project_branch:
+        return (f"--trunk {trunk!r} must name the project branch {project_branch!r} for --adopt. "
+                "Omit --trunk to use the configured project branch. Nothing was moved")
+    if trunk == "main" or trunk == fc_worktree.review_base(repo, fc_core.project_config(proj)):
+        return f"the project branch {trunk!r} is also a base branch. Adopt requires a separate project branch. Nothing was moved"
     with fc_stackhold.stack_hold(proj, "adopting the layers"):
         names = fc_layers.layer_branches(repo, proj)
         if not names:
@@ -130,7 +136,7 @@ def adopt(repo, proj, trunk, source="local"):
         if why:
             return f"{why}; nothing was moved"
         moves = {trunk: base, **goes, **(dict(zip(names, heads)) if source == "origin" else {})}  # the project branch first: it is the one git can refuse
-        if busy := [f"{b} is checked out at {p}" for b in goes if (p := fc_worktree.branch_holder(repo, b, repo))]:
+        if busy := [f"{b} is checked out at {p}" for b in moves if (p := fc_worktree.branch_holder(repo, b, repo))]:
             return f"{'; '.join(busy)}: free it first; nothing was moved"
         stamp = time.strftime("%Y%m%d-%H%M%S")
         for b, old in fc_drift.tips(repo, list(moves)).items():

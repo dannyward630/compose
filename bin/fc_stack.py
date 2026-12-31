@@ -472,11 +472,16 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     wt = fc_worktree.stack_worktree(repo, proj, trunk)
     env = push_remote_env(repo, remote or (upstream.partition("/")[0] if upstream else ""))
     gh = lambda *args: subprocess.run(["gh", "stack", *args], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
-    rec_file, landed = proj / "layers.json", []  # recorded layers whose PR was merged: the rest is built on the base they moved
-    for b in json.loads(rec_file.read_text()) if rec_file.exists() else []:
+    rec_file, landed, open_layers = proj / "layers.json", [], []
+    recorded = json.loads(rec_file.read_text()) if rec_file.exists() else {}
+    for b in recorded:
         v = subprocess.run(["gh", "pr", "view", b, "--json", "state"], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        if v.returncode == 0 and json.loads(v.stdout).get("state") == "MERGED":
-            landed.append(b)
+        if v.returncode == 0:
+            state = json.loads(v.stdout).get("state")
+            if state == "MERGED":
+                landed.append(b)
+            elif state == "OPEN":
+                open_layers.append(b)
     built = upstream if behind or remote else base  # the ref the layers are cut on: a base behind its remote is not the one the PRs land on
     if behind and not landed:
         kept = fc_drift.pushed_base(repo, proj, upstream)  # a stack already on GitHub keeps its base: a rebuild on the newer one would push what verify never tested (#602)
@@ -504,7 +509,8 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
         return []
     budget = int(cfg.get("review_layer_lines") or fc_layers.REVIEW_LAYER_LINES)
     cap = stack_cap(cfg, fc_config.settings(fc_config.read_config())[1])
-    layers = fc_layers.build_layers(repo, proj, built, trunk, linear, wt, budget, cap, held=held, landed=landed)
+    guard = (lambda layers: fc_ghstack.open_layer_changes(recorded, open_layers, layers)) if submit else None
+    layers = fc_layers.build_layers(repo, proj, built, trunk, linear, wt, budget, cap, held=held, landed=landed, guard=guard)
     if layers is None:
         if back := fc_drift.put_back(repo, before):  # the STOP says nothing changed: the chain rebase above must not stay
             fc_core.say(f"stack  kept  {', '.join(back)} back at the tips they had before this stack step")

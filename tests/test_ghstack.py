@@ -27,6 +27,17 @@ class GitHub:
         return subprocess.CompletedProcess(cmd, rc, out, "refused" if rc else "")
 
 
+class OpenLayerChanges(unittest.TestCase):
+    def test_an_open_layer_cannot_be_dropped_or_lose_its_learnings(self):
+        rec = {"p-layer-01": ["learnings"], "p-layer-02": ["001"]}
+        layers = [{"branch": b, "tasks": keys} for b, keys in rec.items()]
+        self.assertEqual(G.open_layer_changes(rec, list(rec), layers), "")
+        self.assertIn("drop open layer p-layer-01", G.open_layer_changes(rec, list(rec), layers[1:]))
+        moved = [{"branch": "p-layer-01", "tasks": ["002"]}, *layers[1:], {"branch": "p-layer-03", "tasks": ["learnings"]}]
+        self.assertIn("remove the learnings from open layer p-layer-01", G.open_layer_changes(rec, list(rec), moved))
+        self.assertEqual(G.open_layer_changes(rec, ["p-layer-02"], layers[1:]), "")
+
+
 class Restack(unittest.TestCase):
     """#591: `gh stack submit` cannot drop a layer from a stack GitHub holds, and left the layer above on the dropped one's branch."""
     PRS = {"p-layer-01": (1, "OPEN"), "p-layer-02": (2, "OPEN"), "p-layer-03": (3, "OPEN"), "other": (9, "OPEN")}

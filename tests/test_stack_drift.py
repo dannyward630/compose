@@ -339,6 +339,16 @@ class Adopt(unittest.TestCase):
     def adopt(self, source="local"):
         return fc.fc_ship.fc_adopt.adopt(REPO, self.proj, "compose/p", source)
 
+    def test_adopt_refuses_a_different_trunk_before_fetching_or_moving_any_ref(self):
+        before = self.git.refs.copy()
+        why = fc.fc_ship.fc_adopt.adopt(REPO, self.proj, "main", "origin")
+        self.assertIn("must name the project branch 'compose/p'", why)
+        self.assertEqual((self.git.refs, self.git.calls), (before, []))
+        (self.proj / "verify.json").write_text(json.dumps({"branch": "main"}))
+        why = fc.fc_ship.fc_adopt.adopt(REPO, self.proj, "main", "origin")
+        self.assertIn("requires a separate project branch", why)
+        self.assertEqual((self.git.refs, self.git.calls), (before, []))
+
     def test_the_task_branches_and_the_project_branch_follow_the_layers_and_the_last_task_takes_the_layer_head(self):
         self.assertEqual(self.adopt(), "")
         r = self.git.refs

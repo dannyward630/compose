@@ -112,7 +112,7 @@ def cmd_stack(a):
     trunk = a.trunk or fc_core.current_branch(repo)
     fc_update.refuse_while_verifying(proj, repo)
     if getattr(a, "adopt", None):
-        if why := fc_adopt.adopt(repo, proj, trunk, a.adopt):
+        if why := fc_adopt.adopt(repo, proj, a.trunk or fc_core.project_branch(proj), a.adopt):
             fc_layers.STACK_STOP = why
             fc_core.say(f"stack  STOP  {why}")
             sys.exit(1)

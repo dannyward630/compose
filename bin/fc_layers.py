@@ -479,7 +479,7 @@ def differing_files(changed, tasks, held):
     skip = {f for m in tasks if m["id"] in held for f in m["protected"]}
     return [f for f in changed if f not in skip]
 
-def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=(), landed=()):
+def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=(), landed=(), guard=None):
     """Cut the project into review layers on `base`: branches `<layer_prefix>layer-NN`, each at most `budget` counted lines
     (groundwork first, then tasks with their tests), rebuilt from the commits every time. Returns [{branch, base, tasks, lines,
     generated, commits, units, tested}] (base: what the layer was cut on, `base` for the lowest and the tip below for the rest; units: the commits of each entry of tasks, in order; tested: the tasks whose `test` the gate
@@ -573,6 +573,9 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
         l["tested"] = []
     for t, at in code_at.items():  # a task is tested on the lowest layer with its code and its tests, which may be above its code
         layers[max(at, test_at.get(t, 0))]["tested"].append(t)
+    if guard and (why := guard(layers)):
+        stop(why)
+        return None
     for l, tip in zip(layers, tips):
         fc_core.sh(["git", "branch", "-f", l["branch"], tip], repo)
     for old in layer_branches(repo, proj):
