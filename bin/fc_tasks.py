@@ -500,12 +500,12 @@ OPEN = ("todo", "backlog", PLANNING.lower())  # the states of an issue nothing h
 PIPED_CANCELED = ("duplicate", "won't do", "wont do")  # Linear's own states of the canceled type, by name: all that a payload piped in, or a state read alone, can say without a type
 
 def state_name(state):
-    """The name compose reads a Linear state by (`{"name", "type"}`): Canceled for every state of the canceled type, so Duplicate, Won't Do
+    """The name compose reads a Linear state by (`{"name", "type"}`): Canceled for every state of the canceled type, and of the type `duplicate` that Linear gives its own Duplicate, so Duplicate, Won't Do
     and a team's own spelling all read as canceled; any other state keeps its own name. A state read without its type keeps its name too, but for
     Linear's own two of that type."""
     state = state or {}
     name = state.get("name") or ""
-    return "Canceled" if state.get("type") == "canceled" or "type" not in state and name.replace("’", "'").lower() in PIPED_CANCELED else name
+    return "Canceled" if state.get("type") in ("canceled", "duplicate") or "type" not in state and name.replace("’", "'").lower() in PIPED_CANCELED else name
 
 def piped_status(item):
     """The status of an issue, or a blocker, in a payload piped in by hand (sync --stdin, spec-check --stdin), as compose reads it from Linear:
