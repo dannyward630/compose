@@ -77,9 +77,9 @@ class Projects(unittest.TestCase):
             "tasks": [{"id": "001", "linear": "JOB-12", "title": "Parse the page", "figma_nodes": ["3:4"]}]}))
         self.projects[slug] = (self.wt, proj)
 
-    def run_cmd(self, managers=(), live=False):
+    def run_cmd(self, managers=(), live=False, work=None):
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            fc_artifacts.cmd_artifacts(SimpleNamespace(repos=["."], manager=managers, live=live))
+            fc_artifacts.cmd_artifacts(SimpleNamespace(repos=["."], manager=managers, live=live, work=work))
         return json.loads(out.getvalue())
 
     def test_the_file_on_record_then_the_tickets_links_without_what_the_app_shows(self):
@@ -103,7 +103,7 @@ class Projects(unittest.TestCase):
         self.assertEqual([(m["key"], [x["title"] for x in m["links"]]) for m in got], [("s/w1:p1", ["Parse the page", "Read the job"]), ("k", []), ("gone", [])])
         self.assertEqual(set(got[0]["links"][0]), {"kind", "title", "url", "main", "at"})
 
-    def live(self, answer, key="k", pulls=None, managers=()):
+    def live(self, answer, key="k", pulls=None, managers=(), work=None):
         """What `--live` prints with `answer`: Linear's issues as {id: (title, state name, type, parent, labels)}, or the error it gives; `pulls` is what GitHub says."""
         def gql(query, variables):
             f = variables["filter"]
@@ -118,7 +118,7 @@ class Projects(unittest.TestCase):
         self.asked = []
         with mock.patch.object(fc_linearapi, "linear_gql", gql), mock.patch.object(fc_config, "LINEAR_KEY", key), \
                 mock.patch.object(fc_fleetview, "gh_answer", return_value=(pulls or {}, "")) as self.gh:
-            return self.run_cmd(managers, live=True)
+            return self.run_cmd(managers, live=True, work=work)
 
     NOW = {"JOB-1": ("New name", "In Progress", "started", None), "JOB-5": ("Story", "Done", "completed", "JOB-1", "Story"), "JOB-12": ("Parse", "Duplicate", "duplicate", "JOB-5"), "JOB-7": ("Seven", "Todo", "unstarted", None)}
 
@@ -189,6 +189,17 @@ class Projects(unittest.TestCase):
         with mock.patch.object(fc_artifacts, "_drawn", side_effect=ValueError):
             got = self.live(self.NOW)
         self.assertEqual((got["linear"], got["projects"][0]["linear"], "tickets" in got["projects"][0]), ("no_answer", "no_answer", False))
+
+    def test_only_the_work_that_is_named_is_read_and_asked_about(self):
+        self.project("shop", f"{HUB}/pull/9")
+        shop, self.wt = self.wt, Path(tempfile.mkdtemp())
+        self.project("till", f"{LINEAR}/issue/JOB-7 {HUB}/pull/8")
+        with mock.patch.object(fc_fleetview, "project_view", wraps=fc_fleetview.project_view) as read:
+            got = self.live(self.NOW, work=[f"{shop}/", "/gone"])
+        self.assertEqual(([p["project"] for p in got["projects"]], got["left_out"], read.call_count), (["shop"], [], 1))
+        self.assertNotIn("JOB-7", str(self.asked))
+        self.gh.assert_called_once_with("acme/shop", [9])
+        self.assertEqual([p["project"] for p in self.run_cmd()["projects"]], ["shop", "till"])
 
     def test_a_silent_linear_is_named_and_gives_no_tickets(self):
         self.project("shop", f"{LINEAR}/issue/JOB-7")

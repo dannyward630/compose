@@ -329,9 +329,11 @@ def left(asked, project, e):
 def views(a, projects, asked, left_out=None):
     """The projects of one repository as `fleet` prints them, only those the --manager sessions drive when given. `asked` is the --repo
     arguments that led to it: the first is each project's `asked`, the others its `asked_too`. A project that cannot be read raises, or
-    with `left_out`, a list, is noted there."""
-    managers, out = getattr(a, "manager", None), []
+    with `left_out`, a list, is noted there. With `a.work`, worktrees, only the projects in those are read."""
+    managers, work, out = getattr(a, "manager", None), {Path(w).resolve() for w in getattr(a, "work", None) or ()}, []
     for slug, (wt, proj) in sorted(projects.items()):
+        if work and Path(wt).resolve() not in work:
+            continue
         try:
             if managers and fc_fleet.manager_record(proj).get("session") not in managers:
                 continue  # before the project is read: one left out costs its manager.json and nothing more

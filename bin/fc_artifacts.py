@@ -327,7 +327,7 @@ def _over(views, urls):
 def cmd_artifacts(a):
     """Print the links of the folders' projects and of the managers' conversations as JSON. With --live, Linear is asked how the tickets are
     now, in the organizations of the active workspace's repos alone, and GitHub which PRs are over, both at once; nothing of it is written anywhere."""
-    views, left_out = fc_fleetview.several(SimpleNamespace(repos=a.repos or ()))
+    views, left_out = fc_fleetview.several(SimpleNamespace(repos=a.repos or (), work=a.work))
     titles, now, over, out, silent = {}, {}, set(), {}, ""
     for v in views:
         titles.update(_or_empty(_titles, v))

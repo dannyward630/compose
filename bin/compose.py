@@ -267,6 +267,7 @@ def main():
                            help="with --json, add what this conversation used today; SESSION is an id or its log's path; repeat it for more")
         if name == "artifacts":
             s.add_argument("--json", action="store_true", help="print JSON (it always does)")
+            s.add_argument("--work", action="append", metavar="WORKTREE", help="of the --repo projects, read and ask about only those in this worktree; repeat it for more")
             s.add_argument("--live", action="store_true", help="ask Linear and GitHub, 5 seconds at most, how the tickets and PRs are now; what is done goes last")
             s.add_argument("--manager", action="append", type=fc_usage.manager, metavar="KEY=AGENT:SESSION",
                            help="add the links of this conversation; SESSION is an id or its log's path; repeat it for more")
