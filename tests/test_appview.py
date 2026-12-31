@@ -827,6 +827,15 @@ class SeveralRepos(unittest.TestCase):
             (Path(notes) / ".git").mkdir()  # git fails, which reads like no repository
             self.assertEqual((self.fleet("--repo", notes), [x[:2] for x in self.left_out]), ([], [(notes, None)]))
 
+    def test_a_worktree_whose_repository_was_moved_says_so(self):
+        with tempfile.TemporaryDirectory() as wt:
+            (sub := Path(wt) / "src").mkdir()
+            for named, says in ((f"{wt}/gone/.git/worktrees/x", f"{wt}/gone/.git/worktrees/x"), ("../old/.git", f"{Path(wt).resolve()}/../old/.git"),
+                                (wt, None)):  # the last is there, so git failed for another reason
+                (Path(wt) / ".git").write_text(f"gitdir: {named}\n")
+                self.assertEqual(self.fleet("--repo", str(sub)), [])
+                self.assertEqual(self.left_out, [(str(sub), None, f"its repository was moved or deleted: {says}" if says else "OSError: git did not say which repository this is")])
+
     def test_a_git_that_fails_after_the_checkout_was_found_leaves_the_repo_out(self):
         failed = SimpleNamespace(returncode=69, stdout="", stderr="no licence")
         with tempfile.TemporaryDirectory() as repo, mock.patch.object(fc_core, "checkout", return_value=fc_core.Checkout((Path(repo),) * 3)), \
