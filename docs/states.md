@@ -36,7 +36,7 @@ stateDiagram-v2
     Verifying --> Escalated: fix rounds spent or only tool errors
     Escalated --> Planning: the team lead changes the plan
     Verifying --> Verified: every stage passed, feature In Review
-    Verified --> Merged: gh stack merge, then compose clean
+    Verified --> Merged: compose land, then compose clean
     Merged --> [*]: every story Done, feature Done
 
     state ChangingCourse {
@@ -53,7 +53,8 @@ stateDiagram-v2
     ChangingCourse --> Running
 ```
 
-Nothing is pushed until `gh stack merge`, and the CLI never marks the feature Done on its own: that needs the project branch merged.
+Submission pushes the review branches and opens a plain PR for one layer or a stack for multiple layers.
+`compose land --project <slug>` merges the submitted PRs from the bottom up. Marking the feature Done requires the project branch to be merged.
 
 ## A task
 
@@ -96,7 +97,7 @@ stateDiagram-v2
     running --> rejected_tampered: a protected file changed
 
     pending --> hand_done: compose done, built by hand with a reason
-    passed --> merged: its branch is in trunk, or gh stack merge landed it
+    passed --> merged: its branch is in trunk, or its review layer has merged
     hand_done --> merged: the same
     unproven --> merged: the same
 

@@ -225,7 +225,8 @@ A project is one feature in its own worktree.
   Without treehouse, it is `../compose-<name>`.
 - `.compose/<name>/` sits beside it and holds the Linear link, the verify config, and results.
   `init` git-ignores it, `graft/`, and `.trail/` first, but not `.trail/learnings/`.
-- The layers stack on the review base, the branch the project started from (main, say), which `init` records as `review_base`, and `gh stack merge` lands them as one all-or-nothing merge, with no final PR.
+- The layers stack on the review base, the branch the project started from (main, say), which `init` records as `review_base`.
+  A single layer opens a plain PR. Use `compose land --project <slug>` for that PR or to merge multiple layers from the bottom up.
 - `init --after <other>` branches from another project's branch when the feature needs its code.
 
 Your checkout is never touched, so several features can run at once.

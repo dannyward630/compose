@@ -585,6 +585,8 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             if why := fc_ghstack.wrong_bases(bases, stack, stack_base):
                 fc_layers.STACK_STOP = why
                 fc_core.say(f"stack  STOP  {why}")
+            elif len(stack) == 1:
+                fc_core.say(f"submit one layer: PR #{prs[stack[0]]} is a plain PR, not a GitHub stack. Land it with compose land --project {proj.name}")
         fc_aireview.request(repo, opened, proj)  # the PRs this submit opened ask the repo's AI reviewers, once the PR record is written
     fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)  # free the branches for the user's checkout
     return [] if submit and fc_layers.STACK_STOP else [stack]
