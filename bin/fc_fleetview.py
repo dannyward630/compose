@@ -311,10 +311,19 @@ def budget():
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, before)
 
+class RepoMoved(OSError):
+    """A folder whose .git file names a git folder that is gone. It says all there is to say, so its name is not put before it."""
+
+def moved_repo(at):
+    """The git folder that the .git file of `at`, or of the nearest folder above it that has one, names, when nothing is there; else None."""
+    f = next((d / ".git" for d in (at, *at.parents) if (d / ".git").is_file()), None)
+    named = f.read_text(errors="replace").removeprefix("gitdir:").strip() if f else ""
+    return f.parent / named if named and not (f.parent / named).exists() else None
+
 def left(asked, project, e):
     """The `left_out` entries for a project, or for the whole repository when None: one for each folder that led to it, since a
     program that asks about other folders next time knows it by any of them."""
-    why = "took too long" if isinstance(e, TookTooLong) else " ".join(f"{type(e).__name__}: {e}".split())[:300]
+    why = "took too long" if isinstance(e, TookTooLong) else str(e) if isinstance(e, RepoMoved) else " ".join(f"{type(e).__name__}: {e}".split())[:300]
     return [{"asked": r, "project": project, "why": why} for r in asked]
 
 def views(a, projects, asked, left_out=None):
@@ -346,6 +355,8 @@ def several(a):
                 if not c and not at.is_dir():
                     raise FileNotFoundError(f"no folder {r}")
                 if not c and any((d / ".git").exists() for d in (at, *at.parents)):
+                    if gone := moved_repo(at):
+                        raise RepoMoved(f"its repository was moved or deleted: {gone}")
                     raise OSError("git did not say which repository this is")
         except (OSError, TookTooLong) as e:  # or a folder this process may not look into
             left_out += left([r], None, e)
