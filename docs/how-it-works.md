@@ -61,7 +61,7 @@ Questions and planning both wait for these briefs.
 
 When your request already says everything that matters (a small, clear change), the team lead writes the feature's Intent, Constraints and My calls to the feature issue from your brief and the codebase brief, in one pass, and the planner starts at once; you steer from its first report.
 Every choice it made for you is listed under "My calls" so you can check it while reading, and every decision you make is recorded with your words through `compose decide`, as a numbered line under the feature issue's "Decisions so far".
-An epic, feature or story has two parts on Linear.
+An epic, feature, story or bug has two parts on Linear.
 The top is what a product manager, designer or tester reads: what it is for, why, and the acceptance criteria, in plain words.
 Below a rule, under "Planning and decision log", sits what the planning wrote and the build reads: My calls, Decisions so far, constraints, notes, the plan and the evidence.
 A note there says the log is for compose and its agents and is not edited by hand; the CLI keeps each section on its side of the rule on every write.

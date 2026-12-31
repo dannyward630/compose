@@ -1,10 +1,10 @@
-"""Where the sections of an epic, feature or story sit: what a product manager, designer or tester reads comes first, then a rule
+"""Where the sections of an epic, feature, story or bug sit: what a product manager, designer or tester reads comes first, then a rule
 and the planning and decision log that compose and its agents work from. Pure: a body in, a body out."""
 import re
 
 import fc_plan
 
-LEVELS = {"epic", "feature", "story"}  # the tickets a person outside the build reads; a task's brief is for its implementer
+LEVELS = {"epic", "feature", "story", "bug"}  # the tickets a person outside the build reads; a task's brief is for its implementer
 # The note under the log's heading: who wrote what follows, who it is for, and that nobody edits it by hand.
 DISCLAIMER = ("Everything a product manager, designer or tester needs is above this line. Below it is the planning and decision record "
               "that the product owner and compose wrote while planning this work. Compose and its agents read it and keep it up to date "
@@ -33,7 +33,7 @@ def _own_notes(chunk):
 def laid_out(body, labels=None):
     """The body with its sections on their side of the line: a working section (WORKING) found above goes below, a reader's section
     (READER) found below goes up, and any other section stays where it is. The rule, the log's heading and its note appear with the
-    first working section. `labels` are the ticket's: only an epic, feature or story is laid out, and None says the caller knows it
+    first working section. `labels` are the ticket's: only an epic, feature, story or bug is laid out, and None says the caller knows it
     is one. A task, which carries a compose block, is never touched, and neither is a body Linear already stores this way."""
     body = body or ""
     lines = body.split("\n")

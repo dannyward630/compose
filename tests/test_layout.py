@@ -51,9 +51,10 @@ class LaidOut(unittest.TestCase):
     def test_a_task_and_a_ticket_of_no_level_are_left_alone(self):
         task = "## Goal\n\ng\n\n## Constraints\n\nc\n\n```compose\nid: 001\ntest: t\n```\n"
         self.assertEqual(fc_layout.laid_out(task, ["Story"]), task)
+        self.assertEqual(fc_layout.laid_out(task, ["Bug"]), task)
         plain = "## Constraints\n\nc\n"
         self.assertEqual(fc_layout.laid_out(plain, ["Task"]), plain)
-        self.assertEqual(fc_layout.laid_out(plain, ["bug"]), plain)
+        self.assertEqual(fc_layout.laid_out(plain, ["ui"]), plain)
         self.assertNotEqual(fc_layout.laid_out(plain, None), plain)  # a caller that knows the ticket is a map passes no labels
 
     def test_the_note_is_written_once_and_what_a_person_added_under_it_stays(self):

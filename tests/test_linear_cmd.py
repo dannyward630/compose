@@ -370,6 +370,12 @@ class LinearCreate(unittest.TestCase):
                              (1, "--add-label and --drop-label change an existing issue: compose linear update <id> takes them, and create takes --label"))
         self.assertEqual(self.calls, [])
 
+    def test_a_bug_is_created_with_acceptance_criteria_above_the_log(self):
+        (body := self.repo / "body.md").write_text("## Notes\n\nkeep\n\n## Acceptance criteria\n\n- fixed\n")
+        sent = self.create(file=str(body), label=["bug"])[0][0]["description"]
+        self.assertLess(sent.index("## Acceptance criteria"), sent.index(fc_plan.LOG_HEADING))
+        self.assertLess(sent.index(fc_plan.LOG_HEADING), sent.index("## Notes"))
+
     def test_a_story_is_created_with_its_planning_under_the_log(self):
         self.team["labels"]["nodes"].append({"id": "l3", "name": "Story"})
         (body := self.repo / "body.md").write_text("Shoppers keep their cart.\n\n## Notes\n\nuse the cookie\n\n## Acceptance criteria\n\n- kept\n")
@@ -507,6 +513,13 @@ class LinearUpdate(unittest.TestCase):
         sent = [v for q, v in self.calls if self.UPDATE in q]  # at most one; none when only the blockers change
         self.assertLessEqual(len(sent), 1); self.assertTrue(all(s["id"] in ("iid", "ENG-7") for s in sent))
         return (sent[0]["in"] if sent else None), issue, blocked
+
+    def test_a_bug_update_puts_new_acceptance_criteria_above_an_existing_log(self):
+        self.issue["labels"] = {"nodes": [{"name": "Bug"}]}
+        self.issue["description"] = "## Intent\n\nFix it.\n\n---\n\n" + fc_plan.LOG_HEADING + "\n\n## Notes\n\nkeep\n"
+        body = self.update("- fixed", section="## Acceptance criteria")[0]["description"]
+        self.assertLess(body.index("## Acceptance criteria"), body.index("---"))
+        self.assertLess(body.index(fc_plan.LOG_HEADING), body.index("## Notes"))
 
     def test_a_body_write_to_an_epic_feature_or_story_puts_planning_under_the_log(self):
         log = "---\n\n" + fc_plan.LOG_HEADING + "\n\n" + fc_layout.DISCLAIMER
