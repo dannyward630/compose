@@ -7,7 +7,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_artifacts, fc_config, fc_core, fc_fleetview, fc_linearapi, fc_lineargql, fc_signlinear  # noqa: E402
+import fc_artifacts, fc_config, fc_core, fc_fleetview, fc_linearapi, fc_signlinear  # noqa: E402
 
 HEX, DOC = "0123456789abcdef" * 2, "1AbCdEfGhIjKlMnOpQrStUvWxYz"
 FIGMA, LINEAR, HUB = "https://www.figma.com/design/AbC123", "https://linear.app/acme", "https://github.com/acme/shop"
@@ -103,48 +103,89 @@ class Projects(unittest.TestCase):
         self.assertEqual(set(got[0]["links"][0]), {"kind", "title", "url", "main", "at"})
 
     def live(self, answer, key="k", pulls=None, managers=()):
-        """What `--live` prints with `answer`, Linear's issues as {id: (title, state name, type)} or the error it gives; `pulls` is what GitHub says."""
-        def gql(query, variables):
-            self.assertEqual(fc_lineargql.parse(query, variables).field.name, "issues")  # a question the browser sign-in's door takes too
-            self.asked.append(variables["ids"])
+        """What `--live` prints with `answer`: Linear's issues as {id: (title, state name, type, parent, labels)}, or the error it gives. `key` is each workspace's, or
+        {workspace: key}; `pulls` is what GitHub says."""
+        def gql(query, variables, key, states):
+            f = variables["filter"]
+            self.asked.append((key, states, f))
             if isinstance(answer, BaseException):
                 raise answer
-            return {"issues": {"nodes": [{"identifier": i, "title": t, "url": f"{LINEAR}/issue/{i}/x", "state": {"name": s, "type": y}} for i, (t, s, y) in answer.items() if i in variables["ids"]]}}
+            ids, parents = ({i for part in f.get("or", [f]) for i in (part.get("parent", {}) if of else part).get("id", {}).get("in", [])} for of in (False, True))
+            nodes = [{"identifier": i, "title": t, "url": f"{LINEAR}/issue/{i}/x", "state": {"name": s, "type": y}, "parent": up and {"identifier": up}, "labels": {"nodes": [{"name": n} for n in labels]}}
+                     for i, (t, s, y, up, *labels) in answer.items() if i in ids or up in parents]
+            at = int(variables["after"] or 0)  # two in a page
+            return {"issues": {"nodes": nodes[at:at + 2], "pageInfo": {"hasNextPage": at + 2 < len(nodes), "endCursor": str(at + 2)}}}
         self.asked = []
-        with mock.patch.object(fc_linearapi, "linear_gql", gql), mock.patch.object(fc_config, "LINEAR_KEY", key), mock.patch.object(fc_fleetview, "gh_answer", return_value=(pulls or {}, "")) as self.gh:
+        with mock.patch.object(fc_linearapi, "linear_gql", gql), mock.patch.object(fc_signlinear, "token", side_effect=lambda _, ws: key.get(ws) if isinstance(key, dict) else key), \
+                mock.patch.object(fc_fleetview, "gh_answer", return_value=(pulls or {}, "")) as self.gh:
             return self.run_cmd(managers, live=True)
 
+    NOW = {"JOB-1": ("New name", "In Progress", "started", None), "JOB-5": ("Story", "Done", "completed", "JOB-1", "Story"), "JOB-12": ("Parse", "Duplicate", "duplicate", "JOB-5"), "JOB-7": ("Seven", "Todo", "unstarted", None)}
+
     def test_live_reads_every_ticket_at_once_and_puts_what_is_done_last(self):
-        self.project("shop", f"{LINEAR}/issue/JOB-7 {HUB}/pull/9 {HUB}/issues/8 https://github.com/other/x/pull/3 https://linear.app/other/issue/JOB-1")
+        self.project("shop", f"{LINEAR}/issue/JOB-7 {LINEAR}/issue/JOB-8 {HUB}/pull/9 {HUB}/issues/8 https://github.com/other/x/pull/3 https://linear.app/other/issue/JOB-1")
         self.project("twin", "")
         before = {p: p.read_text() for _, proj in self.projects.values() for p in proj.rglob("*.json")}
-        got = self.live({"JOB-1": ("New name", "In Progress", "started"), "JOB-5": ("Story", "Done", "completed"), "JOB-12": ("Parse", "Won't Do", "canceled"), "JOB-7": ("Seven", "Todo", "unstarted")},
-                        pulls={9: {"state": "merged", "review": ""}})
-        self.assertEqual(self.asked, [["JOB-1", "JOB-12", "JOB-5", "JOB-7"]])
+        got = self.live(self.NOW, pulls={9: {"state": "merged", "review": ""}})
+        self.assertEqual([f for _, _, f in self.asked], [{"or": [{"id": {"in": ["JOB-1", "JOB-12", "JOB-5", "JOB-7", "JOB-8"]}}, {"parent": {"id": {"in": ["JOB-1"]}}}]}] * 2)  # and its second page
         self.gh.assert_called_once_with("acme/shop", [9])
-        self.assertEqual((got["linear"], abs(got["read_at"] - time.time()) < 5), ("", True))
+        self.assertEqual((got["linear"], got["projects"][0]["linear"], abs(got["read_at"] - time.time()) < 5), ("", "", True))
         shop = got["projects"][0]
         self.assertEqual(shop["tickets"], [{"id": "JOB-1", "title": "New name", "status": "In Progress", "url": LINEAR + "/issue/JOB-1", "feature": True},
                                            {"id": "JOB-5", "title": "Story", "status": "Done", "url": LINEAR + "/issue/JOB-5", "feature": False}])
-        self.assertEqual([(x["title"], x.get("status"), x.get("done")) for x in shop["links"]],
-                         [("Figma file", None, None), ("Seven", "Todo", None), ("shop#8", None, None), ("x#3", None, None), ("JOB-1", None, None), ("Parse the page", None, None), ("Parse", "Canceled", True), ("shop#9", None, True)])
+        self.assertEqual([(x["title"], x.get("status", "-"), x.get("done")) for x in shop["links"]],
+                         [("Figma file", "-", None), ("Seven", "Todo", None), ("JOB-8", None, None), ("shop#8", "-", None), ("x#3", "-", None), ("JOB-1", None, None), ("Parse the page", "-", None),
+                          ("Parse", "Canceled", True), ("shop#9", "-", True)])
         self.assertEqual({p: p.read_text() for p in before}, before)
 
-    def test_a_silent_linear_is_named_and_gives_no_tickets(self):
+    def test_the_stories_are_the_features_children_of_now(self):
         self.project("shop", "")
+        added = {**self.NOW, "JOB-10": ("Added", "Todo", "unstarted", "JOB-1", "Story"), "JOB-9": ("A loose task", "Todo", "unstarted", "JOB-1"), "JOB-5": ("Moved", "Todo", "unstarted", "JOB-2", "Story")}
+        stories = lambda now: [t["id"] for t in self.live(now)["projects"][0]["tickets"]]
+        self.assertEqual(stories(added), ["JOB-1", "JOB-10"])
+        self.assertEqual(stories({**added, "JOB-5": ("Its label is gone, its task is not", "Todo", "unstarted", "JOB-1")}), ["JOB-1", "JOB-5", "JOB-10"])
+        link = self.projects["shop"][1] / "linear.json"
+        link.write_text(json.dumps({"feature": "JOB-1", "stories": ["JOB-5"]}))  # the others are other projects'
+        self.assertEqual(stories({**added, **{"JOB-5": self.NOW["JOB-5"]}}), ["JOB-1", "JOB-5"])
+
+    def test_each_repo_is_read_with_the_door_of_its_workspace(self):
+        self.project("shop", "")
+        held = {"work": {"Acme/Shop": "/code/shop"}}
+        config = {"workspace": "own", "linear_states": {"Done": "Out"}, "workspaces": {"own": {}, "work": {"linear_states": {"Done": "Staged"}}}}
+        with mock.patch.object(fc_fleetview.fc_repos, "read_all", return_value=held), mock.patch.object(fc_config, "read_config", return_value=config), mock.patch.object(fc_config, "WORKSPACE", "own"):
+            self.assertEqual(self.live(self.NOW, {"own": "k1", "work": "k2"})["linear"], "")
+            self.assertEqual({(key, str(states)) for key, states, _ in self.asked}, {("k2", "{'Done': 'Staged'}")})
+            held["own"] = held["work"]  # the active one before another
+            self.live(self.NOW, {"own": "k1", "work": "k2"})
+            self.assertEqual({key for key, _, _ in self.asked}, {"k1"})
+            del held["own"]
+            got = self.live(self.NOW, {"own": "k1"})
+            self.assertEqual((got["linear"], got["projects"][0]["linear"], self.asked), ("missing_key", "missing_key", []))
+
+    def test_a_silent_linear_is_named_and_gives_no_tickets(self):
+        self.project("shop", f"{LINEAR}/issue/JOB-7")
         refused = urllib.error.HTTPError("u", 401, "no", {}, None)
         for answer, key, why in ((None, None, "missing_key"), (fc_signlinear.SignInNeeded("x"), "k", "signed_out"), (fc_signlinear.TurnedAway("x"), "k", "signed_out"), (refused, "k", "signed_out"),
                                  (RuntimeError("secret"), "k", "no_answer"), (SystemExit("secret"), "k", "no_answer")):
             with self.subTest(why, answer=answer), contextlib.redirect_stderr(io.StringIO()) as err:
                 got = self.live(answer, key)
-                self.assertEqual((got["linear"], "tickets" in got["projects"][0], err.getvalue()), (why, False, ""))
+                shop = got["projects"][0]
+                self.assertEqual((got["linear"], shop["linear"], "tickets" in shop, any("status" in x for x in shop["links"]), err.getvalue()), (why, why, False, False, ""))
         with mock.patch.object(fc_signlinear, "ended", return_value="x"):
             self.assertEqual(self.live(None, None)["linear"], "signed_out")
-        with mock.patch.object(fc_artifacts, "SECONDS", 0.01), mock.patch.object(fc_artifacts, "_tickets", side_effect=lambda *_: time.sleep(0.2)):
+        with mock.patch.object(fc_artifacts, "SECONDS", 0.01), mock.patch.object(fc_artifacts, "_rows", side_effect=lambda *_: time.sleep(0.2)):
             self.assertEqual(self.live({})["linear"], "no_answer")
-        other = self.live({})  # Linear answered and has none of them: they are another workspace's
-        self.assertEqual((other["linear"], "tickets" in other["projects"][0]), ("no_answer", False))
+        other = self.live({"JOB-7": self.NOW["JOB-7"]})  # Linear answered and has not the feature: it is another workspace's
+        self.assertEqual((other["linear"], other["projects"][0]["linear"], "tickets" in other["projects"][0]), ("no_answer", "no_answer", False))
         self.assertNotIn("linear", self.run_cmd())
+
+    def test_a_browser_sign_in_is_asked_in_parts_its_tool_takes(self):
+        self.project("shop", " ".join(f"{LINEAR}/issue/JOB-{n}" for n in range(20, 32)))
+        with mock.patch.dict(fc_signlinear.TOKENS, {"k": "own"}):
+            self.live(self.NOW)
+        parts = [f for _, _, f in self.asked]
+        self.assertEqual(sorted(len(f["id"]["in"]) for f in parts if "id" in f), [5, 10])
+        self.assertIn({"parent": {"id": {"in": ["JOB-1"]}}}, parts)
 
 
 def stamp(days=0):

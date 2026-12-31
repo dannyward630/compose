@@ -7,14 +7,15 @@ import concurrent.futures, contextlib, itertools, json, os, re, time, urllib.par
 from pathlib import Path
 from types import SimpleNamespace
 
-import fc_config, fc_core, fc_fleetview, fc_framelink, fc_linearapi, fc_linearwait, fc_sessions, fc_signlinear, fc_tasks, fc_transcript, fc_usage
+import fc_auth, fc_config, fc_core, fc_fleetview, fc_framelink, fc_linearapi, fc_linearwait, fc_repos, fc_sessions, fc_signlinear, fc_tasks, fc_transcript, fc_usage
 
 FIRST = 200 << 20  # bytes of a conversation's end that the first read takes
 UNUSED = 14 * 86400  # seconds after which a link, or a file of what was read, goes
 TITLE_CHARS = 200
 SECONDS = 5  # the most that --live waits for Linear and for GitHub, which are asked at the same time
-KEY_BATCH, SIGNED_IN_BATCH = 250, 10  # tickets in one question: Linear's largest page, and fc_lineardoor.BATCH, a module that only a sign-in loads
-TICKETS = "query($ids: [ID!]) { issues(first: 250, filter: {id: {in: $ids}}) { nodes { identifier title url state { name type } } } }"
+SIGNED_IN_BATCH = 10  # fc_lineardoor.BATCH, of a module that only a sign-in loads
+TICKETS = """query($filter: IssueFilter, $after: String) { issues(first: 250, after: $after, filter: $filter) {
+  nodes { identifier title url state { name type } parent { identifier } labels(first: 20) { nodes { name } } } pageInfo { hasNextPage endCursor } } }"""
 
 LINK = re.compile(r"(?:\[([^\[\]\n]*)\]\(<?)?(?<![A-Za-z0-9])(https://[^\s<>\"'`()\[\]{}|\\*]+)")
 FIGMA = re.compile(r"/(design|board|slides)/([A-Za-z0-9]+)(/branch/[A-Za-z0-9]+)?(?:/([^/]*))?/?")
@@ -98,7 +99,7 @@ def _drawn(view):
 
 
 def _project(view, titles):
-    """[((kind, identity), link)] of one project as `fleet` printed it: the Figma file on record, then those of its tickets in their order."""
+    """[((kind, identity), link)] of one project as `fleet` printed it: the Figma file on record, then those of its tickets in their order, without the stack's own PRs."""
     proj = Path(view["worktree"]) / ".compose" / view["project"]
     cache, out = fc_tasks.linear_cache(proj), {}
     def add(text, title=None, main=False):
@@ -116,7 +117,7 @@ def _project(view, titles):
         for node in task.get("figma_nodes") or [] if own else ():
             add(file(own, node), task.get("title"))
         add(issue.get("description") or "")
-    shown = {("linear", identity) for identity in _drawn(view)} | {found[:2] for p in view["prs"] for found in links(p["github_url"])}
+    shown = {found[:2] for p in view["prs"] for found in links(p["github_url"])}
     return [(k, x) for k, x in out.items() if k not in shown]
 
 
@@ -248,30 +249,65 @@ def _together(fn, things):
         return list(pool.map(lambda thing: fc_linearwait.within(SECONDS, lambda: fn(thing)), things))
 
 
-def _tickets(ids):
-    return fc_linearapi.linear_gql(TICKETS, {"ids": ids})["issues"]["nodes"]
+def _workspace_of(view, held):
+    """The workspace a project's repo is recorded under, the active one before another and when there is none."""
+    names = [w for w, repos in held.items() if any(fc_repos.same(name, view["repo"]) for name in repos)]
+    return fc_config.WORKSPACE if fc_config.WORKSPACE in names or not names else names[0]
 
 
-def _linear(wanted):
-    """({identity: {id, title, status, url, done}} of the wanted issues as Linear has them now, why there is none), the reason named as
-    fc_fleetview.gh_answer does. One question with a key; a browser sign-in's tool takes few tickets at once, so then several at the same time."""
-    ids = sorted({identity.partition("/")[2] for identity in wanted})
+def _rows(filter, key, states):
+    """Every issue that passes the filter."""
+    out, after = [], None
+    while True:
+        page = fc_linearapi.linear_gql(TICKETS, {"filter": filter, "after": after}, key, states)["issues"]
+        out += page["nodes"]
+        if not page["pageInfo"]["hasNextPage"]:
+            return out
+        after = page["pageInfo"]["endCursor"]
+
+
+def _linear(workspace, wanted, features):
+    """({identity: ticket} of the wanted issues and the children of the features as Linear has them now, why there is none), the reason named as
+    fc_fleetview.gh_answer does. It asks with the workspace's own key or sign-in, and only reads: one question with a key; a browser sign-in's
+    tool takes few tickets at once, so then several at the same time."""
+    ids, parents, now = (*(sorted({i.partition("/")[2] for i in some}) for some in (wanted, features)), {})
     if not ids:
         return {}, ""
-    if not fc_config.LINEAR_KEY:
-        return {}, "signed_out" if fc_signlinear.ended(fc_config.AUTH_PATH, fc_config.WORKSPACE) else "missing_key"
-    size, now = SIGNED_IN_BATCH if fc_linearapi.signed_in() else KEY_BATCH, {}
     try:
-        for row in itertools.chain(*_together(_tickets, [ids[at:at + size] for at in range(0, len(ids), size)])):
+        if not (key := fc_signlinear.token(fc_auth.read_auth(fc_config.AUTH_PATH), workspace)):
+            return {}, "signed_out" if fc_signlinear.ended(fc_config.AUTH_PATH, workspace) else "missing_key"
+        states = fc_config.settings({**fc_config.read_config(), "workspace": workspace})[1].get("linear_states") or {}
+        by_id, by_parent = (lambda some: {"id": {"in": some}}), (lambda some: {"parent": {"id": {"in": some}}})
+        if key in fc_signlinear.TOKENS:
+            asked = [by(some[at:at + SIGNED_IN_BATCH]) for by, some in ((by_id, ids), (by_parent, parents)) for at in range(0, len(some), SIGNED_IN_BATCH)]
+        else:
+            asked = [{"or": [by_id(ids), by_parent(parents)]} if parents else by_id(ids)]
+        for row in itertools.chain(*_together(lambda filter: _rows(filter, key, states), asked)):
             [(_, identity, _, url)] = links(row["url"])
-            now[identity] = {"id": row["identifier"], "title": fc_fleetview.one_line(row["title"], TITLE_CHARS) or row["identifier"], "status": fc_tasks.state_name(row["state"]),
-                             "url": url, "done": row["state"]["type"] in ("completed", "canceled")}
+            now[identity] = {"id": row["identifier"], "title": fc_fleetview.one_line(row["title"], TITLE_CHARS) or row["identifier"], "status": fc_tasks.state_name(row["state"]), "url": url,
+                             "done": row["state"]["type"] in ("completed", "canceled", "duplicate"), "parent": (row["parent"] or {}).get("identifier"), "story": any(l["name"] == "Story" for l in row["labels"]["nodes"])}
     except (fc_signlinear.SignInNeeded, fc_signlinear.TurnedAway):
         return {}, "signed_out"
     except (Exception, SystemExit) as e:  # the error is not quoted; an exit is a setting that cannot be read
         return {}, "signed_out" if getattr(e, "code", None) == 401 else "no_answer"
-    now = {identity: now[identity] for identity in wanted if identity in now}
-    return now, "" if now else "no_answer"  # it has none of them, as when they are another workspace's: nothing shown is then current
+    return now, ""
+
+
+def _stories(view, feature, now):
+    """The identities of the project's stories as Linear has them: the feature's children that fleet would tell for stories, and the
+    synced stories of another parent that are still under it. A project that names its stories in linear.json gets no others."""
+    proj = Path(view["worktree"]) / ".compose" / view["project"]
+    cache, org, top = fc_tasks.linear_cache(proj), *feature.split("/")
+    issues = cache.get("issues") or {}
+    held = {(issues.get(t.get("linear")) or {}).get("parentId") for t in cache.get("tasks") or []}  # what has tasks of its own
+    known = {s["id"]: issues[s["id"]].get("parentId") for s in fc_fleetview.stories(cache, top, [], "")}
+    named = json.loads((proj / "linear.json").read_text()).get("stories") or ()
+    out = []
+    for identity, t in now.items():
+        ours = t["parent"] == top and (not named or t["id"] in named) or t["id"] in known and known[t["id"]] == t["parent"]
+        if identity.startswith(org + "/") and identity != feature and ours and (t["story"] or t["parent"] == top and t["id"] in held):
+            out.append(identity)
+    return sorted(out, key=lambda identity: int(identity.rpartition("-")[2]))
 
 
 def _over(views, urls):
@@ -287,33 +323,56 @@ def _over(views, urls):
 
 def cmd_artifacts(a):
     """Print the links of the folders' projects and of the managers' conversations as JSON. With --live, Linear is asked how the tickets are
-    now and GitHub which PRs are over, both at once; nothing of it is written anywhere."""
+    now, each workspace for its own repos, and GitHub which PRs are over, all at once; nothing of it is written anywhere."""
     views, _ = fc_fleetview.several(SimpleNamespace(repos=a.repos or ()))
-    titles, now, over, out = {}, {}, set(), {}
+    titles, now, over, out, silent = {}, {}, set(), {}, {}
     for v in views:
         titles.update(_or_empty(_titles, v))
-    projects = [(v, _or_empty(_project, v, titles)) for v in views]
+    projects = [(v, _or_empty(_project, v, titles), _or_empty(_drawn, v)) for v in views]
     managers = [(key, _or_empty(conversation, agent, session)) for key, agent, session in a.manager or ()]
     _prune()
-    drawn = [_or_empty(_drawn, v) for v in views]
+    issue = lambda k, x: k[0] == "linear" and "/issue/" in x["url"]
+    orgs, held = {}, fc_repos.read_all()
+    for v, _, drawn in projects:
+        if drawn:
+            orgs.setdefault(drawn[0].partition("/")[0], _workspace_of(v, held))
+    workspace = lambda identity: orgs.get(identity.partition("/")[0], fc_config.WORKSPACE)  # that of the projects of the same organization in Linear
     if a.live:
-        found = [x for _, held in (*projects, *managers) for x in held]
-        wanted = {identity for ids in drawn for identity in ids} | {k[1] for k, x in found if k[0] == "linear" and "/issue/" in x["url"]}
-        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        found = [x for _, linked, *_ in (*projects, *managers) for x in linked]
+        wanted, features = {}, {drawn[0] for _, _, drawn in projects if drawn}
+        for identity in {i for _, _, drawn in projects for i in drawn} | {k[1] for k, x in found if issue(k, x)}:
+            wanted.setdefault(workspace(identity), set()).add(identity)
+        with concurrent.futures.ThreadPoolExecutor(len(wanted) + 1) as pool:
             github = pool.submit(_or_empty, _over, views, [x["url"] for k, x in found if k[0] == "github"])
-            now, silent = _linear(wanted)
-        over, out = set(github.result()), {"linear": silent, "read_at": int(time.time())}
-    def current(held):
-        """The links with what is known now; what is done goes to the end."""
-        shown = []
-        for k, x in held:
-            ticket = now.get(k[1]) if k[0] == "linear" else None
-            done = ticket["done"] if ticket else k[0] == "github" and k[1] in over
-            shown.append({**x, "title": ticket["title"] if ticket else titles.get(k) or x["title"], **({"status": ticket["status"]} if ticket else {}), **({"done": True} if done else {})})
-        return sorted(shown, key=lambda x: "done" in x)
-    def tickets(ids):
-        """The feature and the stories as Linear has them; no key when it has none of them, as with another workspace's project."""
-        has = [{**{k: now[i][k] for k in ("id", "title", "status", "url")}, "feature": n == 0} for n, i in enumerate(ids) if i in now]
-        return {"tickets": has} if has else {}
-    print(json.dumps({"projects": [{"project": v["project"], "worktree": v["worktree"], "links": current(held), **tickets(ids)} for (v, held), ids in zip(projects, drawn)],
-                      "managers": [{"key": key, "links": current(held)} for key, held in managers], **out}))
+            answers = {w: pool.submit(_linear, w, ids, ids & features) for w, ids in wanted.items()}
+        over = set(github.result())
+        for w, answer in answers.items():
+            got, silent[w] = answer.result()
+            now.update(got)
+    def current(linked, shown=()):
+        """The links but for what is shown elsewhere, with what is known now; what is done goes to the end."""
+        out = []
+        for k, x in linked:
+            if k[0] == "linear" and k[1] in shown:
+                continue
+            x, ticket = {**x, "title": titles.get(k) or x["title"]}, now.get(k[1]) if issue(k, x) else None
+            if ticket:
+                x.update(title=ticket["title"], status=ticket["status"])
+            elif issue(k, x) and silent.get(workspace(k[1])) == "":  # archived, gone, or another organization's
+                x["status"] = None
+            if ticket and ticket["done"] or k[0] == "github" and k[1] in over:
+                x["done"] = True
+            out.append(x)
+        return sorted(out, key=lambda x: "done" in x)
+    def project(v, linked, drawn):
+        out = {"project": v["project"], "worktree": v["worktree"]}
+        if a.live:
+            out["linear"] = (silent[workspace(drawn[0])] or ("" if drawn[0] in now else "no_answer")) if drawn else ""  # "" too with nothing to ask
+        if drawn and drawn[0] in now:
+            drawn = [drawn[0], *_or_empty(_stories, v, drawn[0], now)]
+            out["tickets"] = [{**{k: now[i][k] for k in ("id", "title", "status", "url")}, "feature": i == drawn[0]} for i in drawn]
+        return {**out, "links": current(linked, drawn)}
+    printed = [project(*p) for p in projects]
+    if a.live:
+        out = {"linear": next(filter(None, [p["linear"] for p in printed] or silent.values()), ""), "read_at": int(time.time())}
+    print(json.dumps({"projects": printed, "managers": [{"key": key, "links": current(linked)} for key, linked in managers], **out}))

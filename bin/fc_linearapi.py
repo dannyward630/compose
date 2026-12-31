@@ -66,10 +66,10 @@ def no_key():
     held = fc_auth.held(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, "linear")
     return f"Linear needs a new sign-in (compose workspace connect {held[1]} --linear)" if held and held[0] == "link" else "no Linear key"
 
-def _linear_post(query, variables, attempt):
+def _linear_post(query, variables, attempt, key=None):
     failed = None
     try:
-        with fc_signlinear.post(fc_config.LINEAR_KEY, query, variables) as r:
+        with fc_signlinear.post(key or fc_config.LINEAR_KEY, query, variables) as r:
             out, headers = json.load(r), getattr(r, "headers", None)
     except urllib.error.HTTPError as e:
         try:
@@ -154,19 +154,20 @@ def _signed_in(query, variables, holder):
             raise RuntimeError(f"Entity not found: {name[0].upper()}{name[1:]}")
     return out
 
-def linear_gql(query, variables):
+def linear_gql(query, variables, key=None, states=None):
     """One GraphQL question, bounded by LINEAR_CALL_SECONDS. A command that began with a browser sign-in (fc_signlinear.TOKENS) has it
     answered through `door`, and stays with that workspace's connection to its end; one that began with a pasted key sends the key.
     With a key the call takes its turn in the fleet's pace first, and waits and runs again as
     fc_linearwait.answered says, a write never after its answer was lost: one blip of the network must not end a long job. Every state in
-    the answer carries compose's name for it (fc_states.read), whatever the workspace's team calls it."""
+    the answer carries compose's name for it (fc_states.read), whatever the workspace's team calls it.
+    `key` and `states` are another workspace's key or access token and its `linear_states`, for a read of that workspace's repos (fc_artifacts)."""
     note_call(query, variables)
-    if holder := fc_signlinear.TOKENS.get(fc_config.LINEAR_KEY):
-        return fc_states.read(_signed_in(query, variables, holder))
+    if holder := fc_signlinear.TOKENS.get(key or fc_config.LINEAR_KEY):
+        return fc_states.read(_signed_in(query, variables, holder), states)
     deadline = time.monotonic() + LINEAR_CALL_SECONDS
     write = query.lstrip().startswith("mutation")
-    return fc_states.read(fc_linearwait.answered(lambda limited: _linear_post(query, variables, limited), write, deadline, "linear",
-                                                 lambda: fc_pace.wait("linear", linear_pace, deadline - time.monotonic(), "Linear"), LINEAR_CALL_SECONDS))
+    return fc_states.read(fc_linearwait.answered(lambda limited: _linear_post(query, variables, limited, *([key] if key else ())), write, deadline, "linear",
+                                                 lambda: fc_pace.wait("linear", linear_pace, deadline - time.monotonic(), "Linear"), LINEAR_CALL_SECONDS), states)
 
 def signed_in():
     """Whether this command began with a browser sign-in, and not with a pasted key."""
