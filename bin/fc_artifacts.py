@@ -251,7 +251,7 @@ def _together(fn, things):
 
 def _elsewhere(view, held):
     """Whether a project's repo is recorded under another workspace and not the active one, whose Linear is then never asked about it."""
-    names = [w for w, repos in held.items() if any(fc_repos.same(name, view["repo"]) for name in repos)]
+    names = [w for w, repos in held.items() if view["repo"] and any(fc_repos.same(name, view["repo"]) for name in repos)]
     return bool(names) and fc_config.WORKSPACE not in names
 
 

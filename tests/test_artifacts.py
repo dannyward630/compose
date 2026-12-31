@@ -161,6 +161,7 @@ class Projects(unittest.TestCase):
             [shop] = got["projects"]
             self.assertEqual((got["linear"], shop["linear"], "tickets" in shop), ("other_workspace", "other_workspace", False))
             self.assertFalse([x for x in shop["links"] + got["managers"][0]["links"] if "status" in x])
+            self.assertFalse(fc_artifacts._elsewhere({"repo": None}, held))  # a repo without a remote has no name, and is in no workspace
             self.wt = Path(tempfile.mkdtemp())  # beside it, one of the active workspace: only that one is asked about
             self.project("till", "")
             theirs = self.wt
