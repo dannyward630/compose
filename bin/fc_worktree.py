@@ -379,16 +379,16 @@ def slots(proj, update=None):
     return have
 
 def stack_worktree(repo, proj, trunk, role="stackroot"):
-    """A detached worktree the CLI owns for every gh stack operation, so the user's checkout is never switched.
-    Detached because a branch checked out in the user's tree cannot be checked out again elsewhere. `role` names another one of
-    the same kind (verify_worktrees' `verify-N`): the same installs, env files and `.compose`, beside the first.
-    Held against other compose processes while it moves the checkout (fc_stackhold.stack_hold), not after it returns: a caller that goes on
-    working in the worktree holds it itself."""
+    """Prepare a detached stack or verify worktree. Callers still hold stack_hold while using it."""
     with fc_stackhold.stack_hold(proj, "preparing it"):
         held = slots(proj).get(role)
         if held and (Path(held) / ".git").exists():
             wt = Path(held)
-            fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
+            def leased():
+                entries = json.loads(treehouse(repo, "status", "--json").stdout)
+                return any(Path(e["path"]).resolve() == wt.resolve() and e.get("status") == "leased"
+                           and e.get("lease_holder") == f"compose:{proj.name}:{role}" for e in entries)
+            fc_stackhold.prepare_stack(repo, wt, trunk, leased)
         elif use_treehouse():
             wt = slot_on(repo, trunk, f"compose:{proj.name}:{role}", detach=True)
             slots(proj, {role: str(wt)})
@@ -398,7 +398,7 @@ def stack_worktree(repo, proj, trunk, role="stackroot"):
                 fc_core.sh(["git", "worktree", "prune"], repo, check=False)
                 fc_core.sh(["git", "worktree", "add", "-q", "--detach", str(wt), trunk], repo)
             else:
-                fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
+                fc_stackhold.prepare_stack(repo, wt, trunk)
         ready_checkout(repo, wt)
         tools, link = repo / ".compose", wt / ".compose"  # e2e scripts live there, and verify points them at this worktree
         if tools.is_dir() and (link.is_symlink() or not link.exists() or link.is_dir()):

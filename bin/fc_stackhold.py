@@ -1,6 +1,6 @@
 """The project's stack worktree is one checkout every compose process in the project shares. What checks out, rebases or cherry-picks
 there holds it first (stack_hold), so two commands never move it under each other (#514). Imports only lower modules."""
-import contextlib, fcntl, functools, json, os, sys, threading, time
+import contextlib, fcntl, functools, json, os, shlex, subprocess, sys, threading, time
 from pathlib import Path
 import fc_core
 
@@ -76,3 +76,34 @@ def holding_stack(doing):
                 return fn(repo, proj, *args, **kw)
         return held
     return wrap
+
+def prepare_stack(repo, wt, trunk, lease=None):
+    """Recover an interrupted pick under stack_hold. Never clean the caller's checkout or a reassigned lease."""
+    owned = False
+    try:
+        here, stack = fc_core.checkout(repo), fc_core.checkout(wt)
+        if (not here or not stack or stack.common != here.common or stack.git_dir == stack.common
+                or stack.top == here.top or stack.top != wt.resolve() or wt.is_symlink() or wt.parent.is_symlink()
+                or (lease and not lease())):
+            sys.exit(f"STOP  stack worktree {wt}: cannot confirm ownership; check the worktree and lease before retrying")
+        owned = True
+
+        def git(*args):
+            return fc_core.sh(["git", *args], wt)
+
+        # An interrupted pick can leave dirty files even without CHERRY_PICK_HEAD.
+        if any((stack.git_dir / name).exists() for name in ("rebase-merge", "rebase-apply")):
+            git("rebase", "--quit")
+        if any((stack.git_dir / name).exists() for name in ("CHERRY_PICK_HEAD", "sequencer")):
+            git("cherry-pick", "--quit")
+        git("reset", "--hard", "-q")
+        git("clean", "-fdq")
+        if git("status", "--porcelain", "--untracked-files=all").stdout:
+            raise RuntimeError("files remain after git clean")
+        git("checkout", "-q", "--detach", trunk)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as ex:
+        if not owned:
+            sys.exit(f"STOP  stack worktree {wt}: cannot confirm ownership; check the worktree and lease before retrying")
+        path = shlex.quote(str(wt))
+        reason = str(ex).strip().splitlines()[-1] if str(ex).strip() else "git failed"
+        sys.exit(f"STOP  stack worktree {wt}: {reason}; after checking the slot run git -C {path} reset --hard && git -C {path} clean -fd")

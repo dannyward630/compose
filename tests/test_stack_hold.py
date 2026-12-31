@@ -113,5 +113,46 @@ class StackHold(unittest.TestCase):
         self.assertEqual(H.STACK_HOLDS, {})
 
 
+class StackRecovery(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name).resolve()
+        self.wt = self.repo / "scratch space"
+        common = self.repo / ".git"
+        self.admin = common / "worktrees" / "stack"
+        self.admin.mkdir(parents=True)
+        checkout = lambda path: fc.fc_core.Checkout((path, self.admin if path == self.wt else common, common))
+        for name, value in (("checkout", checkout), ("sh", mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout="")))):
+            patch = mock.patch.object(fc.fc_core, name, value)
+            patch.start(); self.addCleanup(patch.stop)
+
+    def test_recovery_precedes_checkout_even_without_a_pick_marker(self):
+        for marker, quit_op in [(None, []), ("CHERRY_PICK_HEAD", ["cherry-pick"]), ("rebase-merge", ["rebase"])]:
+            if marker:
+                (self.admin / marker).touch()
+            fc.fc_core.sh.reset_mock()
+            H.prepare_stack(self.repo, self.wt, "main")
+            commands = [c.args[0] for c in fc.fc_core.sh.call_args_list]
+            self.assertEqual([cmd[1] for cmd in commands], quit_op + ["reset", "clean", "status", "checkout"])
+            self.assertTrue(all(c.args[1] == self.wt for c in fc.fc_core.sh.call_args_list))
+            if marker:
+                (self.admin / marker).unlink()
+
+    def test_no_cleanup_of_a_stale_lease_or_the_main_checkout(self):
+        for path in (self.wt, self.repo):
+            with self.assertRaises(SystemExit):
+                H.prepare_stack(self.repo, path, "main", lambda: path == self.repo)
+        fc.fc_core.sh.assert_not_called()
+
+    def test_failed_cleanup_stops_before_checkout_and_names_the_slot_and_recovery(self):
+        fc.fc_core.sh.side_effect = RuntimeError("reset failed\nfatal: index locked")
+        with self.assertRaises(SystemExit) as stop:
+            H.prepare_stack(self.repo, self.wt, "main")
+        self.assertEqual(len(str(stop.exception).splitlines()), 1)
+        self.assertIn(f"git -C '{self.wt}' reset --hard", str(stop.exception))
+        self.assertEqual(fc.fc_core.sh.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
