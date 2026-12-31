@@ -274,6 +274,9 @@ class LinearMarkdown(unittest.TestCase):
                               "* JOB-3800 Todo Premium card [JOB-3800](https://linear.app/jobscanapp/issue/JOB-3800/premium-card-stays-for-seconds-after-the-)..."),
                              ("- JOB-746: delivery plan https://linear.app/jobscanapp/document/job-746-delivery-plan-1a9753437f50",
                               "* JOB-746: delivery plan [JOB-746: delivery plan](https://linear.app/jobscanapp/document/job-746-delivery-plan-1a9753437f50)"),
+                             ("- [Autofill] Work history https://linear.app/x/issue/NEB-7/a",
+                              r"* \[Autofill\] Work history [NEB-7](https://linear.app/x/issue/NEB-7/a)"),
+                             ("See https://linear.app/x/document/d1", r"See [Plan \[v2\]](https://linear.app/x/document/d1)"),
                              ("See https://linear.app/x/issue/NEB-7/a-(b) now", "See [NEB-7](<https://linear.app/x/issue/NEB-7/a-(b)>) now")):
             with self.subTest(ours):
                 self.assertTrue(fc_plan.same_markdown(ours, theirs))

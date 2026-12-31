@@ -85,7 +85,7 @@ def repeated_headings(body, text, heading=None):
 LINEAR_BULLET, LINEAR_NUMBER = re.compile(r"^([ \t]*)[-+*](?=[ \t])"), re.compile(r"^([ \t]*)\d+[.)](?=[ \t])")
 LINEAR_RULE, LINEAR_HASHES, LINEAR_TASK = re.compile(r"^[ \t]*([-*_])(?:[ \t]*\1){2,}$"), re.compile(r"^(#{1,6} .*?)[ \t]+#+$"), re.compile(r"^([ \t]*\* )\[x\]")
 LINEAR_CODE_SPAN, LINEAR_LINK = re.compile(r"(`+[^`]*`+)"), re.compile(r"\]\(<([^<>\s]*)>\)")
-LINEAR_URL = re.compile(r"\[([^\]\s]+)\]\(<?(?:https?://|mailto:)?\1>?\)|<(https?://[^<>\s]+)>|\[(?:\\.|[^\]])*\]\((https://linear\.app/(?:[^\s<>()]|\([^\s<>()]*\))+)\)")  # a bare address, which Linear stores as a link to itself (a domain or email with the scheme added to its target); a bare linear.app issue or document URL as a link titled with the issue id or the document (#603, #620)
+LINEAR_URL = re.compile(r"\[([^\]\s]+)\]\(<?(?:https?://|mailto:)?\1>?\)|<(https?://[^<>\s]+)>|(?<!\\)\[(?:\\.|[^\[\]\\])*\]\((https://linear\.app/(?:[^\s<>()]|\([^\s<>()]*\))+)\)")  # a bare address, which Linear stores as a link to itself (a domain or email with the scheme added to its target); a bare linear.app issue or document URL as a link titled with the issue id or the document (#603, #620)
 LINEAR_STRONG, LINEAR_EM = re.compile(r"(?<![\w\\])__(?=[^\s_])(.*?[^\s_])__(?!\w)"), re.compile(r"(?<![\w\\])_(?=[^\s_])([^_]*[^\s_])_(?!\w)")
 LINEAR_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 
