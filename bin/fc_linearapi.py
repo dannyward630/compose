@@ -87,6 +87,8 @@ def _linear_post(query, variables, attempt):
         message = "; ".join(x.get("message", "?") for x in out["errors"])[:300]
         if any((x.get("extensions") or {}).get("code") == "RATELIMITED" for x in out["errors"]):
             raise fc_linearwait.LinearRateLimited(message, fc_linearwait.rate_limit_wait(headers, attempt))
+        if fc_signlinear.turned_away(failed and failed.code, out):
+            raise fc_signlinear.TurnedAway(message)
         raise RuntimeError(message)
     return out["data"]
 

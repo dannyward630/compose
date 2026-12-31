@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, io, json, os, sys, tempfile, time, unittest
+import contextlib, io, json, os, sys, tempfile, time, unittest, urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -7,7 +7,7 @@ os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_artifacts, fc_core, fc_fleetview  # noqa: E402
+import fc_artifacts, fc_config, fc_core, fc_fleetview, fc_linearapi, fc_lineargql, fc_signlinear  # noqa: E402
 
 HEX, DOC = "0123456789abcdef" * 2, "1AbCdEfGhIjKlMnOpQrStUvWxYz"
 FIGMA, LINEAR, HUB = "https://www.figma.com/design/AbC123", "https://linear.app/acme", "https://github.com/acme/shop"
@@ -76,9 +76,9 @@ class Projects(unittest.TestCase):
             "tasks": [{"id": "001", "linear": "JOB-12", "title": "Parse the page", "figma_nodes": ["3:4"]}]}))
         self.projects[slug] = (self.wt, proj)
 
-    def run_cmd(self, managers=()):
+    def run_cmd(self, managers=(), live=False):
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            fc_artifacts.cmd_artifacts(SimpleNamespace(repos=["."], manager=managers))
+            fc_artifacts.cmd_artifacts(SimpleNamespace(repos=["."], manager=managers, live=live))
         return json.loads(out.getvalue())
 
     def test_the_file_on_record_then_the_tickets_links_without_what_the_app_shows(self):
@@ -101,6 +101,50 @@ class Projects(unittest.TestCase):
         got = self.run_cmd([("s/w1:p1", "claude", "ab-1"), ("k", "grok", "ab-1"), ("gone", "claude", "../zz")])["managers"]
         self.assertEqual([(m["key"], [x["title"] for x in m["links"]]) for m in got], [("s/w1:p1", ["Parse the page", "Read the job"]), ("k", []), ("gone", [])])
         self.assertEqual(set(got[0]["links"][0]), {"kind", "title", "url", "main", "at"})
+
+    def live(self, answer, key="k", pulls=None, managers=()):
+        """What `--live` prints with `answer`, Linear's issues as {id: (title, state name, type)} or the error it gives; `pulls` is what GitHub says."""
+        def gql(query, variables):
+            self.assertEqual(fc_lineargql.parse(query, variables).field.name, "issues")  # a question the browser sign-in's door takes too
+            self.asked.append(variables["ids"])
+            if isinstance(answer, BaseException):
+                raise answer
+            return {"issues": {"nodes": [{"identifier": i, "title": t, "url": f"{LINEAR}/issue/{i}/x", "state": {"name": s, "type": y}} for i, (t, s, y) in answer.items() if i in variables["ids"]]}}
+        self.asked = []
+        with mock.patch.object(fc_linearapi, "linear_gql", gql), mock.patch.object(fc_config, "LINEAR_KEY", key), mock.patch.object(fc_fleetview, "gh_answer", return_value=(pulls or {}, "")) as self.gh:
+            return self.run_cmd(managers, live=True)
+
+    def test_live_reads_every_ticket_at_once_and_puts_what_is_done_last(self):
+        self.project("shop", f"{LINEAR}/issue/JOB-7 {HUB}/pull/9 {HUB}/issues/8 https://github.com/other/x/pull/3 https://linear.app/other/issue/JOB-1")
+        self.project("twin", "")
+        before = {p: p.read_text() for _, proj in self.projects.values() for p in proj.rglob("*.json")}
+        got = self.live({"JOB-1": ("New name", "In Progress", "started"), "JOB-5": ("Story", "Done", "completed"), "JOB-12": ("Parse", "Won't Do", "canceled"), "JOB-7": ("Seven", "Todo", "unstarted")},
+                        pulls={9: {"state": "merged", "review": ""}})
+        self.assertEqual(self.asked, [["JOB-1", "JOB-12", "JOB-5", "JOB-7"]])
+        self.gh.assert_called_once_with("acme/shop", [9])
+        self.assertEqual((got["linear"], abs(got["read_at"] - time.time()) < 5), ("", True))
+        shop = got["projects"][0]
+        self.assertEqual(shop["tickets"], [{"id": "JOB-1", "title": "New name", "status": "In Progress", "url": LINEAR + "/issue/JOB-1", "feature": True},
+                                           {"id": "JOB-5", "title": "Story", "status": "Done", "url": LINEAR + "/issue/JOB-5", "feature": False}])
+        self.assertEqual([(x["title"], x.get("status"), x.get("done")) for x in shop["links"]],
+                         [("Figma file", None, None), ("Seven", "Todo", None), ("shop#8", None, None), ("x#3", None, None), ("JOB-1", None, None), ("Parse the page", None, None), ("Parse", "Canceled", True), ("shop#9", None, True)])
+        self.assertEqual({p: p.read_text() for p in before}, before)
+
+    def test_a_silent_linear_is_named_and_gives_no_tickets(self):
+        self.project("shop", "")
+        refused = urllib.error.HTTPError("u", 401, "no", {}, None)
+        for answer, key, why in ((None, None, "missing_key"), (fc_signlinear.SignInNeeded("x"), "k", "signed_out"), (fc_signlinear.TurnedAway("x"), "k", "signed_out"), (refused, "k", "signed_out"),
+                                 (RuntimeError("secret"), "k", "no_answer"), (SystemExit("secret"), "k", "no_answer")):
+            with self.subTest(why, answer=answer), contextlib.redirect_stderr(io.StringIO()) as err:
+                got = self.live(answer, key)
+                self.assertEqual((got["linear"], "tickets" in got["projects"][0], err.getvalue()), (why, False, ""))
+        with mock.patch.object(fc_signlinear, "ended", return_value="x"):
+            self.assertEqual(self.live(None, None)["linear"], "signed_out")
+        with mock.patch.object(fc_artifacts, "SECONDS", 0.01), mock.patch.object(fc_artifacts, "_tickets", side_effect=lambda *_: time.sleep(0.2)):
+            self.assertEqual(self.live({})["linear"], "no_answer")
+        other = self.live({})  # Linear answered and has none of them: they are another workspace's
+        self.assertEqual((other["linear"], "tickets" in other["projects"][0]), ("no_answer", False))
+        self.assertNotIn("linear", self.run_cmd())
 
 
 def stamp(days=0):
