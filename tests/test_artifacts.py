@@ -1,0 +1,190 @@
+import hermetic  # first: no test sees the real home
+import contextlib, io, json, os, sys, tempfile, time, unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+os.environ["HERDR_ENV"] = ""
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
+import fc_artifacts, fc_core, fc_fleetview  # noqa: E402
+
+HEX, DOC = "0123456789abcdef" * 2, "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+FIGMA, LINEAR, HUB = "https://www.figma.com/design/AbC123", "https://linear.app/acme", "https://github.com/acme/shop"
+
+
+def shown(text):
+    return [(kind, title, url) for kind, _, title, url in fc_artifacts.links(text)]
+
+
+class Links(unittest.TestCase):
+    def test_each_kind_is_taken_without_its_query_and_fragment(self):
+        for text, want in (
+                (f"{FIGMA}/Autofill-panel?node-id=1-2&t=secret", ("figma", "Autofill panel", FIGMA + "?node-id=1-2")),
+                (f"{FIGMA}?t=secret&node-id=1%3A2#x", ("figma", "Figma file", FIGMA + "?node-id=1-2")),
+                (f"{FIGMA}?node-id=secret", ("figma", "Figma file", FIGMA)),
+                (f"{FIGMA}/branch/Xy9/Name", ("figma", "Name", FIGMA + "/branch/Xy9")),
+                ("https://figma.com/board/AbC123/Flow", ("figma", "Flow", "https://www.figma.com/board/AbC123")),
+                (f"{LINEAR}/issue/job-12/pause-a-fill#comment-1", ("linear", "Pause a fill", LINEAR + "/issue/JOB-12")),
+                (f"{LINEAR}/issue/JOB-12", ("linear", "JOB-12", LINEAR + "/issue/JOB-12")),
+                (f"{LINEAR}/project/job-import-0123456789ab/overview?x=1", ("linear", "Job import", LINEAR + "/project/job-import-0123456789ab")),
+                (f"{LINEAR}/document/0123456789ab", ("linear", "Linear document", LINEAR + "/document/0123456789ab")),
+                (f"{HUB}/pull/41/files?token=secret#diff", ("github", "shop#41", HUB + "/pull/41")),
+                (f"{HUB}/issues/7", ("github", "shop#7", HUB + "/issues/7")),
+                (f"https://www.notion.so/acme/Launch-plan-{HEX}?pvs=4", ("doc", "Launch plan", f"https://www.notion.so/acme/Launch-plan-{HEX}")),
+                (f"https://docs.google.com/spreadsheets/u/0/d/{DOC}/edit?usp=secret#gid=0", ("doc", "Google Sheet", f"https://docs.google.com/spreadsheets/d/{DOC}"))):
+            with self.subTest(text):
+                self.assertEqual(shown(text), [want])
+
+    def test_a_look_alike_or_another_page_is_not_taken(self):
+        for url in ("http://www.figma.com/design/AbC123", "https://figma.com.example.org/design/AbC123", "https://figma.com@example.org/design/AbC123",
+                    "https://me@www.figma.com/design/AbC123", "https://www.figma.com:8443/design/AbC123", "https://example.org/?u=https://www.figma.com/design/AbC123",
+                    "https://www.figma.com/community/AbC123", "https://github.com/acme/shop/pull/41x", "https://github.com/acme/shop/pulls", "https://www.figma.com/design/AbC...", "https://gist.github.com/acme/shop/pull/41",
+                    f"{LINEAR}/settings/api", f"{LINEAR}/issue/none", "https://www.notion.so/Launch-plan", "https://docs.google.com/document/d/e", "https://[figma.com/design/AbC123"):
+            with self.subTest(url):
+                self.assertEqual(shown(url), [])
+
+    def test_the_words_of_a_link_are_its_title_unless_they_are_an_address(self):
+        for text, title in ((f"see [**The  panel**]({FIGMA}/Name).", "The panel"), (f"[{FIGMA}?t=secret]({FIGMA}?t=secret)", "Figma file"), (f"[figma.com/x?t=secret]({FIGMA}/Name)", "Name"),
+                            (f"({FIGMA}/Name)", "Name"), (f"**{FIGMA}/Name**, and", "Name"), (f"<{FIGMA}/Name>", "Name"), (f"[]({FIGMA})", "Figma file")):
+            with self.subTest(text):
+                self.assertEqual(shown(text), [("figma", title, FIGMA)])
+
+    def test_the_same_thing_is_one_entry_with_the_better_title(self):
+        self.assertEqual(shown(f"{HUB}/pull/41 {HUB}/pull/42. [Read the job]({HUB}/issues/41) {FIGMA} {FIGMA}?node-id=1-2"),
+                         [("github", "Read the job", HUB + "/pull/41"), ("github", "shop#42", HUB + "/pull/42"), ("figma", "Figma file", FIGMA), ("figma", "Figma file", FIGMA + "?node-id=1-2")])
+
+
+class Projects(unittest.TestCase):
+    def setUp(self):
+        self.wt = Path(tempfile.mkdtemp())
+        self.projects = {}
+        for p in (mock.patch.object(fc_core, "checkout", return_value=SimpleNamespace(common="c")), mock.patch.object(fc_core, "all_projects", side_effect=lambda *_, **__: self.projects),
+                  mock.patch.object(fc_core, "read_link", return_value={"project": LINEAR + "/project/import-abc"}), mock.patch.object(fc_fleetview.fc_repos, "repo_name", return_value="acme/shop")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def project(self, slug, said, figma="AbC123"):
+        proj = self.wt / ".compose" / slug
+        (proj / "results").mkdir(parents=True)
+        (proj / "linear.json").write_text(json.dumps({"feature": "JOB-1", "figma": figma}))
+        (proj / "results" / "prs.json").write_text('{"b": 41}')
+        (proj / "pr_text.json").write_text('{"b": {"title": "Read the job"}}')
+        (proj / "results" / "tasks.json").write_text(json.dumps({
+            "feature": {"id": "JOB-1", "title": "Import", "description": f"{LINEAR}/issue/JOB-5 {LINEAR}/issue/JOB-12"},
+            "issues": {"JOB-5": {"title": "A story", "labels": ["Story"], "description": said}, "JOB-12": {"title": "Parse the page", "parentId": "JOB-5"}},
+            "tasks": [{"id": "001", "linear": "JOB-12", "title": "Parse the page", "figma_nodes": ["3:4"]}]}))
+        self.projects[slug] = (self.wt, proj)
+
+    def run_cmd(self, managers=()):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            fc_artifacts.cmd_artifacts(SimpleNamespace(repos=["."], manager=managers))
+        return json.loads(out.getvalue())
+
+    def test_the_file_on_record_then_the_tickets_links_without_what_the_app_shows(self):
+        self.project("shop", f"{HUB}/pull/41 {LINEAR}/issue/JOB-1 {FIGMA}/Panel {HUB}/pull/9")
+        self.project("odd", ["not text"], figma=None)
+        self.project("bare", "", figma=None)  # its task names a node and no file
+        bare, odd, shop = self.run_cmd()["projects"]
+        self.assertEqual([x["kind"] for x in bare["links"]], ["linear"])
+        self.assertEqual((odd["project"], odd["links"]), ("odd", []))
+        self.assertEqual((shop["project"], shop["worktree"]), ("shop", str(self.wt)))
+        self.assertEqual([(x["kind"], x["title"], x["url"], x["main"], x["at"]) for x in shop["links"]],
+                         [("figma", "Panel", FIGMA, True, None), ("linear", "Parse the page", LINEAR + "/issue/JOB-12", False, None),
+                          ("github", "shop#9", HUB + "/pull/9", False, None), ("figma", "Parse the page", FIGMA + "?node-id=3-4", False, None)])
+
+    def test_a_link_of_the_chat_has_the_title_on_record(self):
+        self.project("shop", "")
+        log = Path.home() / ".claude" / "projects" / "a" / "ab-1.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text(claude(f"[here]({LINEAR}/issue/JOB-12) and {HUB}/pull/41"))
+        got = self.run_cmd([("s/w1:p1", "claude", "ab-1"), ("k", "grok", "ab-1"), ("gone", "claude", "../zz")])["managers"]
+        self.assertEqual([(m["key"], [x["title"] for x in m["links"]]) for m in got], [("s/w1:p1", ["Parse the page", "Read the job"]), ("k", []), ("gone", [])])
+        self.assertEqual(set(got[0]["links"][0]), {"kind", "title", "url", "main", "at"})
+
+
+def stamp(days=0):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - days * 86400))
+
+
+def claude(text, days=0, kind="assistant", **row):
+    return json.dumps({"type": kind, "timestamp": stamp(days), "message": {"content": [{"type": "text", "text": text}]}, **row}) + "\n"
+
+
+def pr(n):
+    return f"{HUB}/pull/{n}"
+
+
+class Conversations(unittest.TestCase):
+    def setUp(self):
+        self.log = Path(tempfile.mkdtemp()) / "ab-1.jsonl"
+
+    def read(self, agent="claude"):
+        return [int(x["url"].rsplit("/", 1)[1]) for _, x in fc_artifacts.conversation(agent, str(self.log))]
+
+    def add(self, text):
+        with open(self.log, "a") as f:
+            f.write(text)
+
+    def test_only_what_the_person_and_the_manager_wrote(self):
+        tool = {"type": "tool_result", "content": pr(9)}
+        queued = lambda kind: json.dumps({"type": "attachment", "timestamp": stamp(), "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": pr(3), "origin": {"kind": kind}}}) + "\n"
+        self.log.write_text(claude(pr(1)) + claude(f"{pr(2)} <system-reminder>{pr(9)}</system-reminder>", kind="user") + queued("human") + queued("agent").replace("pull/3", "pull/9")
+                            + claude(pr(9), isSidechain=True) + claude(pr(9), kind="user", isMeta=True) + claude("compose: " + pr(9), kind="user") + claude(pr(9), kind="user", origin={"kind": "agent"})
+                            + claude("", kind="user", message={"content": [tool]}) + claude("", message={"content": [{"type": "tool_use", "input": {"command": pr(9)}}]}))
+        self.assertEqual(self.read(), [1, 2, 3])
+        row = lambda role, text: json.dumps({"type": "message", "timestamp": stamp(), "message": {"role": role, "content": [{"type": "text", "text": text}, {"type": "toolCall", "arguments": pr(9)}]}}) + "\n"
+        self.log.write_text(row("user", f'<skill name="x">{pr(9)}\n</skill>\n\n{pr(1)}') + row("assistant", pr(2)) + row("toolResult", pr(9)) + row("system", pr(9)))
+        self.assertEqual(self.read("pi"), [1, 2])
+        item = lambda kind, block: json.dumps({"type": "event_msg", "timestamp": stamp(), "payload": {"type": "item_completed", "item": {"type": kind, "content": [block]}}}) + "\n"
+        self.log.write_text(item("UserMessage", {"type": "text", "text": pr(1)}) + item("AgentMessage", {"type": "Text", "text": pr(2)}) + item("Reasoning", {"type": "Text", "text": pr(9)}))
+        self.assertEqual(self.read("codex"), [1, 2])
+
+    def test_reading_goes_on_after_the_last_whole_line(self):
+        half = claude(pr(3))
+        self.log.write_text(claude(pr(1), 2) + claude(pr(2), 1) + half[:-9])
+        self.assertEqual(self.read(), [2, 1])
+        self.add(half[-9:])
+        with mock.patch.object(fc_artifacts, "links", wraps=fc_artifacts.links) as links:
+            self.assertEqual((self.read(), links.call_count), ([3, 2, 1], 1))
+            self.assertEqual((self.read(), links.call_count), ([3, 2, 1], 1))
+
+    def test_the_first_read_begins_at_a_whole_line_near_the_end(self):
+        last = claude(pr(2)) + claude(pr(3))
+        self.log.write_text(claude(pr(1)) + last)
+        for size, want in ((len(last), [2, 3]), (len(last) - 1, [3])):
+            with self.subTest(size), mock.patch.object(fc_artifacts, "FIRST", size):
+                self.assertEqual(self.read(), want)
+            for kept in fc_artifacts.folder().glob("*.json"):
+                kept.unlink()
+
+    def test_a_file_cut_short_or_replaced_is_read_anew(self):
+        self.log.write_text(claude(pr(1)) + claude(pr(2)))
+        self.read()
+        self.log.write_text(claude(pr(3)))
+        self.assertEqual(self.read(), [3])
+        other = self.log.with_name("new")
+        other.write_text(claude(pr(4)) + claude(pr(5)))
+        os.replace(other, self.log)
+        self.assertEqual(self.read(), [4, 5])
+
+    def test_what_is_kept_is_private_and_goes_when_unused(self):
+        self.log.write_text(claude(pr(1), 15) + claude(pr(2), 13))
+        old = fc_artifacts.folder() / "old.json"
+        old.parent.mkdir(parents=True)
+        old.write_text("{}")
+        os.utime(old, (0, 0))
+        self.assertEqual(self.read(), [2])
+        fc_artifacts._prune()
+        kept, = fc_artifacts.folder().iterdir()
+        self.assertEqual((kept.stat().st_mode & 0o777, fc_artifacts.folder().stat().st_mode & 0o777), (0o600, 0o700))
+        kept.write_text("[]")  # damaged: read anew
+        self.assertEqual(self.read(), [2])
+
+    def test_a_conversation_is_found_by_its_id(self):
+        for agent, path in (("claude", ".claude/projects/a/ab-1.jsonl"), ("pi", ".pi/agent/sessions/a/2026_ab-1.jsonl"), ("codex", ".codex/sessions/2026/12/30/rollout-2026-ab-1.jsonl")):
+            at = Path.home() / path
+            at.parent.mkdir(parents=True)
+            at.touch()
+            for session in ("ab-1", "/gone/2026_ab-1.jsonl"):
+                self.assertEqual(fc_artifacts.log_of(agent, session), at)

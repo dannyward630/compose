@@ -213,6 +213,7 @@ fc_recover
 fc_appview
 fc_usage
 fc_fleetview
+fc_artifacts
 fc_autoland
 fc_openstacks
 fc_specproof
