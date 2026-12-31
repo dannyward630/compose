@@ -24,6 +24,41 @@ class Layers(unittest.TestCase):
         held.write_text(json.dumps({"pid": os.getppid(), "kind": kind, "project": "p", "repo": str(self.repo), "since": since}))
         self.addCleanup(held.unlink, missing_ok=True)
 
+    def test_top_uses_a_separate_checkout_and_detach_never_leases_one(self):
+        a = argparse.Namespace(repo=str(self.repo), project="p", detach=False)
+        top = self.proj / "worktrees" / ".top"
+        with mock.patch.object(fc.fc_worktree, "stack_worktree", return_value=top) as lease, mock.patch.object(fc.fc_worktree, "ready_checkout"), \
+             mock.patch.object(fc.fc_layers, "linearize", return_value=["compose/p-001"]), mock.patch.object(fc.fc_layers, "STACK_STOP", ""), \
+             mock.patch.object(fc.fc_core, "sh") as sh, mock.patch("builtins.print"):
+            fc.fc_status.cmd_top(a)
+            lease.assert_called_once_with(self.repo, self.proj, "compose/p", role="top")
+            sh.assert_called_with(["git", "checkout", "-q", "--detach", "compose/p-001"], top)
+            a.detach = True
+            fc.fc_status.cmd_top(a)
+            lease.assert_called_once()
+            sh.assert_called_once()
+
+    def test_failed_first_top_returns_its_new_lease(self):
+        with mock.patch.object(fc.fc_worktree, "slots", side_effect=[{}, {"top": "/slot"}]), \
+             mock.patch.object(fc.fc_worktree, "stack_worktree", return_value=Path("/slot")), mock.patch.object(fc.fc_layers, "STACK_STOP", ""), \
+             mock.patch.object(fc.fc_layers, "linearize", return_value=[]), mock.patch.object(fc.fc_status, "release_top") as release, \
+             self.assertRaisesRegex(SystemExit, "no unmerged layers"):
+            fc.fc_status.cmd_top(argparse.Namespace(repo=str(self.repo), project="p", detach=False))
+        release.assert_called_once_with(self.repo, self.proj)
+
+    def test_top_slot_stays_recorded_until_return_succeeds(self):
+        top = self.repo / "slot"
+        top.mkdir(); (top / ".git").touch()
+        with mock.patch.object(fc.fc_worktree, "slots", return_value={"top": str(top), "stackroot": "/other"}) as slots, \
+             mock.patch.object(fc.fc_worktree, "dirty_paths", return_value=[]), mock.patch.object(fc.fc_worktree, "release_slot", side_effect=[False, True]) as release, mock.patch("builtins.print"):
+            a = argparse.Namespace(repo=str(self.repo), project="p", detach=True)
+            with self.assertRaises(SystemExit):
+                fc.fc_status.cmd_top(a)
+            self.assertEqual(slots.call_count, 1)
+            fc.fc_status.cmd_top(a)
+            release.assert_called_with(self.repo, top)
+            slots.assert_called_with(self.proj, {"top": None})
+
     def test_stack_top_commands_refuse_while_a_verify_holds_the_stack_top(self):
         self.hold("verify", "21:01")
         ns = lambda **kw: argparse.Namespace(repo=str(self.repo), project="p", trunk="compose/p", **kw)

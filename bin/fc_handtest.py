@@ -12,7 +12,7 @@ Feature issue: {feature} on Linear. Read it and {stories} first: `compose linear
 3. Walk {journeys} as a user: read what the page says, click, type. Before each action add one line to {steps}: `HH:MM:SS <what you do> -> <what you expect>`; after it, one line with what happened. Take a `bp shot` at each step that matters into {run}/shots/ with an index.md line each.
 4. QA prompts reach this pane as `qa: ...`. Try each edge case, or answer the question, at once, log it in {steps} like a journey step, then go on.
 5. You change no code and write no file outside {run}. Never submit a real form with side effects (a payment, a sign-up, a message). A bug you see: one line `BUG <what>` in {steps}, then carry on; QA keeps the findings.
-6. When every journey and every QA request is done, write `DONE` as the last line of {steps} and wait in this pane: QA may ask for more. Only when QA sends `qa: finished`, run `bp kill`, stop what you started, and report `done "<journeys walked, one line>"`.
+6. When every journey and every QA request is done, write `DONE` as the last line of {steps} and wait in this pane: QA may ask for more. Only when QA sends `qa: finished`, run `bp kill`, stop what you started, run `compose top --detach --repo {wt} --project {slug}`, and report `done "<journeys walked, one line>"`.
 """
 
 HANDTEST_QA_BRIEF = """You are hand-test QA for project {slug}: a QA engineer watching driver teammate {driver} use the built feature in a browser. You never act in the browser; you watch, judge, and push the driver toward edge cases.

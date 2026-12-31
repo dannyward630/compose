@@ -111,7 +111,7 @@ def main():
                             ("status", fc_status.cmd_status, "projects and every task's state, attempts, time, cost, stack layer"),
                             ("fleet", fc_fleetview.cmd_fleet, "what each project builds and what waits for review: the feature, task progress, and the stack's PRs with their repo, title, risk and Linear page; --json for a host's panel"),
                             ("watch", fc_watch.cmd_watch, "block until a task finishes, an agent blocks, a run ends, or verify finishes; print one event line and exit"),
-                            ("top", fc_status.cmd_top, "check out the stack top in the CLI worktree for manual testing; --detach to release it"),
+                            ("top", fc_status.cmd_top, "check out the stack top in a dedicated worktree for manual testing; --detach to release it"),
                             ("stack", fc_ship.cmd_stack, "cut unmerged task branches into review layers (verify.json review_layer_lines, default 300) as one gh stack on the real base; --submit checks each layer on its own tree, then pushes and opens one PR per layer"),
                             ("reword", fc_ship.cmd_reword, "list the stack layers' commits with the ones that break the commit rules flagged; --set SHA=MESSAGE rewords one and rebuilds the layers (never pushes)"),
                             ("land", fc_autoland.cmd_land, "merge the submitted stack bottom up with gh pr merge, rebasing and retargeting each next PR; prints the plan, acts only with --yes, or with --policy when the `land` standing policy allows the stack"),

@@ -488,23 +488,48 @@ def cmd_done(a):
     if unsaved:
         sys.exit(1)
 
+def release_top(repo, proj):
+    """Release only the manual checkout, without acquiring a slot just to return it."""
+    slot = fc_worktree.slots(proj).get("top")
+    wt = Path(slot) if slot else proj / "worktrees" / ".top"
+    if (wt / ".git").exists():
+        if fc_worktree.dirty_paths(wt):
+            sys.exit(f"top: save your changes in {wt} before releasing it")
+        if slot:
+            if not fc_worktree.release_slot(repo, wt):
+                sys.exit(f"top: could not return {wt}; it stays leased")
+        else:
+            fc_core.sh(["git", "worktree", "remove", str(wt)], repo)
+    if slot:
+        fc_worktree.slots(proj, {"top": None})
+    print(f"stack top released: {wt}")
+
+
 def cmd_top(a):
-    """Check out the project's stack top in the CLI worktree and print its path, for manual testing of the whole feature
-    (nothing is merged, so the user's checkout never contains it). `--detach` returns the worktree to the trunk."""
+    """Keep manual testing separate from the worktree stack and verify move between layers."""
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
     trunk = fc_core.current_branch(repo)
     fc_update.refuse_while_verifying(proj, repo)
     with fc_stackhold.stack_hold(proj, "checking out the stack top"):  # no other compose process moves the checkout until the top stands
-        wt = fc_worktree.stack_worktree(repo, proj, trunk)
         if a.detach:
-            fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
-            print(f"{wt} detached at {trunk}")
-            return
-        chain = fc_layers.linearize(repo, proj, trunk, wt)
-        if fc_layers.STACK_STOP:
-            sys.exit(1)  # the STOP line already said why and what to do
-        if not chain:
-            sys.exit("no unmerged layers; the trunk already is the top")
-        fc_core.sh(["git", "checkout", "-q", "--detach", chain[-1]], wt)
-        fc_worktree.ready_checkout(repo, wt, install=fc_core.project_config(proj).get("install"), generate=fc_core.project_config(proj).get("generate"))
-        print(f"stack top {chain[-1]} ({len(chain)} layers on {trunk}) checked out at:\n{wt}")
+            return release_top(repo, proj)
+        plain = proj / "worktrees" / ".top" / ".git"
+        existing = fc_worktree.slots(proj).get("top") or plain.exists()
+        try:
+            wt = fc_worktree.stack_worktree(repo, proj, trunk, role="top")
+            chain = fc_layers.linearize(repo, proj, trunk, wt)
+            if fc_layers.STACK_STOP:
+                sys.exit(1)  # the STOP line already said why and what to do
+            if not chain:
+                sys.exit("no unmerged layers; the trunk already is the top")
+            fc_core.sh(["git", "checkout", "-q", "--detach", chain[-1]], wt)
+            fc_worktree.ready_checkout(repo, wt, install=fc_core.project_config(proj).get("install"), generate=fc_core.project_config(proj).get("generate"))
+            print(f"stack top {chain[-1]} ({len(chain)} layers on {trunk}) checked out at:\n{wt}")
+        except (Exception, SystemExit):
+            # A failed first checkout must not strand a lease that nobody was told about.
+            if not existing and (plain.exists() or fc_worktree.slots(proj).get("top")):
+                try:
+                    release_top(repo, proj)
+                except (Exception, SystemExit) as err:
+                    fc_core.say(f"top: {err}; retry compose top --detach")
+            raise
