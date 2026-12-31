@@ -122,6 +122,8 @@ def adopt(repo, proj, trunk, source="local"):
     if trunk == "main" or trunk == fc_worktree.review_base(repo, fc_core.project_config(proj)):
         return f"the project branch {trunk!r} is also a base branch. Adopt requires a separate project branch. Nothing was moved"
     with fc_stackhold.stack_hold(proj, "adopting the layers"):
+        if why := fc_stack.head_problem(repo, proj):
+            return why
         names = fc_layers.layer_branches(repo, proj)
         if not names:
             return "there are no layers to adopt: `compose stack` builds them"

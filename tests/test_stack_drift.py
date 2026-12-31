@@ -349,6 +349,23 @@ class Adopt(unittest.TestCase):
         self.assertIn("requires a separate project branch", why)
         self.assertEqual((self.git.refs, self.git.calls), (before, []))
 
+    def test_adopt_from_a_task_or_layer_checkout_stops_before_fetch_or_ref_changes(self):
+        sh = self.git.sh
+
+        def git(cmd, *args, **kwargs):
+            if cmd[1:3] == ["branch", "--list"]:
+                return SimpleNamespace(stdout="\n".join(self.NAMES), returncode=0)
+            return sh(cmd, *args, **kwargs)
+
+        for branch in (self.TASKS[0], self.NAMES[0]):
+            self.git.on = branch
+            with self.subTest(branch=branch), mock.patch.object(fc.fc_core, "sh", git), \
+                    mock.patch.object(fc.fc_worktree, "own_branches", return_value=self.TASKS):
+                before = self.git.refs.copy()
+                self.assertIn(f"HEAD is on {branch}", self.adopt("origin"))
+                self.assertEqual(self.git.refs, before)
+                self.assertFalse(any(call[0] == "fetch" for call in self.git.calls))
+
     def test_the_task_branches_and_the_project_branch_follow_the_layers_and_the_last_task_takes_the_layer_head(self):
         self.assertEqual(self.adopt(), "")
         r = self.git.refs

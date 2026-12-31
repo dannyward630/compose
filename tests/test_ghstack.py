@@ -31,11 +31,28 @@ class OpenLayerChanges(unittest.TestCase):
     def test_an_open_layer_cannot_be_dropped_or_lose_its_learnings(self):
         rec = {"p-layer-01": ["learnings"], "p-layer-02": ["001"]}
         layers = [{"branch": b, "tasks": keys} for b, keys in rec.items()]
-        self.assertEqual(G.open_layer_changes(rec, list(rec), layers), "")
-        self.assertIn("drop open layer p-layer-01", G.open_layer_changes(rec, list(rec), layers[1:]))
+        self.assertEqual(G.open_layer_changes(rec, {"p-layer-01": "OPEN", "p-layer-02": "OPEN"}, layers), "")
+        self.assertIn("drop open layer p-layer-01", G.open_layer_changes(rec, {"p-layer-01": "OPEN", "p-layer-02": "OPEN"}, layers[1:]))
         moved = [{"branch": "p-layer-01", "tasks": ["002"]}, *layers[1:], {"branch": "p-layer-03", "tasks": ["learnings"]}]
-        self.assertIn("remove the learnings from open layer p-layer-01", G.open_layer_changes(rec, list(rec), moved))
-        self.assertEqual(G.open_layer_changes(rec, ["p-layer-02"], layers[1:]), "")
+        self.assertIn("remove the learnings from open layer p-layer-01", G.open_layer_changes(rec, {"p-layer-01": "OPEN", "p-layer-02": "OPEN"}, moved))
+        self.assertEqual(G.open_layer_changes(rec, {"p-layer-01": "CLOSED", "p-layer-02": "OPEN"}, layers[1:]), "")
+
+    def test_displacing_a_layer_with_an_unknown_pr_state_stops_but_a_confirmed_absence_does_not(self):
+        rec = {"p-layer-01": ["learnings"]}
+        kept = [{"branch": "p-layer-01", "tasks": ["learnings"]}]
+        for rc, stdout, stderr, state in ((1, "", "HTTP 503", "UNKNOWN"), (0, "bad json", "", "UNKNOWN"),
+                                          (1, "", "Could not resolve to a PullRequest", "UNKNOWN"),
+                                          (1, "", "no pull requests found for branch", "ABSENT")):
+            with self.subTest(state=state, stdout=stdout), mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], rc, stdout, stderr)):
+                looked_up = G.layer_pr_state(Path("."), "p-layer-01")
+                self.assertEqual(looked_up, state)
+                states = {"p-layer-01": looked_up}
+                self.assertEqual(G.open_layer_changes(rec, states, kept), "")
+                why = G.open_layer_changes(rec, states, [])
+                if state == "UNKNOWN":
+                    self.assertIn("its PR state could not be read", why)
+                else:
+                    self.assertEqual(why, "")
 
 
 class Restack(unittest.TestCase):

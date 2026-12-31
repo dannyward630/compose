@@ -56,17 +56,36 @@ def held_stacks(wt, numbers):
             seen |= {pr["number"] for pr in s["pull_requests"]}
     return out
 
-def open_layer_changes(recorded, open_layers, layers):
-    """Why a rebuild cannot change the shape of an open stack, or "" when it can."""
+def layer_pr_state(wt, branch):
+    """GitHub's state of a layer PR, ABSENT when GitHub confirms there is none, or UNKNOWN when the lookup failed."""
+    p = subprocess.run(["gh", "pr", "view", branch, "--json", "state"], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if p.returncode:
+        error = (p.stderr or p.stdout).lower()
+        return "ABSENT" if "no pull requests found" in error else "UNKNOWN"
+    try:
+        state = json.loads(p.stdout).get("state")
+    except (ValueError, AttributeError):
+        return "UNKNOWN"
+    return state if state in ("OPEN", "CLOSED", "MERGED") else "UNKNOWN"
+
+
+def open_layer_changes(recorded, states, layers):
+    """Why a rebuild cannot drop an open layer or its learnings, or "" when it can."""
     planned = {layer["branch"]: layer["tasks"] for layer in layers}
-    for branch in open_layers:
+    for branch, keys in recorded.items():
+        state = states[branch]
+        if state not in ("OPEN", "UNKNOWN"):
+            continue
         if branch not in planned:
-            change = "drop open layer"
-        elif "learnings" in recorded[branch] and "learnings" not in planned[branch]:
-            change = "remove the learnings from open layer"
+            change = "drop"
+        elif "learnings" in keys and "learnings" not in planned[branch]:
+            change = "remove the learnings from"
         else:
             continue
-        return (f"the rebuild would {change} {branch}. Nothing was pushed. "
+        if state == "UNKNOWN":
+            return (f"the rebuild would {change} layer {branch}, but its PR state could not be read. "
+                    "Nothing was pushed. Retry once GitHub can confirm its state")
+        return (f"the rebuild would {change} open layer {branch}. Nothing was pushed. "
                 "Check the PR stack and reconcile it with `compose stack --adopt origin` before submitting again")
     return ""
 
