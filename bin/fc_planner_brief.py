@@ -123,9 +123,11 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
 6. Design stories (label Design) go to the designer: report the hand-off in one line. Cut code stories.
 
 7. Learnings: for each finding the product owner answered and each connection that took real work to find, write a trail learning in the
-   project worktree with `trail note --title "<what it was about>" -m "<the learning and why>" --touches <files it is about>`
-   (`--anyway` and no `--touches` when it names no code). A learning that turned out wrong is never edited: write a new one with
-   `--replaces <its file name in .trail/learnings/>`. A routine connection the index finds again is no learning.
+   project worktree. Read `trail note --help` first. Run `trail note --title "<what it was about>" -m "<the learning and why>"`.
+   Add `--touches <comma-separated files>` when it names code. Otherwise omit it and add `--anyway` only if the help lists it.
+   Never edit a wrong learning. Write a new one and add `--replaces <old file name in .trail/learnings/>` only if the help lists it.
+   Otherwise start the new body with "Replaces <old file name>: <why>". The old note stays active on those versions.
+   A routine connection the index finds again is no learning.
 
 8. Report the cut with each story's task issue ids. Your last step is `compose ground end --project {slug}`: it commits the learnings and deletes the index.
    Story planners running in parallel share the feature's one index: only the last of them (or the team lead, once all report) runs `ground end`.
