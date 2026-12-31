@@ -265,6 +265,11 @@ def herdr_manager_record(proj):
     except (OSError, json.JSONDecodeError):
         return {}
 
+def driver(proj):
+    """Who drives the project, as `compose usage` names it and the `clean` line keeps it: what its manager record says of the session, no more; None without one."""
+    rec = herdr_manager_record(proj)
+    return {k: rec[k] for k in ("session", "herdr", "id", "conversation") if rec.get(k)} if rec.get("session") else None
+
 def herdr_name():
     """The herdr session this pane is in; herdr's unnamed one is `default`, as `herdr session list` calls it."""
     return os.environ.get("HERDR_SESSION") or "default"

@@ -64,22 +64,32 @@ def prs(proj, repo, gh_repo, feature, titles):
                     "risk": risk(text.get("body")), "summary": one_line(section(text.get("body"), "Why") or section(text.get("body"), "Summary"), SUMMARY_CHARS)})
     return out
 
-def gh_states(gh_repo, numbers):
-    """{PR number: {state, review}} for exactly the numbers asked, in one GitHub GraphQL call (an alias per PR, so an old PR is found
-    as surely as a new one); {} when gh cannot say."""
+def gh_answer(gh_repo, numbers):
+    """({PR number: {state, review}}, why there is none) for exactly the numbers asked, in one GitHub GraphQL call (an alias per PR, so an
+    old PR is found as surely as a new one). `why` is "" with an answer or nothing to ask, else `missing` (no gh), `signed_out` (gh has no
+    sign-in, or GitHub refuses it) or `no_answer`."""
     owner, _, name = (gh_repo or "").partition("/")
     if not owner or not name or not numbers:
-        return {}
+        return {}, ""
     fields = " ".join(f"p{int(n)}: pullRequest(number: {int(n)}) {{ number state isDraft reviewDecision }}" for n in dict.fromkeys(numbers))
     query = f"query($o: String!, $n: String!) {{ repository(owner: $o, name: $n) {{ {fields} }} }}"
     try:
         p = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}", "-F", f"o={owner}", "-F", f"n={name}"],
                            capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+        if p.returncode == 4 or "HTTP 401" in p.stderr:  # 4: nobody is signed in
+            return {}, "signed_out"
         found = ((json.loads(p.stdout) or {}).get("data") or {}).get("repository") or {} if p.stdout.strip() else {}
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return {}
-    return {r["number"]: {"state": "draft" if r.get("isDraft") and r.get("state") == "OPEN" else (r.get("state") or "").lower(),
+    except FileNotFoundError:
+        return {}, "missing"
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        return {}, "no_answer"
+    known = {r["number"]: {"state": "draft" if r.get("isDraft") and r.get("state") == "OPEN" else (r.get("state") or "").lower(),
                           "review": (r.get("reviewDecision") or "").lower()} for r in found.values() if isinstance(r, dict) and r.get("number")}
+    return known, "" if known else "no_answer"
+
+def gh_states(gh_repo, numbers):
+    """`gh_answer` without the reason: {} when gh cannot say."""
+    return gh_answer(gh_repo, numbers)[0]
 
 def cost(repo, proj, rows):
     """What the project cost: `real`, every dollar OpenRouter billed for its runs, verifies and teammates and nothing else (fc_spend.bill), and
@@ -253,7 +263,7 @@ def project_view(repo, proj, live=False, full=False):
         for p in stack:
             p["body"] = (texts.get(p["branch"]) or {}).get("body") or ""
     if live:
-        known = gh_states(gh_repo, [p["number"] for p in stack])
+        known, silent = gh_answer(gh_repo, [p["number"] for p in stack])
         for p in stack:
             p.update(known.get(p["number"]) or {"state": "", "review": ""})
     base = fc_background.linear_url(repo, "X")[:-1]  # the organization's issue page, "" when the link names no project
@@ -263,7 +273,9 @@ def project_view(repo, proj, live=False, full=False):
     return {"project": proj.name, "worktree": str(repo), "repo": gh_repo, **more,
             "feature": {"id": feature, "title": titles[feature], "url": fc_background.linear_url(repo, feature) if feature else ""},
             "tasks": {"total": len(tasks), "done": sum(1 for t in tasks if fc_tasks.linear_done(t)), "states": states},
-            "prs": stack, "issues": issues}
+            "prs": stack, **({"github": silent} if live else {}), "issues": issues}
+
+SILENT = {"missing": "gh is not installed (brew install gh)", "signed_out": "gh is signed out (gh auth login)", "no_answer": "GitHub did not answer"}
 
 def line(p):
     """The text form of one PR: `#289 owner/repo  title  [JOB-12]  Medium  <linear page>`."""
@@ -390,3 +402,5 @@ def cmd_fleet(a):
         print(f"{v['project']}  [{f['id']}]: {f['title']}  {v['tasks']['done']}/{v['tasks']['total']} tasks done  {f['url']}".rstrip())
         for p in v["prs"]:
             print(f"  {line(p)}")
+        if v.get("github"):
+            print(f"  no PR states: {SILENT[v['github']]}")

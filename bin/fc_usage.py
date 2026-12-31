@@ -5,7 +5,7 @@ their price (fc_cost.UNIT), for each piece today and, with --manager, for a mana
 import argparse, contextlib, json, re, sys, threading, time
 from pathlib import Path
 
-import fc_config, fc_core, fc_cost, fc_history, fc_limits, fc_repos, fc_spend, fc_tasks
+import fc_config, fc_core, fc_cost, fc_herdr, fc_history, fc_limits, fc_repos, fc_spend, fc_tasks
 
 KINDS = ("lead", "plan", "design", "test", "build", "review", "verify", "other")  # in the order printed
 
@@ -63,8 +63,10 @@ def work(repo, name, day, left, asked=None):
             _left_out(left, slug, asked, slug, name)
             continue
         if total["kinds"] or total["uncounted"] or used["today"] or used["uncounted"]:
-            gone = not proj and (lines.get(slug) or [{}])[-1].get("kind") != "clean"  # no line says what its folder held
-            out.append({"project": slug, "worktree": worktree and str(worktree), "repo": name, "title": title, "today": today, "total": total, "used": used, "partial": gone})
+            last = (lines.get(slug) or [{}])[-1]
+            gone = not proj and last.get("kind") != "clean"  # no line says what its folder held
+            drove = fc_herdr.driver(proj) if proj else None if gone else last.get("manager")
+            out.append({"project": slug, "worktree": worktree and str(worktree), "repo": name, "title": title, "manager": drove, "today": today, "total": total, "used": used, "partial": gone})
     return out
 
 
@@ -111,11 +113,25 @@ def manager(text):
     return key, agent, session
 
 
+def _session_id(session):
+    """The id of a conversation given as one, or as its log's path."""
+    return session.rsplit("/", 1)[-1].removesuffix(".jsonl")
+
+
+def _name_drivers(found, asked):
+    """Add to each piece's `manager` the `key` of the --manager argument that names its conversation. The pane is not looked at: its
+    number is given out again."""
+    keys = {(agent, _session_id(session)): key for key, agent, session in asked}
+    for piece in found:
+        held = (piece["manager"] or {}).get("conversation")
+        if isinstance(held, dict) and (key := keys.get((held.get("agent"), _session_id(str(held.get("value")))))) is not None:
+            piece["manager"] = {**piece["manager"], "key": key}
+
+
 def _manager_used(agent, session, day):
     """What one conversation used on the day; None when it cannot be counted. `session` is an id or a log's path, of which only
     the file's name is used: the log is looked up under Claude Code's own folder, by an id that is safe in a file name."""
-    sid = session.rsplit("/", 1)[-1]
-    sid = sid[:-len(".jsonl")] if sid.endswith(".jsonl") else sid
+    sid = _session_id(session)
     if agent != "claude" or not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
         return None
     try:
@@ -141,6 +157,7 @@ def cmd_usage(a):
         found = None
         _left_out(left, "the spend")
     managers = [{"key": key, "used": _manager_used(agent, session, day)} for key, agent, session in (a.manager or ()) if a.json]
+    _name_drivers(found or [], a.manager or ())
     asking.join()
     limits = answered[0] if answered else {"subscriptions": [], "openrouter": None}
     if a.json:

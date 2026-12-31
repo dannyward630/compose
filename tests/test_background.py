@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, json, os, tempfile, unittest
+import io, json, os, subprocess, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -256,8 +256,15 @@ class FleetView(unittest.TestCase):
         argv = run.call_args.args[0]
         self.assertEqual(argv[:3], ["gh", "api", "graphql"])
         self.assertIn("p41: pullRequest(number: 41)", argv[4])
-        with mock.patch.object(fc_fleetview.subprocess, "run", side_effect=OSError("no gh")):
-            self.assertEqual([p["state"] for p in fc_fleetview.project_view(self.wt, self.proj, live=True)["prs"]], ["", ""])
+        self.assertEqual(v["github"], "")
+        ended = lambda code, stderr="", stdout="": {"return_value": SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)}
+        for how, why in (({"side_effect": FileNotFoundError("gh")}, "missing"), (ended(4, "To get started with GitHub CLI, please run:  gh auth login"), "signed_out"),
+                         (ended(1, "gh: Bad credentials (HTTP 401)", '{"message": "Bad credentials"}'), "signed_out"), (ended(1, "error connecting to api.github.com"), "no_answer"),
+                         ({"side_effect": subprocess.TimeoutExpired("gh", 20)}, "no_answer"), (ended(0, "", "[]"), "no_answer")):
+            with mock.patch.object(fc_fleetview.subprocess, "run", **how):
+                v = fc_fleetview.project_view(self.wt, self.proj, live=True)
+            self.assertEqual(([p["state"] for p in v["prs"]], v["github"]), (["", ""], why))
+        self.assertNotIn("github", fc_fleetview.project_view(self.wt, self.proj))
 
     def test_workspaces_lists_each_one_with_its_repositories_and_the_active_one(self):
         here = Path(tempfile.mkdtemp())

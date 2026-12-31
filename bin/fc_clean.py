@@ -131,7 +131,7 @@ def remove_project(main_repo, name, wt, proj, pbranch, force=False):
     a slot), and delete its branch and its change-of-course refs. What only its folder says of its cost goes to the history first. `force` closes the tabs of unfinished teammates too."""
     fc_worktree.stop_listeners_under(wt)
     close_space(proj, name, force)  # while its record is still in the worktree
-    share = fc_spend.folder_share(proj, main_repo)
+    share, manager = fc_spend.folder_share(proj, main_repo), fc_herdr.driver(proj)
     if fc_worktree.is_slot(main_repo, wt):  # back to the pool with its installs; the branch is let go first so it can be deleted
         fc_core.sh(["git", "checkout", "-q", "--detach"], wt, check=False)
         fc_worktree.release_slot(main_repo, wt, own=name)
@@ -140,7 +140,7 @@ def remove_project(main_repo, name, wt, proj, pbranch, force=False):
     if wt.exists() and not fc_worktree.is_slot(main_repo, wt):
         shutil.rmtree(wt, ignore_errors=True)
     if share and not proj.exists():  # a folder that stayed still counts for itself
-        fc_history.record(proj, main_repo, "clean", folder=share)
+        fc_history.record(proj, main_repo, "clean", folder=share, manager=manager)
     fc_core.sh(["git", "worktree", "prune"], main_repo, check=False)
     fc_core.sh(["git", "branch", "-D", pbranch], main_repo, check=False)
     refs = fc_core.sh(["git", "for-each-ref", "--format=delete %(refname)", f"refs/compose/{name}/", f"refs/compose/replaced/{name}/"],

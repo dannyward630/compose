@@ -38,6 +38,8 @@ def line(project, kind, at=NOON, **fields):
 
 
 class Usage(unittest.TestCase):
+    SEAT = {"session": "w1:p1", "herdr": "s", "since": "10:00", "conversation": {"agent": "claude", "value": "ab-1"}}
+
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp()).resolve()
         self.projects, self.lines, self.mates = {}, [], {}
@@ -145,16 +147,17 @@ class Usage(unittest.TestCase):
         self.assertEqual((got["gone"]["worktree"], got["gone"]["title"]), (None, "gone"))
 
     def test_what_a_cleaned_folder_held_stays_in_the_totals_and_an_unkept_one_is_partial(self):
-        self.project("a", ["001", "002"], {"002": {"cost": 4, "model": PAID}, "001": {"cost": 3, "model": "pi:openai-codex/gpt-6", "log": [
+        self.project("a", ["001", "002"], {"manager": self.SEAT, "002": {"cost": 4, "model": PAID}, "001": {"cost": 3, "model": "pi:openai-codex/gpt-6", "log": [
             {"usage": {"cost": 1}, "fallback": {"from": PAID, "to": "pi:openai-codex/gpt-6"}}, {"usage": {"cost": 2}}]}})
         self.lines = [line("a", "task", task="001", cost=3), line("a", "verify-end", BEFORE, cost=1, rounds=2)]
         self.mates["a"] = [mate("planner", BEFORE, tokens(3_000_000), tokens(1_000_000), used=5), mate("fix-3", NOON, None)]
         stood, proj = self.work()["a"], self.projects["a"][1]
-        figures = lambda entry: [entry[k] for k in ("today", "total", "used")]
+        figures = lambda entry: [entry[k] for k in ("today", "total", "used", "manager")]
         with mock.patch.object(fc_history, "path", lambda: self.repo / "history.jsonl"):
-            fc_history.record(proj, self.repo, "clean", folder=fc_spend.folder_share(proj, self.repo))
+            fc_history.record(proj, self.repo, "clean", folder=fc_spend.folder_share(proj, self.repo), manager=fc_usage.fc_herdr.driver(proj))
         del self.projects["a"]
         self.assertEqual((stood["partial"], self.work()["a"]["partial"]), (False, True))  # cleaned by an older compose: only its lines are left
+        self.assertEqual((stood["manager"], self.work()["a"]["manager"]), ({k: self.SEAT[k] for k in ("session", "herdr", "conversation")}, None))
         self.lines.append(json.loads((self.repo / "history.jsonl").read_text()))
         a = self.work()["a"]
         self.assertEqual((figures(a), a["partial"]), (figures(stood), False))
@@ -163,6 +166,15 @@ class Usage(unittest.TestCase):
         self.assertEqual((a["total"], a["today"]["list"], a["used"]["uncounted"]), (stood["total"], 0, 0))
         self.lines.append(line("a", "task", cost=1))  # a project of the same name, whose folder went without a clean
         self.assertTrue(self.work()["a"]["partial"])
+
+    def test_work_names_the_asked_manager_whose_conversation_drove_it(self):
+        self.project("a", results={"manager": self.SEAT})
+        self.project("b", results={"manager": {"session": "w1:p1"}})
+        self.lines = [line(p, "task", cost=1) for p in "abc"]
+        keys = lambda *asked: {w["project"]: w["manager"] and w["manager"].get("key") for w in self.run_usage(True, None, managers=[fc_usage.manager(t) for t in asked])["work"]}
+        self.assertEqual(keys("s/p=claude:ab-1"), {"a": "s/p", "b": None, "c": None})
+        self.assertEqual(keys("s/q=claude:new", "s/q=claude:/logs/ab-1.jsonl")["a"], "s/q")  # one it held before a /clear, by its log
+        self.assertEqual(keys("s/p=codex:ab-1", "s/p=claude:other")["a"], None)
 
     def test_kind(self):
         for role, kind in {"orchestrator": "lead", "planner-9": "plan", "design-003": "design", "tests-1": "test", "builder": "other",
