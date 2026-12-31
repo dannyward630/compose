@@ -13,10 +13,10 @@ import fc_config
 TYPES = {"Backlog": "backlog", "Todo": "unstarted", "Planning": "unstarted", "In Progress": "started", "In Review": "started", "Done": "completed"}
 _OURS = {c.lower(): c for c in TYPES}
 
-def table(states=None):
+def table():
     """{compose's name: [the team's names, the one compose writes first]} from the config, checked: an unknown state, a name that is no
-    text, and a name standing for two states each stop the command with the line to fix. `states` is another workspace's `linear_states`."""
-    raw, out, seen = fc_config.LINEAR_STATES if states is None else states, {}, {}
+    text, and a name standing for two states each stop the command with the line to fix."""
+    raw, out, seen = fc_config.LINEAR_STATES, {}, {}
     where = f"{fc_config.CONFIG_PATH}: linear_states"
     if not isinstance(raw, dict):
         sys.exit(f"{where} must be an object of {{compose's state: the team's name, or a list of names}}, not {raw!r}")
@@ -81,9 +81,9 @@ def _walk(value, tab, by):
             else:
                 _walk(v, tab, by)
 
-def read(data, states=None):
+def read(data):
     """An answer from Linear with every issue's `state` and every team's `states` under compose's names; unchanged with no `linear_states`."""
-    tab = table(states)
+    tab = table()
     if tab:
         _walk(data, tab, {n.lower(): ours for ours, own in tab.items() for n in own})
     return data

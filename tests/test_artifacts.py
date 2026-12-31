@@ -103,11 +103,10 @@ class Projects(unittest.TestCase):
         self.assertEqual(set(got[0]["links"][0]), {"kind", "title", "url", "main", "at"})
 
     def live(self, answer, key="k", pulls=None, managers=()):
-        """What `--live` prints with `answer`: Linear's issues as {id: (title, state name, type, parent, labels)}, or the error it gives. `key` is each workspace's, or
-        {workspace: key}; `pulls` is what GitHub says."""
-        def gql(query, variables, key, states):
+        """What `--live` prints with `answer`: Linear's issues as {id: (title, state name, type, parent, labels)}, or the error it gives; `pulls` is what GitHub says."""
+        def gql(query, variables):
             f = variables["filter"]
-            self.asked.append((key, states, f))
+            self.asked.append(f)
             if isinstance(answer, BaseException):
                 raise answer
             ids, parents = ({i for part in f.get("or", [f]) for i in (part.get("parent", {}) if of else part).get("id", {}).get("in", [])} for of in (False, True))
@@ -116,7 +115,7 @@ class Projects(unittest.TestCase):
             at = int(variables["after"] or 0)  # two in a page
             return {"issues": {"nodes": nodes[at:at + 2], "pageInfo": {"hasNextPage": at + 2 < len(nodes), "endCursor": str(at + 2)}}}
         self.asked = []
-        with mock.patch.object(fc_linearapi, "linear_gql", gql), mock.patch.object(fc_signlinear, "token", side_effect=lambda _, ws: key.get(ws) if isinstance(key, dict) else key), \
+        with mock.patch.object(fc_linearapi, "linear_gql", gql), mock.patch.object(fc_config, "LINEAR_KEY", key), \
                 mock.patch.object(fc_fleetview, "gh_answer", return_value=(pulls or {}, "")) as self.gh:
             return self.run_cmd(managers, live=True)
 
@@ -127,14 +126,14 @@ class Projects(unittest.TestCase):
         self.project("twin", "")
         before = {p: p.read_text() for _, proj in self.projects.values() for p in proj.rglob("*.json")}
         got = self.live(self.NOW, pulls={9: {"state": "merged", "review": ""}})
-        self.assertEqual([f for _, _, f in self.asked], [{"or": [{"id": {"in": ["JOB-1", "JOB-12", "JOB-5", "JOB-7", "JOB-8"]}}, {"parent": {"id": {"in": ["JOB-1"]}}}]}] * 2)  # and its second page
+        self.assertEqual(self.asked, [{"or": [{"id": {"in": ["JOB-1", "JOB-12", "JOB-5", "JOB-7", "JOB-8"]}}, {"parent": {"id": {"in": ["JOB-1"]}}}]}] * 2)  # and its second page
         self.gh.assert_called_once_with("acme/shop", [9])
         self.assertEqual((got["linear"], got["projects"][0]["linear"], abs(got["read_at"] - time.time()) < 5), ("", "", True))
         shop = got["projects"][0]
         self.assertEqual(shop["tickets"], [{"id": "JOB-1", "title": "New name", "status": "In Progress", "url": LINEAR + "/issue/JOB-1", "feature": True},
                                            {"id": "JOB-5", "title": "Story", "status": "Done", "url": LINEAR + "/issue/JOB-5", "feature": False}])
         self.assertEqual([(x["title"], x.get("status", "-"), x.get("done")) for x in shop["links"]],
-                         [("Figma file", "-", None), ("Seven", "Todo", None), ("JOB-8", None, None), ("shop#8", "-", None), ("x#3", "-", None), ("JOB-1", None, None), ("Parse the page", "-", None),
+                         [("Figma file", "-", None), ("Seven", "Todo", None), ("JOB-8", None, None), ("shop#8", "-", None), ("x#3", "-", None), ("JOB-1", "-", None), ("Parse the page", "-", None),
                           ("Parse", "Canceled", True), ("shop#9", "-", True)])
         self.assertEqual({p: p.read_text() for p in before}, before)
 
@@ -148,19 +147,30 @@ class Projects(unittest.TestCase):
         link.write_text(json.dumps({"feature": "JOB-1", "stories": ["JOB-5"]}))  # the others are other projects'
         self.assertEqual(stories({**added, **{"JOB-5": self.NOW["JOB-5"]}}), ["JOB-1", "JOB-5"])
 
-    def test_each_repo_is_read_with_the_door_of_its_workspace(self):
-        self.project("shop", "")
+    def test_nothing_is_asked_about_a_project_of_another_workspace(self):
+        self.project("shop", f"{LINEAR}/issue/JOB-7")
+        log = Path.home() / ".claude" / "projects" / "a" / "ab-1.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text(claude(f"{LINEAR}/issue/JOB-7"))
         held = {"work": {"Acme/Shop": "/code/shop"}}
-        config = {"workspace": "own", "linear_states": {"Done": "Out"}, "workspaces": {"own": {}, "work": {"linear_states": {"Done": "Staged"}}}}
-        with mock.patch.object(fc_fleetview.fc_repos, "read_all", return_value=held), mock.patch.object(fc_config, "read_config", return_value=config), mock.patch.object(fc_config, "WORKSPACE", "own"):
-            self.assertEqual(self.live(self.NOW, {"own": "k1", "work": "k2"})["linear"], "")
-            self.assertEqual({(key, str(states)) for key, states, _ in self.asked}, {("k2", "{'Done': 'Staged'}")})
-            held["own"] = held["work"]  # the active one before another
-            self.live(self.NOW, {"own": "k1", "work": "k2"})
-            self.assertEqual({key for key, _, _ in self.asked}, {"k1"})
-            del held["own"]
-            got = self.live(self.NOW, {"own": "k1"})
-            self.assertEqual((got["linear"], got["projects"][0]["linear"], self.asked), ("missing_key", "missing_key", []))
+        with mock.patch.object(fc_fleetview.fc_repos, "read_all", return_value=held), mock.patch.object(fc_config, "WORKSPACE", "own"):
+            with mock.patch.object(fc_config, "LINEAR_KEY", "k"), mock.patch.object(fc_signlinear, "post") as post, mock.patch.object(fc_linearapi, "door") as door, \
+                    mock.patch.object(fc_fleetview, "gh_answer", return_value=({}, "")):
+                got = self.run_cmd([("k", "claude", "ab-1")], live=True)
+            self.assertEqual((post.call_count, door.call_count), (0, 0))
+            [shop] = got["projects"]
+            self.assertEqual((got["linear"], shop["linear"], "tickets" in shop), ("other_workspace", "other_workspace", False))
+            self.assertFalse([x for x in shop["links"] + got["managers"][0]["links"] if "status" in x])
+            self.wt = Path(tempfile.mkdtemp())  # beside it, one of the active workspace: only that one is asked about
+            self.project("till", "")
+            theirs = self.wt
+            with mock.patch.object(fc_fleetview.fc_repos, "repo_name", side_effect=lambda wt: "own/till" if wt == theirs else "acme/shop"), \
+                    mock.patch.object(fc_core, "read_link", side_effect=lambda wt: {"project": f"https://linear.app/{'own' if wt == theirs else 'acme'}/project/x"}):
+                got = self.live(self.NOW)
+                self.assertEqual((got["linear"], [p["linear"] for p in got["projects"]]), ("no_answer", ["other_workspace", "no_answer"]))  # a failure is named first
+                self.assertNotIn("JOB-7", str(self.asked))
+            held["own"] = held["work"]  # recorded under the active one too
+            self.assertEqual(self.live(self.NOW)["projects"][0]["linear"], "")
 
     def test_a_silent_linear_is_named_and_gives_no_tickets(self):
         self.project("shop", f"{LINEAR}/issue/JOB-7")
@@ -183,7 +193,7 @@ class Projects(unittest.TestCase):
         self.project("shop", " ".join(f"{LINEAR}/issue/JOB-{n}" for n in range(20, 32)))
         with mock.patch.dict(fc_signlinear.TOKENS, {"k": "own"}):
             self.live(self.NOW)
-        parts = [f for _, _, f in self.asked]
+        parts = self.asked
         self.assertEqual(sorted(len(f["id"]["in"]) for f in parts if "id" in f), [5, 10])
         self.assertIn({"parent": {"id": {"in": ["JOB-1"]}}}, parts)
 

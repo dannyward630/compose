@@ -7,7 +7,7 @@ import concurrent.futures, contextlib, itertools, json, os, re, time, urllib.par
 from pathlib import Path
 from types import SimpleNamespace
 
-import fc_auth, fc_config, fc_core, fc_fleetview, fc_framelink, fc_linearapi, fc_linearwait, fc_repos, fc_sessions, fc_signlinear, fc_tasks, fc_transcript, fc_usage
+import fc_config, fc_core, fc_fleetview, fc_framelink, fc_linearapi, fc_linearwait, fc_repos, fc_sessions, fc_signlinear, fc_tasks, fc_transcript, fc_usage
 
 FIRST = 200 << 20  # bytes of a conversation's end that the first read takes
 UNUSED = 14 * 86400  # seconds after which a link, or a file of what was read, goes
@@ -249,40 +249,39 @@ def _together(fn, things):
         return list(pool.map(lambda thing: fc_linearwait.within(SECONDS, lambda: fn(thing)), things))
 
 
-def _workspace_of(view, held):
-    """The workspace a project's repo is recorded under, the active one before another and when there is none."""
+def _elsewhere(view, held):
+    """Whether a project's repo is recorded under another workspace and not the active one, whose Linear is then never asked about it."""
     names = [w for w, repos in held.items() if any(fc_repos.same(name, view["repo"]) for name in repos)]
-    return fc_config.WORKSPACE if fc_config.WORKSPACE in names or not names else names[0]
+    return bool(names) and fc_config.WORKSPACE not in names
 
 
-def _rows(filter, key, states):
+def _rows(filter):
     """Every issue that passes the filter."""
     out, after = [], None
     while True:
-        page = fc_linearapi.linear_gql(TICKETS, {"filter": filter, "after": after}, key, states)["issues"]
+        page = fc_linearapi.linear_gql(TICKETS, {"filter": filter, "after": after})["issues"]
         out += page["nodes"]
         if not page["pageInfo"]["hasNextPage"]:
             return out
         after = page["pageInfo"]["endCursor"]
 
 
-def _linear(workspace, wanted, features):
+def _linear(wanted, features):
     """({identity: ticket} of the wanted issues and the children of the features as Linear has them now, why there is none), the reason named as
-    fc_fleetview.gh_answer does. It asks with the workspace's own key or sign-in, and only reads: one question with a key; a browser sign-in's
+    fc_fleetview.gh_answer does. It asks with the active workspace's key or sign-in, and only reads: one question with a key; a browser sign-in's
     tool takes few tickets at once, so then several at the same time."""
     ids, parents, now = (*(sorted({i.partition("/")[2] for i in some}) for some in (wanted, features)), {})
     if not ids:
         return {}, ""
     try:
-        if not (key := fc_signlinear.token(fc_auth.read_auth(fc_config.AUTH_PATH), workspace)):
-            return {}, "signed_out" if fc_signlinear.ended(fc_config.AUTH_PATH, workspace) else "missing_key"
-        states = fc_config.settings({**fc_config.read_config(), "workspace": workspace})[1].get("linear_states") or {}
+        if not fc_config.LINEAR_KEY:
+            return {}, "signed_out" if fc_signlinear.ended(fc_config.AUTH_PATH, fc_config.WORKSPACE) else "missing_key"
         by_id, by_parent = (lambda some: {"id": {"in": some}}), (lambda some: {"parent": {"id": {"in": some}}})
-        if key in fc_signlinear.TOKENS:
+        if fc_linearapi.signed_in():
             asked = [by(some[at:at + SIGNED_IN_BATCH]) for by, some in ((by_id, ids), (by_parent, parents)) for at in range(0, len(some), SIGNED_IN_BATCH)]
         else:
             asked = [{"or": [by_id(ids), by_parent(parents)]} if parents else by_id(ids)]
-        for row in itertools.chain(*_together(lambda filter: _rows(filter, key, states), asked)):
+        for row in itertools.chain(*_together(_rows, asked)):
             [(_, identity, _, url)] = links(row["url"])
             now[identity] = {"id": row["identifier"], "title": fc_fleetview.one_line(row["title"], TITLE_CHARS) or row["identifier"], "status": fc_tasks.state_name(row["state"]), "url": url,
                              "done": row["state"]["type"] in ("completed", "canceled", "duplicate"), "parent": (row["parent"] or {}).get("identifier"), "story": any(l["name"] == "Story" for l in row["labels"]["nodes"])}
@@ -323,32 +322,26 @@ def _over(views, urls):
 
 def cmd_artifacts(a):
     """Print the links of the folders' projects and of the managers' conversations as JSON. With --live, Linear is asked how the tickets are
-    now, each workspace for its own repos, and GitHub which PRs are over, all at once; nothing of it is written anywhere."""
+    now, for the active workspace's repos alone, and GitHub which PRs are over, both at once; nothing of it is written anywhere."""
     views, _ = fc_fleetview.several(SimpleNamespace(repos=a.repos or ()))
-    titles, now, over, out, silent = {}, {}, set(), {}, {}
+    titles, now, over, out, silent = {}, {}, set(), {}, ""
     for v in views:
         titles.update(_or_empty(_titles, v))
     projects = [(v, _or_empty(_project, v, titles), _or_empty(_drawn, v)) for v in views]
     managers = [(key, _or_empty(conversation, agent, session)) for key, agent, session in a.manager or ()]
     _prune()
     issue = lambda k, x: k[0] == "linear" and "/issue/" in x["url"]
-    orgs, held = {}, fc_repos.read_all()
-    for v, _, drawn in projects:
-        if drawn:
-            orgs.setdefault(drawn[0].partition("/")[0], _workspace_of(v, held))
-    workspace = lambda identity: orgs.get(identity.partition("/")[0], fc_config.WORKSPACE)  # that of the projects of the same organization in Linear
+    org, held = lambda identity: identity.partition("/")[0], fc_repos.read_all()
+    away = [_elsewhere(v, held) for v in views]
+    ours = {org(drawn[0]) for (_, _, drawn), other in zip(projects, away) if drawn and not other}  # a ticket in any other Linear is not asked about
     if a.live:
         found = [x for _, linked, *_ in (*projects, *managers) for x in linked]
-        wanted, features = {}, {drawn[0] for _, _, drawn in projects if drawn}
-        for identity in {i for _, _, drawn in projects for i in drawn} | {k[1] for k, x in found if issue(k, x)}:
-            wanted.setdefault(workspace(identity), set()).add(identity)
-        with concurrent.futures.ThreadPoolExecutor(len(wanted) + 1) as pool:
+        asked = [drawn for (_, _, drawn), other in zip(projects, away) if drawn and not other]
+        wanted = {i for drawn in asked for i in drawn} | {k[1] for k, x in found if issue(k, x) and org(k[1]) in ours}
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
             github = pool.submit(_or_empty, _over, views, [x["url"] for k, x in found if k[0] == "github"])
-            answers = {w: pool.submit(_linear, w, ids, ids & features) for w, ids in wanted.items()}
+            now, silent = _linear(wanted, {drawn[0] for drawn in asked})
         over = set(github.result())
-        for w, answer in answers.items():
-            got, silent[w] = answer.result()
-            now.update(got)
     def current(linked, shown=()):
         """The links but for what is shown elsewhere, with what is known now; what is done goes to the end."""
         out = []
@@ -358,21 +351,22 @@ def cmd_artifacts(a):
             x, ticket = {**x, "title": titles.get(k) or x["title"]}, now.get(k[1]) if issue(k, x) else None
             if ticket:
                 x.update(title=ticket["title"], status=ticket["status"])
-            elif issue(k, x) and silent.get(workspace(k[1])) == "":  # archived, gone, or another organization's
+            elif a.live and issue(k, x) and not silent and org(k[1]) in ours:  # archived or gone
                 x["status"] = None
             if ticket and ticket["done"] or k[0] == "github" and k[1] in over:
                 x["done"] = True
             out.append(x)
         return sorted(out, key=lambda x: "done" in x)
-    def project(v, linked, drawn):
+    def project(v, linked, drawn, other):
         out = {"project": v["project"], "worktree": v["worktree"]}
         if a.live:
-            out["linear"] = (silent[workspace(drawn[0])] or ("" if drawn[0] in now else "no_answer")) if drawn else ""  # "" too with nothing to ask
-        if drawn and drawn[0] in now:
+            out["linear"] = "" if not drawn else "other_workspace" if other else silent or ("" if drawn[0] in now else "no_answer")  # "" too with nothing to ask
+        if drawn and not other and drawn[0] in now:
             drawn = [drawn[0], *_or_empty(_stories, v, drawn[0], now)]
             out["tickets"] = [{**{k: now[i][k] for k in ("id", "title", "status", "url")}, "feature": i == drawn[0]} for i in drawn]
         return {**out, "links": current(linked, drawn)}
-    printed = [project(*p) for p in projects]
+    printed = [project(*p, other) for p, other in zip(projects, away)]
     if a.live:
-        out = {"linear": next(filter(None, [p["linear"] for p in printed] or silent.values()), ""), "read_at": int(time.time())}
+        why = sorted(filter(None, [p["linear"] for p in printed] or [silent]), key=lambda w: w == "other_workspace")  # a failure before what was left out on purpose
+        out = {"linear": why[0] if why else "", "read_at": int(time.time())}
     print(json.dumps({"projects": printed, "managers": [{"key": key, "links": current(linked)} for key, linked in managers], **out}))
